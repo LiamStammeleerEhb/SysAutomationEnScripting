@@ -1,0 +1,18 @@
+services:
+  pwsh:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    working_dir: /work
+    volumes:
+      - ./:/work
+    env_file: .env
+    entrypoint: ["pwsh", "-NoLogo"]
+    profiles: ["tools"]
+
+  # Smartschool-mock: implementatie volgt (fase 3)
+  # smartschool-mock:
+  #   build: ./mock/smartschool
+  #   ports:
+  #     - "${SMARTSCHOOL_MOCK_PORT}:8080"
+  #   env_file: .env

@@ -1,0 +1,52 @@
+function Invoke-ProviderOperation {
+    <#
+    .SYNOPSIS
+        Voert één contractoperatie uit op een provider, geïsoleerd: fouten worden een resultaatobject. Zie docs/functions.md.
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    [OutputType('Leerlingenbeheer.OperationResult')]
+    param(
+        [Parameter(Mandatory)]
+        [PSTypeName('Leerlingenbeheer.Provider')]
+        $Provider,
+
+        [Parameter(Mandatory)]
+        [ValidateSet('GetState', 'NewAccount', 'DisableAccount', 'MoveClass')]
+        [string]$Operation,
+
+        # Argumenten na Context, in contractvolgorde.
+        [object[]]$ArgumentList = @(),
+
+        # Voor rapport/log, bv. internnummer.
+        [string]$Target = ''
+    )
+
+    $result = [pscustomobject]@{
+        PSTypeName = 'Leerlingenbeheer.OperationResult'
+        Provider   = $Provider.Name
+        Operation  = $Operation
+        Target     = $Target
+        Status     = 'Skipped'   # Succeeded | Failed | Skipped
+        Output     = $null
+        Error      = $null
+        Timestamp  = [datetime]::UtcNow
+    }
+
+    # GetState wijzigt niets en draait dus ook bij -WhatIf.
+    $isRead = $Operation -eq 'GetState'
+    if (-not $isRead -and -not $PSCmdlet.ShouldProcess("$($Provider.Name): $Target", $Operation)) {
+        return $result
+    }
+
+    try {
+        $arguments = @(, $Provider.Context) + $ArgumentList
+        $result.Output = & $Provider.$Operation @arguments
+        $result.Status = 'Succeeded'
+    }
+    catch {
+        $result.Status = 'Failed'
+        $result.Error = $_.Exception.Message
+        Write-Verbose "[$($Provider.Name)] $Operation '$Target' mislukt: $($result.Error)"
+    }
+    $result
+}

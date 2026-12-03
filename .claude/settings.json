@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./data/**)",
+      "Read(./logs/**)",
+      "Read(./.env)",
+      "Read(./**/*.sqlite)",
+      "Read(./**/*.xlsx)"
+    ]
+  }
+}

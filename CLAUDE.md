@@ -1,0 +1,30 @@
+# Leerlingenbeheer — eindwerk SAS
+
+PowerShell 7 module: leerlingen syncen naar AD/Smartschool (later Graph) via plan/apply.
+Voorstel: `docs/voorstel.md` (enkel lezen als scope-vraag; niet standaard laden).
+
+## Werkwijze
+- Adviseur/collega, geen assistent. Kort antwoorden.
+- Codeertaken: voorstel → wachten op expliciete "ok" → pas dan code schrijven.
+- Functiedocumentatie in `docs/functions.md`, niet in lange comments. Comment-based help kort houden (Synopsis + params).
+- Beslissingen/afgevallen alternatieven in `docs/decisions.md` (voedt rubric "Design").
+
+## Structuur
+- `src/Leerlingenbeheer/` module. `Public/` = geëxporteerd, `Private/` = intern, `Providers/<Naam>/` = één provider.
+- Provider-interface: `Get-State`, `New-Account`, `Disable-Account`, `Move-Class`. Kern kent enkel die interface.
+- `config/*.example.psd1` = template; echte config niet committen.
+- `tests/Unit` (fake providers, draait in CI) · `tests/Integration` (echte AD op lab-VM, nooit in CI).
+- `mock/smartschool/` lokale mock van de Smartschool-webservice. API + mapping: `docs/smartschool-api.md` (bovenste tabel volstaat meestal).
+
+## Conventies
+- `Verb-Noun` met goedgekeurde werkwoorden; `[CmdletBinding(SupportsShouldProcess)]` voor alles wat wijzigt.
+- Geen wachtwoorden/secrets in repo, logs of testdata. Enkel fictieve leerlingen.
+- Elke public functie: Pester-test + PSScriptAnalyzer clean.
+
+## Commando's (pwsh draait in container, niet lokaal)
+- Shell: `docker compose run --rm pwsh`
+- Tests: `docker compose run --rm pwsh -NonInteractive -File ./scripts/test.ps1` (Pester + PSScriptAnalyzer, compacte output)
+
+## Tokens
+- Niet lezen: `data/`, `logs/`, `*.sqlite`, `*.xlsx`, `docs/voorstel.md` tenzij nodig.
+- Gerichte reads (offset/limit, grep) boven hele bestanden.

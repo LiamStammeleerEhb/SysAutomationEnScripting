@@ -1,0 +1,18 @@
+# Designbeslissingen
+
+Formaat: datum · onderdeel · keuze · alternatieven · reden · status (getest/afgevallen).
+
+| Datum | Onderdeel | Keuze | Alternatieven | Reden | Status |
+|---|---|---|---|---|---|
+| 2026-12-03 | Dev-omgeving | pwsh in Docker | lokale pwsh | reproduceerbaar, zelfde modules als CI | actief |
+| 2026-12-03 | Provider-contract | object met 4 scriptblocks (`New-AccountProvider`) | PS-klassen, aparte module per provider | klassen herladen slecht in modules (`using module`, geen `-Force`); scriptblocks maken een fake provider triviaal | getest (unit) |
+| 2026-12-03 | Foutisolatie | `Invoke-ProviderOperation` geeft altijd een resultaatobject | exceptions laten doorlopen | fout bij één platform mag de rest niet stoppen; resultaat voedt rapport | getest (unit) |
+| 2026-12-03 | Sleutel | internnummer | gebruikersnaam | gebruikersnaam kan wijzigen (`changeUsername`); te checken: komt overeen met WISA? | open punt |
+| 2026-12-03 | Smartschool-transport | eigen SOAP-envelope + `Invoke-WebRequest` | `New-WebServiceProxy` | bestaat niet meer in PS7; één functie is ook makkelijk te mocken | getest (unit, nog niet tegen echte API) |
+| 2026-12-03 | Smartschool-fouten | numerieke return ≠ 0 in `returnJsonErrorCodes` → exception | elke numerieke return als fout | sommige methodes geven mogelijk een getal als data terug | aannames verifiëren |
+| 2026-12-03 | Importfouten | ongeldige rij = non-terminating error, import gaat door | hele import stoppen | één foute rij mag 100 inschrijvingen niet blokkeren; `-ErrorAction Stop` kan nog | getest (unit) |
+| 2026-12-03 | Lint | `PSUseBOMForUnicodeEncodedFile` uitgesloten | BOM toevoegen | enkel relevant voor Windows PowerShell 5.1; module is PS7-only | actief |
+| 2026-12-03 | State-opslag | SQLite via PSSQLite | SimplySql, JSON-bestand | PSSQLite is klein, parameterized queries, werkt op Linux-container (SQLite 3.30); JSON mist queries/constraints | getest (unit) |
+| 2026-12-03 | Schemabeheer | genummerde `.sql`-migraties + `PRAGMA user_version` | schema in code, tool zoals Flyway | geen extra afhankelijkheid, idempotent, schema leesbaar als SQL | getest (unit) |
+| 2026-12-03 | Integriteit | constraints in DB (FK, uniek per provider, CHECK) | enkel in PowerShell valideren | dubbele accounts/gebruikersnamen worden hard geweigerd, ook bij bugs in de kern | getest (unit) |
+| 2026-12-03 | Exports | enkel lezen (`Get-State*`) exporteren | alles exporteren | schrijven loopt via plan/apply, zodat er altijd audit is | actief |

@@ -1,0 +1,24 @@
+@{
+    RootModule           = 'Leerlingenbeheer.psm1'
+    ModuleVersion        = '0.1.0'
+    GUID                 = '5d0c8f3e-2b7a-4c61-9a3e-7f1d2c4b8e90'
+    Author               = 'Liam Stammeleer'
+    Description          = 'Leerlingaccounts synchroniseren naar AD, Smartschool en M365 via plan/apply.'
+    PowerShellVersion    = '7.2'
+    CompatiblePSEditions = @('Core')
+    RequiredModules      = @('PSSQLite', 'ImportExcel')
+    FunctionsToExport    = @(
+        'Import-SchoolConfig'
+        'New-Student'
+        'Import-StudentList'
+        'New-AccountProvider'
+        'Invoke-ProviderOperation'
+        'Initialize-StateDatabase'
+        'Get-StateStudent'
+        'Get-StateAccount'
+        'Get-StateRun'
+    )
+    CmdletsToExport      = @()
+    VariablesToExport    = @()
+    AliasesToExport      = @()
+}

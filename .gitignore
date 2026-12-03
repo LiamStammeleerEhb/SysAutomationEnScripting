@@ -1,0 +1,13 @@
+.env
+config/*.psd1
+!config/*.example.psd1
+data/*
+!data/.gitkeep
+logs/*
+!logs/.gitkeep
+*.sqlite
+*.xlsx
+*.csv
+!tests/**/fixtures/*.csv
+testResults.xml
+.claude/settings.local.json

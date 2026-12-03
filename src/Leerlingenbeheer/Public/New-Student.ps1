@@ -1,0 +1,52 @@
+function New-Student {
+    <#
+    .SYNOPSIS
+        Maakt één genormaliseerd leerlingobject. Zie docs/functions.md.
+    #>
+    [CmdletBinding()]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
+        Justification = 'Maakt enkel een object in het geheugen.')]
+    [OutputType('Leerlingenbeheer.Student')]
+    param(
+        [Parameter(Mandatory, ValueFromPipelineByPropertyName)]
+        [ValidatePattern('^\s*\S+\s*$')]
+        [string]$InternalNumber,
+
+        [Parameter(Mandatory, ValueFromPipelineByPropertyName)]
+        [ValidateNotNullOrEmpty()]
+        [string]$FirstName,
+
+        [Parameter(Mandatory, ValueFromPipelineByPropertyName)]
+        [ValidateNotNullOrEmpty()]
+        [string]$LastName,
+
+        [Parameter(Mandatory, ValueFromPipelineByPropertyName)]
+        [ValidateNotNullOrEmpty()]
+        [string]$ClassCode,
+
+        [Parameter(ValueFromPipelineByPropertyName)]
+        [AllowEmptyString()]
+        [string]$GroupCode,
+
+        [Parameter(ValueFromPipelineByPropertyName)]
+        [Nullable[datetime]]$BirthDate
+    )
+
+    process {
+        $first = ConvertTo-NormalizedText $FirstName
+        $last = ConvertTo-NormalizedText $LastName
+        if (-not $first -or -not $last) {
+            throw "Leerling '$InternalNumber': voornaam en naam mogen niet leeg zijn."
+        }
+
+        [pscustomobject]@{
+            PSTypeName     = 'Leerlingenbeheer.Student'
+            InternalNumber = $InternalNumber.Trim()
+            FirstName      = $first
+            LastName       = $last
+            ClassCode      = (ConvertTo-NormalizedText $ClassCode).ToUpperInvariant() -replace ' ', ''
+            GroupCode      = (ConvertTo-NormalizedText $GroupCode).ToUpperInvariant() -replace ' ', ''
+            BirthDate      = if ($BirthDate) { $BirthDate.Date } else { $null }
+        }
+    }
+}

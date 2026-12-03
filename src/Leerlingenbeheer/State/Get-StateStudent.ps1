@@ -1,0 +1,38 @@
+function Get-StateStudent {
+    <#
+    .SYNOPSIS
+        Leest leerlingen uit de state-database als Student-objecten (+ Status, UpdatedAt). Zie docs/functions.md.
+    #>
+    [CmdletBinding()]
+    [OutputType('Leerlingenbeheer.Student')]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Database,
+
+        [string]$InternalNumber,
+
+        [ValidateSet('Active', 'Left')]
+        [string]$Status
+    )
+
+    $where = @()
+    $parameters = @{}
+    if ($InternalNumber) { $where += 'internal_number = @id'; $parameters.id = $InternalNumber }
+    if ($Status) { $where += 'status = @status'; $parameters.status = $Status }
+    $filter = if ($where) { 'WHERE ' + ($where -join ' AND ') } else { '' }
+
+    Invoke-StateQuery -Database $Database -Parameters $parameters -Query "SELECT * FROM students $filter ORDER BY internal_number" |
+        ForEach-Object {
+            [pscustomobject]@{
+                PSTypeName     = 'Leerlingenbeheer.Student'
+                InternalNumber = $_.internal_number
+                FirstName      = $_.first_name
+                LastName       = $_.last_name
+                ClassCode      = $_.class_code
+                GroupCode      = $_.group_code
+                BirthDate      = if ($_.birth_date) { [datetime]::ParseExact($_.birth_date, 'yyyy-MM-dd', $null) } else { $null }
+                Status         = $_.status
+                UpdatedAt      = [datetime]::Parse($_.updated_at, $null, 'RoundtripKind')
+            }
+        }
+}

@@ -1,0 +1,27 @@
+# Kopieer naar config/school.psd1 en pas aan. Geen secrets in dit bestand.
+@{
+    SchoolName = 'Voorbeeldschool'
+
+    Username   = @{
+        # Tokens: {first} {last} {f} (eerste letter voornaam) {id} (internnummer)
+        Format    = '{first}.{last}'
+        MaxLength = 20   # AD sAMAccountName-limiet
+    }
+
+    # Optioneel: extra kolomnamen per veld (aanvulling op de standaardmapping)
+    ColumnMap  = @{
+        # ClassCode = @('Klas 2026')
+    }
+
+    Providers  = @{
+        AD          = @{
+            Enabled = $true
+        }
+        Smartschool = @{
+            Enabled   = $true
+            Url       = 'http://smartschool-mock:8080/Webservices/V3'
+            Namespace = 'http://smartschool-mock:8080/Webservices/V3'
+            # AccessCode komt uit $env:SMARTSCHOOL_ACCESSCODE of SecretManagement
+        }
+    }
+}
