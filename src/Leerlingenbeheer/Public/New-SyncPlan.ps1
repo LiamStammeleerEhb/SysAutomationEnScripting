@@ -1,0 +1,160 @@
+function New-SyncPlan {
+    <#
+    .SYNOPSIS
+        Vergelijkt een leerlingenlijst met de state en bouwt een plan per (leerling, provider). Wijzigt niets. Zie docs/functions.md.
+    .PARAMETER Student
+        Volledige actuele leerlingenlijst (Import-StudentList). Wie ontbreekt, wordt uitgeschreven.
+    .PARAMETER Provider
+        Providers waarvoor gepland wordt (Initialize-AccountProvider).
+    .PARAMETER Config
+        Schoolconfig; enkel Username (Format, MaxLength) wordt gebruikt.
+    .PARAMETER CompareLive
+        Leest ook GetState van elke provider en meldt drift als waarschuwing.
+    .PARAMETER IncludeNoChange
+        Neemt ook NoChange-items op.
+    #>
+    [CmdletBinding()]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
+        Justification = 'Maakt enkel een planobject in het geheugen.')]
+    [OutputType('Leerlingenbeheer.SyncPlan')]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [PSTypeName('Leerlingenbeheer.Student')]
+        [object[]]$Student,
+
+        [Parameter(Mandatory)]
+        [string]$Database,
+
+        [Parameter(Mandatory)]
+        [PSTypeName('Leerlingenbeheer.Provider')]
+        [object[]]$Provider,
+
+        [hashtable]$Config = @{},
+
+        [switch]$CompareLive,
+
+        [switch]$IncludeNoChange
+    )
+
+    $usernameConfig = if ($Config['Username']) { $Config['Username'] } else { @{} }
+    $usernameArgs = @{}
+    if ($usernameConfig['Format']) { $usernameArgs.Format = $usernameConfig['Format'] }
+    if ($usernameConfig['MaxLength']) { $usernameArgs.MaxLength = $usernameConfig['MaxLength'] }
+
+    $accounts = @(Get-StateAccount -Database $Database)
+    $byKey = @{}
+    foreach ($a in $accounts) { $byKey["$($a.Provider)|$($a.InternalNumber)"] = $a }
+
+    # Eén gebruikersnaam per leerling over alle providers; nieuwe namen uniek t.o.v. alles wat bestaat of gepland is.
+    $taken = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $usernameOf = @{}
+    foreach ($a in $accounts) {
+        [void]$taken.Add($a.Username)
+        if (-not $usernameOf.ContainsKey($a.InternalNumber)) { $usernameOf[$a.InternalNumber] = $a.Username }
+    }
+
+    $items = [Collections.Generic.List[object]]::new()
+    $warnings = [Collections.Generic.List[string]]::new()
+
+    function Add-PlanItem($ProviderName, $Operation, $Id, $Username, $ClassCode, $Reason, $StudentObject) {
+        $items.Add([pscustomobject]@{
+                PSTypeName     = 'Leerlingenbeheer.PlanItem'
+                Provider       = $ProviderName
+                Operation      = $Operation
+                InternalNumber = $Id
+                Username       = $Username
+                ClassCode      = $ClassCode
+                Reason         = $Reason
+                Student        = $StudentObject
+            })
+    }
+
+    $listed = @{}
+    $listedStudents = [Collections.Generic.List[object]]::new()
+    foreach ($s in $Student) {
+        if ($listed.ContainsKey($s.InternalNumber)) {
+            $warnings.Add("Internnummer '$($s.InternalNumber)' staat dubbel in de lijst; eerste telt.")
+            continue
+        }
+        $listed[$s.InternalNumber] = $s
+        $listedStudents.Add($s)
+
+        if (-not $usernameOf.ContainsKey($s.InternalNumber)) {
+            $name = Get-StudentUsername -Student $s -Existing @($taken) @usernameArgs
+            [void]$taken.Add($name)
+            $usernameOf[$s.InternalNumber] = $name
+        }
+        $username = $usernameOf[$s.InternalNumber]
+
+        foreach ($p in $Provider) {
+            $account = $byKey["$($p.Name)|$($s.InternalNumber)"]
+            if (-not $account) {
+                Add-PlanItem $p.Name 'Create' $s.InternalNumber $username $s.ClassCode 'Nieuw account' $s
+            }
+            elseif (-not $account.Enabled) {
+                # Heractivatie = opnieuw aanmaken (saveUser is upsert). Zie docs/decisions.md.
+                Add-PlanItem $p.Name 'Create' $s.InternalNumber $account.Username $s.ClassCode 'Heractivatie' $s
+            }
+            elseif ($account.ClassCode -ne $s.ClassCode) {
+                Add-PlanItem $p.Name 'MoveClass' $s.InternalNumber $account.Username $s.ClassCode "Klas $($account.ClassCode) -> $($s.ClassCode)" $s
+            }
+            elseif ($IncludeNoChange) {
+                Add-PlanItem $p.Name 'NoChange' $s.InternalNumber $account.Username $s.ClassCode '' $s
+            }
+        }
+    }
+
+    # Uitschrijven: leerlingen in de state die niet meer in de lijst staan. Ook status Left met nog actief
+    # account (eerdere Disable mislukt), zodat een volgende run het herstelt.
+    $leavers = [Collections.Generic.List[object]]::new()
+    foreach ($s in Get-StateStudent -Database $Database | Where-Object { -not $listed.ContainsKey($_.InternalNumber) }) {
+        $planned = $false
+        foreach ($p in $Provider) {
+            $account = $byKey["$($p.Name)|$($s.InternalNumber)"]
+            if ($account -and $account.Enabled) {
+                Add-PlanItem $p.Name 'Disable' $s.InternalNumber $account.Username $account.ClassCode 'Niet meer in lijst' $s
+                $planned = $true
+            }
+        }
+        if ($planned -or $s.Status -eq 'Active') { $leavers.Add($s) }
+    }
+
+    if ($CompareLive) {
+        foreach ($p in $Provider) {
+            $live = Invoke-ProviderOperation -Provider $p -Operation GetState -Target '*'
+            if ($live.Status -ne 'Succeeded') {
+                $warnings.Add("[$($p.Name)] GetState mislukt: $($live.Error)")
+                continue
+            }
+            $liveById = @{}
+            foreach ($l in @($live.Output)) { if ($l) { $liveById[[string]$l.InternalNumber] = $l } }
+            foreach ($a in $accounts | Where-Object Provider -EQ $p.Name) {
+                $l = $liveById[$a.InternalNumber]
+                if (-not $l) {
+                    if ($a.Enabled) { $warnings.Add("[$($p.Name)] Drift: '$($a.InternalNumber)' staat in state maar niet in provider.") }
+                    continue
+                }
+                if ([bool]$l.Enabled -ne $a.Enabled -or $l.ClassCode -ne $a.ClassCode) {
+                    $warnings.Add("[$($p.Name)] Drift: '$($a.InternalNumber)' state=$($a.ClassCode)/$($a.Enabled), provider=$($l.ClassCode)/$($l.Enabled).")
+                }
+                $liveById.Remove($a.InternalNumber)
+            }
+            foreach ($id in $liveById.Keys) {
+                $warnings.Add("[$($p.Name)] Drift: '$id' staat in provider maar niet in state.")
+            }
+        }
+    }
+
+    foreach ($w in $warnings) { Write-Warning $w }
+
+    [pscustomobject]@{
+        PSTypeName = 'Leerlingenbeheer.SyncPlan'
+        CreatedAt  = [datetime]::UtcNow
+        Providers  = @($Provider.Name)
+        Students   = $listedStudents.ToArray()
+        Leavers    = $leavers.ToArray()
+        Items      = $items.ToArray()
+        Warnings   = $warnings.ToArray()
+    }
+}

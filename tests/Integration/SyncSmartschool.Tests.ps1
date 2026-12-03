@@ -1,0 +1,48 @@
+# Plan/apply-kern tegen de Smartschool-mock. Vereist: docker compose up -d smartschool-mock
+BeforeAll {
+    Import-Module "$PSScriptRoot/../../src/Leerlingenbeheer/Leerlingenbeheer.psd1" -Force
+    $url = if ($env:SMARTSCHOOL_URL) { $env:SMARTSCHOOL_URL } else { 'http://smartschool-mock:8080/Webservices/V3' }
+    $base = $url -replace '/Webservices/V3$', ''
+    try { Invoke-WebRequest "$base/_mock/health" -TimeoutSec 3 | Out-Null }
+    catch { throw "Mock niet bereikbaar op $base. Start eerst: docker compose up -d smartschool-mock" }
+    function Get-MockUser([string]$Id) { (Invoke-RestMethod "$base/_mock/state").users.$Id }
+}
+
+Describe 'Sync naar Smartschool-mock' -Tag 'Mock' {
+    BeforeEach {
+        Invoke-WebRequest "$base/_mock/reset" -Method Post | Out-Null
+        InModuleScope Leerlingenbeheer { $script:SmartschoolErrorCodes = @{} }
+        $db = Initialize-StateDatabase -Path (Join-Path $TestDrive "state-$([guid]::NewGuid()).sqlite")
+        $config = @{ SchoolName = 'Test'; Providers = @{ Smartschool = @{ Enabled = $true; Url = $url } } }
+        $providers = @(Initialize-AccountProvider -Config $config)
+        $students = @(
+            New-Student -InternalNumber 1001 -FirstName 'Émile' -LastName 'Dubois' -ClassCode '1AA'
+            New-Student -InternalNumber 1002 -FirstName 'Sara' -LastName 'Peeters' -ClassCode '1AB'
+        )
+    }
+
+    It 'twee imports: aanmaken, daarna klaswissel en uitschrijving' {
+        $export = Join-Path $TestDrive 'pw.csv'
+        $run = New-SyncPlan -Student $students -Database $db -Provider $providers |
+            Invoke-SyncPlan -Database $db -Provider $providers -PasswordExportPath $export
+        $run.Status | Should -Be 'Succeeded'
+        (Get-MockUser 1001).Username | Should -Be 'emile.dubois'
+        (Get-MockUser 1001).MustChangePassword | Should -BeTrue
+        @(Import-Csv $export -Delimiter ';').Count | Should -Be 2
+
+        $students[0].ClassCode = '2AA'
+        $plan = New-SyncPlan -Student $students[0] -Database $db -Provider $providers
+        $plan.Items.Operation | Sort-Object | Should -Be @('Disable', 'MoveClass')
+        $run = Invoke-SyncPlan -Plan $plan -Database $db -Provider $providers
+        $run.Status | Should -Be 'Succeeded'
+
+        $state = (Invoke-ProviderOperation $providers[0] GetState).Output
+        ($state | Where-Object InternalNumber -EQ '1001').ClassCode | Should -Be '2AA'
+        ($state | Where-Object InternalNumber -EQ '1002').Enabled | Should -BeFalse
+
+        # Daarna in sync: leeg plan, geen drift.
+        $plan = New-SyncPlan -Student $students[0] -Database $db -Provider $providers -CompareLive -WarningAction SilentlyContinue
+        $plan.Items | Should -BeNullOrEmpty
+        $plan.Warnings | Should -BeNullOrEmpty
+    }
+}

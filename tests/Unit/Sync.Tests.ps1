@@ -1,0 +1,206 @@
+BeforeAll {
+    Import-Module "$PSScriptRoot/../../src/Leerlingenbeheer/Leerlingenbeheer.psd1" -Force
+    . "$PSScriptRoot/Fakes/New-FakeProvider.ps1"
+
+    function New-TestStudent($Id, $First, $Last, $Class) {
+        New-Student -InternalNumber $Id -FirstName $First -LastName $Last -ClassCode $Class
+    }
+}
+
+Describe 'Initialize-AccountProvider' {
+    It 'maakt enkel ingeschakelde providers met bestaande factory' {
+        $config = @{
+            SchoolName = 'Test'
+            Providers  = @{
+                AD          = @{ Enabled = $true }
+                Smartschool = @{ Enabled = $true; Url = 'http://x/Webservices/V3'; AccessCode = 'x' }
+                M365        = @{ Enabled = $false }
+            }
+        }
+        $providers = @(Initialize-AccountProvider -Config $config -WarningVariable warn -WarningAction SilentlyContinue)
+        $providers.Name | Should -Be @('Smartschool')
+        $warn | Should -Match 'New-ADProvider'
+    }
+}
+
+Describe 'Sync-kern' {
+    BeforeEach {
+        $db = Initialize-StateDatabase -Path (Join-Path $TestDrive "state-$([guid]::NewGuid()).sqlite")
+        $a = New-FakeProvider -Name 'FakeA'
+        $b = New-FakeProvider -Name 'FakeB'
+        $students = @(
+            New-TestStudent 1001 'Émile' 'Dubois' '1AA'
+            New-TestStudent 1002 'Emile' 'Dubois' '1AB'
+            New-TestStudent 1003 'Sara' 'Peeters' '1AA'
+        )
+    }
+
+    Context 'New-SyncPlan' {
+        It 'plant Create per leerling en provider met unieke gebruikersnamen' {
+            $plan = New-SyncPlan -Student $students -Database $db -Provider $a, $b
+            $plan.Items.Count | Should -Be 6
+            $plan.Items.Operation | Sort-Object -Unique | Should -Be 'Create'
+            $names = $plan.Items | Where-Object Provider -EQ 'FakeA' | Sort-Object InternalNumber | ForEach-Object Username
+            $names | Should -Be @('emile.dubois', 'emile.dubois2', 'sara.peeters')
+            # Zelfde naam op elke provider.
+            ($plan.Items | Where-Object InternalNumber -EQ '1002').Username | Sort-Object -Unique | Should -Be 'emile.dubois2'
+        }
+
+        It 'gebruikt Username-formaat uit config' {
+            $plan = New-SyncPlan -Student $students[2] -Database $db -Provider $a -Config @{ Username = @{ Format = '{f}{last}' } }
+            $plan.Items[0].Username | Should -Be 'speeters'
+        }
+
+        It 'wijzigt niets' {
+            New-SyncPlan -Student $students -Database $db -Provider $a | Out-Null
+            $a.Context.Calls.Count | Should -Be 0
+            Get-StateStudent -Database $db | Should -BeNullOrEmpty
+        }
+
+        It 'plant MoveClass, Disable en niets voor ongewijzigd' {
+            New-SyncPlan -Student $students -Database $db -Provider $a | Invoke-SyncPlan -Database $db -Provider $a | Out-Null
+            $students[0].ClassCode = '2AA'
+            $plan = New-SyncPlan -Student $students[0], $students[1] -Database $db -Provider $a
+            $plan.Items.Count | Should -Be 2
+            ($plan.Items | Where-Object Operation -EQ 'MoveClass').InternalNumber | Should -Be '1001'
+            ($plan.Items | Where-Object Operation -EQ 'Disable').InternalNumber | Should -Be '1003'
+            $plan.Leavers.InternalNumber | Should -Be '1003'
+
+            $full = New-SyncPlan -Student $students[0], $students[1] -Database $db -Provider $a -IncludeNoChange
+            ($full.Items | Where-Object Operation -EQ 'NoChange').InternalNumber | Should -Be '1002'
+        }
+
+        It 'plant heractivatie als Create met bestaande gebruikersnaam' {
+            New-SyncPlan -Student $students -Database $db -Provider $a | Invoke-SyncPlan -Database $db -Provider $a | Out-Null
+            New-SyncPlan -Student $students[0], $students[2] -Database $db -Provider $a | Invoke-SyncPlan -Database $db -Provider $a | Out-Null
+            $plan = New-SyncPlan -Student $students -Database $db -Provider $a
+            $plan.Items | Should -HaveCount 1
+            $plan.Items[0].Operation | Should -Be 'Create'
+            $plan.Items[0].Reason | Should -Be 'Heractivatie'
+            $plan.Items[0].Username | Should -Be 'emile.dubois2'
+        }
+
+        It 'meldt drift met -CompareLive' {
+            New-SyncPlan -Student $students -Database $db -Provider $a | Invoke-SyncPlan -Database $db -Provider $a | Out-Null
+            $a.Context.Accounts.Remove('1001')
+            $a.Context.Accounts['9999'] = [pscustomobject]@{ InternalNumber = '9999'; Username = 'x'; ClassCode = '1AA'; Enabled = $true }
+            $a.Context.Accounts['1003'].ClassCode = '6ZZ'
+            $plan = New-SyncPlan -Student $students -Database $db -Provider $a -CompareLive -WarningAction SilentlyContinue
+            $plan.Warnings.Count | Should -Be 3
+            $plan.Warnings -join "`n" | Should -Match "'1001' staat in state maar niet"
+            $plan.Warnings -join "`n" | Should -Match "'9999' staat in provider maar niet"
+            $plan.Warnings -join "`n" | Should -Match "'1003' state=1AA"
+        }
+    }
+
+    Context 'Invoke-SyncPlan' {
+        It 'maakt accounts aan en registreert state en audit' {
+            $run = New-SyncPlan -Student $students -Database $db -Provider $a, $b | Invoke-SyncPlan -Database $db -Provider $a, $b
+            $run.Status | Should -Be 'Succeeded'
+            $run.Succeeded | Should -Be 6
+            $a.Context.Accounts.Count | Should -Be 3
+            @(Get-StateAccount -Database $db -Provider FakeB).Count | Should -Be 3
+            @(Get-StateStudent -Database $db -Status Active).Count | Should -Be 3
+        }
+
+        It '-WhatIf: preview-run, geen provider- of state-wijzigingen' {
+            $plan = New-SyncPlan -Student $students -Database $db -Provider $a
+            $run = Invoke-SyncPlan -Plan $plan -Database $db -Provider $a -WhatIf
+            $run.Preview | Should -BeTrue
+            $run.Skipped | Should -Be 3
+            $a.Context.Calls.Count | Should -Be 0
+            Get-StateAccount -Database $db | Should -BeNullOrEmpty
+            Get-StateStudent -Database $db | Should -BeNullOrEmpty
+        }
+
+        It 'fout bij één provider stopt de andere niet; volgende run herstelt' {
+            $broken = New-FakeProvider -Name 'FakeB' -FailOn NewAccount
+            $plan = New-SyncPlan -Student $students -Database $db -Provider $a, $broken
+            $run = Invoke-SyncPlan -Plan $plan -Database $db -Provider $a, $broken -WarningAction SilentlyContinue
+            $run.Status | Should -Be 'PartiallyFailed'
+            $run.Succeeded | Should -Be 3
+            $run.Failed | Should -Be 3
+            Get-StateAccount -Database $db -Provider FakeB | Should -BeNullOrEmpty
+
+            $retry = New-SyncPlan -Student $students -Database $db -Provider $a, $b
+            $retry.Items.Provider | Sort-Object -Unique | Should -Be 'FakeB'
+        }
+
+        It 'ontbrekende provider wordt Failed in de audit' {
+            $plan = New-SyncPlan -Student $students[0] -Database $db -Provider $a, $b
+            $run = Invoke-SyncPlan -Plan $plan -Database $db -Provider $a -WarningAction SilentlyContinue
+            ($run.Audit | Where-Object provider -EQ 'FakeB').message | Should -Match 'niet geladen'
+        }
+
+        It 'zet uitgeschreven leerlingen op Left en schakelt accounts uit' {
+            New-SyncPlan -Student $students -Database $db -Provider $a | Invoke-SyncPlan -Database $db -Provider $a | Out-Null
+            New-SyncPlan -Student $students[0] -Database $db -Provider $a | Invoke-SyncPlan -Database $db -Provider $a | Out-Null
+            @(Get-StateStudent -Database $db -Status Left).InternalNumber | Should -Be @('1002', '1003')
+            $a.Context.Accounts['1003'].Enabled | Should -BeFalse
+            (Get-StateAccount -Database $db -InternalNumber 1003).Enabled | Should -BeFalse
+        }
+
+        It 'geeft EffectiveDate door aan de provider' {
+            $p = New-AccountProvider -Name 'Dated' -Context @{ Dates = [Collections.Generic.List[object]]::new() } `
+                -GetState { } -DisableAccount { } -MoveClass { } `
+                -NewAccount { param($Context, $Student, $Username, $Password, $EffectiveDate) $Context.Dates.Add($EffectiveDate) }
+            New-SyncPlan -Student $students[0] -Database $db -Provider $p |
+                Invoke-SyncPlan -Database $db -Provider $p -EffectiveDate '2027-09-01' | Out-Null
+            $p.Context.Dates[0] | Should -Be ([datetime]'2027-09-01')
+        }
+
+        It 'exporteert wachtwoorden eenmalig, nooit in state of audit' {
+            $export = Join-Path $TestDrive "pw-$([guid]::NewGuid()).csv"
+            $plan = New-SyncPlan -Student $students -Database $db -Provider $a, $b
+            $run = Invoke-SyncPlan -Plan $plan -Database $db -Provider $a, $b -PasswordExportPath $export
+            $rows = @(Import-Csv $export -Delimiter ';')
+            $rows.Count | Should -Be 3
+            $rows[0].Password.Length | Should -Be 12
+
+            $dbText = [IO.File]::ReadAllText($db)
+            foreach ($r in $rows) {
+                $dbText.Contains($r.Password) | Should -BeFalse
+                ($run.Audit.message -join ' ').Contains($r.Password) | Should -BeFalse
+            }
+            { Invoke-SyncPlan -Plan $plan -Database $db -Provider $a -PasswordExportPath $export } | Should -Throw '*bestaat al*'
+        }
+
+        It 'exporteert geen wachtwoord voor mislukte accounts' {
+            $export = Join-Path $TestDrive "pw-$([guid]::NewGuid()).csv"
+            $broken = New-FakeProvider -Name 'FakeA' -FailOn NewAccount
+            New-SyncPlan -Student $students -Database $db -Provider $broken |
+                Invoke-SyncPlan -Database $db -Provider $broken -PasswordExportPath $export -WarningAction SilentlyContinue | Out-Null
+            Test-Path $export | Should -BeFalse
+        }
+    }
+
+    Context 'Get-SyncReport' {
+        It 'vat de laatste run samen per provider' {
+            $broken = New-FakeProvider -Name 'FakeB' -FailOn NewAccount
+            New-SyncPlan -Student $students -Database $db -Provider $a, $broken |
+                Invoke-SyncPlan -Database $db -Provider $a, $broken -WarningAction SilentlyContinue | Out-Null
+            $report = Get-SyncReport -Database $db
+            $report.Provider | Should -Be @('FakeA', 'FakeB')
+            ($report | Where-Object Provider -EQ 'FakeA').Succeeded | Should -Be 3
+            $failed = $report | Where-Object Provider -EQ 'FakeB'
+            $failed.Failed | Should -Be 3
+            $failed.Errors[0] | Should -Match 'NewAccount 1001: NewAccount faalt'
+        }
+    }
+}
+
+Describe 'New-StudentPassword' {
+    It 'heeft de gevraagde lengte, elke tekenklasse en geen verwarrende tekens' {
+        InModuleScope Leerlingenbeheer {
+            1..20 | ForEach-Object {
+                $plain = ConvertFrom-SecureString (New-StudentPassword -Length 10) -AsPlainText
+                $plain.Length | Should -Be 10
+                $plain | Should -MatchExactly '[A-Z]'
+                $plain | Should -MatchExactly '[a-z]'
+                $plain | Should -Match '[2-9]'
+                $plain | Should -Match '[!?#%+-]'
+                $plain | Should -Not -MatchExactly '[0O1lI]'
+            }
+        }
+    }
+}

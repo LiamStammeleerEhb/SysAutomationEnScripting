@@ -23,3 +23,10 @@ Formaat: datum · onderdeel · keuze · alternatieven · reden · status (getest
 | 2026-12-03 | Datum in contract | optionele `$EffectiveDate` | datum in Context | jaarovergang moet `officialDate` = 1 sept kunnen zetten zonder gedeelde state te wijzigen | getest |
 | 2026-12-03 | Smartschool-uitschrijving | standaard `unregisterStudent`, configureerbaar `Inactive` | `delUser` | nooit definitief verwijderen; school kiest | getest (mock) |
 | 2026-12-03 | Parameters SOAP-laag | `[IDictionary]` + `[ordered]` meegeven | `[OrderedDictionary]` | Pester kan functies met `[ordered]`-type niet mocken | actief |
+| 2026-12-03 | Bron plan | state-DB; live `GetState` enkel met `-CompareLive` (drift als waarschuwing) | altijd live vergelijken | snel en werkt zonder netwerk; AD vereist lab-VM; drift zichtbaar maken i.p.v. stil overschrijven | getest (unit + mock) |
+| 2026-12-03 | Heractivatie | `Create` met bestaande gebruikersnaam | extra contractoperatie `EnableAccount` | contract blijft 4 operaties; Smartschool `saveUser` is upsert. AD-provider moet `NewAccount` dus idempotent maken (bestaand account → enable + klas) | getest (unit) |
+| 2026-12-03 | Gebruikersnaam | één naam per leerling over alle providers | per provider apart | leerling onthoudt één naam; botsingen gecontroleerd over alle providers heen | getest (unit) |
+| 2026-12-03 | Startwachtwoord | één per leerling, enkel `SecureString` in geheugen, eenmalige CSV-export na de run | per provider, opslaan in DB (versleuteld) | geen geheimen in state/audit; export ook bij crash, zodat aangemaakte accounts bruikbaar blijven | getest (unit + mock) |
+| 2026-12-03 | Volgorde apply | leerlingen opslaan → Create → MoveClass → Disable | volgorde van de lijst | FK accounts→students; voorspelbare audit | getest (unit) |
+| 2026-12-03 | Uitschrijving | `Left` + Disable; ook `Left` met nog actief account opnieuw plannen | enkel `Active` bekijken | mislukte Disable wordt bij volgende run hersteld | getest (unit) |
+| 2026-12-03 | Preview | `-WhatIf` registreert een run (`Preview`) met `Skipped`-audit | preview niet loggen | aantoonbaar wie wanneer welke preview bekeek | getest (unit) |

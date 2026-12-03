@@ -12,6 +12,12 @@ Per functie: doel, parameters, output, voorbeeld. Bijwerken bij elke nieuwe/gewi
 
 **`Leerlingenbeheer.Run`**: `RunId`, `Kind`, `Preview`, `Status` (`Running`/`Succeeded`/`PartiallyFailed`/`Failed`), `StartedAt`, `FinishedAt`, `Succeeded`/`Failed`/`Skipped` (tellingen), `Audit`.
 
+**`Leerlingenbeheer.SyncPlan`**: `CreatedAt`, `Providers` (namen), `Students` (lijst, eerste bij dubbel internnummer), `Leavers` (uit te schrijven, uit state), `Items` (PlanItems), `Warnings` (drift, dubbels).
+
+**`Leerlingenbeheer.PlanItem`**: `Provider`, `Operation` (`Create`/`MoveClass`/`Disable`/`NoChange`), `InternalNumber`, `Username`, `ClassCode` (doelklas), `Reason`, `Student`.
+
+**`Leerlingenbeheer.SyncReport`**: `RunId`, `Preview`, `Provider`, `Succeeded`, `Failed`, `Skipped`, `Errors` (`"<operatie> <internnummer>: <melding>"`).
+
 **`Leerlingenbeheer.OperationResult`**: `Provider`, `Operation`, `Target`, `Status` (`Succeeded`/`Failed`/`Skipped`), `Output`, `Error`, `Timestamp` (UTC).
 
 ## Public
@@ -53,6 +59,53 @@ Voert één operatie uit en geeft altijd een `OperationResult` terug: een fout b
 Invoke-ProviderOperation -Provider $p -Operation MoveClass -ArgumentList '1001', '2AA' -Target '1001' -WhatIf
 ```
 
+### Initialize-AccountProvider
+Per provider in `Config.Providers` met `Enabled = $true`: `New-<Naam>Provider -Settings <blok>`. Uitgeschakeld = overgeslagen (stop-vlag). Ingeschakeld zonder factory (bv. `AD` nu): waarschuwing, overgeslagen.
+```powershell
+$providers = Initialize-AccountProvider -Config $config
+```
+
+### New-SyncPlan
+`-Student[] -Database -Provider[] [-Config] [-CompareLive] [-IncludeNoChange]`. Wijzigt niets. Bron = state-DB.
+
+| Situatie (per leerling × provider) | Actie |
+|---|---|
+| in lijst, geen account | `Create` (nieuwe gebruikersnaam) |
+| in lijst, account uitgeschakeld | `Create`, reden `Heractivatie` (bestaande gebruikersnaam) |
+| in lijst, andere klas | `MoveClass` |
+| in lijst, alles gelijk | `NoChange` (enkel met `-IncludeNoChange`) |
+| niet in lijst, account actief | `Disable` |
+
+- Eén gebruikersnaam per leerling over alle providers (`Config.Username.Format`/`MaxLength`), uniek t.o.v. state én eerder in hetzelfde plan.
+- Leerlingen die niet in de lijst staan en nog `Active` zijn (of een actief account hebben) komen in `Leavers`.
+- `-CompareLive`: `GetState` per provider, verschillen met de state als `Warnings` (+ `Write-Warning`). Fout bij `GetState` = waarschuwing, geen exception.
+```powershell
+$plan = New-SyncPlan -Student (Import-StudentList ./in/lijst.csv) -Database $db -Provider $providers -Config $config
+$plan.Items | Format-Table Provider, Operation, InternalNumber, Username, ClassCode, Reason
+```
+
+### Invoke-SyncPlan
+`-Plan (pipeline) -Database -Provider[] [-Kind Import] [-PasswordExportPath] [-EffectiveDate] [-WhatIf]`. Geeft de `Run` terug (met audit).
+1. `Start-StateRun` (preview bij `-WhatIf`).
+2. Leerlingen uit het plan opslaan (`Active`).
+3. Items in volgorde `Create` → `MoveClass` → `Disable`; per item `Invoke-ProviderOperation` + auditregel. Bij succes: `Set-StateAccount`. Fout = waarschuwing, volgende item gaat door. Provider niet meegegeven = `Failed` in audit.
+4. `Leavers` → status `Left`.
+5. `Complete-StateRun` (status uit audit; exception = `Failed`).
+
+- `-WhatIf`: enkel run + `Skipped`-audit, geen provider- of state-wijzigingen.
+- `-PasswordExportPath`: één startwachtwoord per leerling (alle providers), enkel in geheugen als `SecureString`; na de run (ook bij exception) CSV met `InternalNumber;Username;ClassCode;Password` voor geslaagde `Create`s. Bestaand bestand = exception vóór de run. Zonder pad: geen wachtwoord meegegeven.
+- `-EffectiveDate`: doorgegeven als laatste argument aan elke operatie (jaarovergang: 1 september).
+```powershell
+$plan | Invoke-SyncPlan -Database $db -Provider $providers -WhatIf          # preview
+$plan | Invoke-SyncPlan -Database $db -Provider $providers -PasswordExportPath ./out/wachtwoorden-2026-12-03.csv
+```
+
+### Get-SyncReport
+`-Database [-RunId]` (leeg = laatste run, ook via pipeline van een `Run`). Eén `SyncReport` per provider.
+```powershell
+Get-SyncReport -Database $db | Format-Table Provider, Succeeded, Failed, Skipped
+```
+
 ## State (SQLite)
 
 Schema: `src/Leerlingenbeheer/State/Sql/NNN-*.sql`. Versie in `PRAGMA user_version`. Wijziging = nieuw bestand, nooit een bestaand aanpassen. Tabellen: `students`, `accounts` (PK internnummer+provider, unieke gebruikersnaam per provider), `runs`, `audit` (geen wachtwoorden, enkel internnummer).
@@ -82,6 +135,8 @@ Get-StateRun -Database $db -Last 1 -IncludeAudit | Select-Object -ExpandProperty
 | `ConvertTo-NormalizedText` | Trim + spaties reduceren. `-AsciiOnly`: accenten weg, lowercase, enkel `[a-z0-9]`. |
 | `Get-DefaultColumnMap` | Standaard kolomnamen per veld. |
 | `Get-StudentUsername` | Gebruikersnaam uit `-Format` (`{first}` `{last}` `{f}` `{id}`), `-MaxLength` (standaard 20), uniek t.o.v. `-Existing` via suffix 2, 3, ... |
+| `New-StudentPassword` | `-Length` (standaard 12) → `SecureString` via `RandomNumberGenerator`. Minstens één hoofdletter, kleine letter, cijfer, teken; geen `0 O 1 l I`. |
+| `Export-StudentPassword` | `-Path -Entry` → CSV (`;`, UTF-8). Overschrijft nooit. Enige plek waar een wachtwoord als platte tekst bestaat. |
 
 ## Smartschool (Providers/Smartschool)
 
