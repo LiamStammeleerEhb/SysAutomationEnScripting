@@ -14,6 +14,12 @@ docker compose run --rm pwsh
 docker compose run --rm pwsh -NonInteractive -File ./scripts/test.ps1
 ```
 
+Integratietests tegen de Smartschool-mock:
+```bash
+docker compose up -d smartschool-mock
+docker compose run --rm pwsh -NonInteractive -File ./scripts/test.ps1 -Path ./tests/Integration/SmartschoolMock.Tests.ps1
+```
+
 ## Docs
 - `docs/functions.md` — functiereferentie
 - `docs/decisions.md` — designkeuzes

@@ -10,9 +10,9 @@ services:
     entrypoint: ["pwsh", "-NoLogo"]
     profiles: ["tools"]
 
-  # Smartschool-mock: implementatie volgt (fase 3)
-  # smartschool-mock:
-  #   build: ./mock/smartschool
-  #   ports:
-  #     - "${SMARTSCHOOL_MOCK_PORT}:8080"
-  #   env_file: .env
+  smartschool-mock:
+    build: ./mock/smartschool
+    ports:
+      - "${SMARTSCHOOL_MOCK_PORT:-8080}:8080"
+    environment:
+      SMARTSCHOOL_ACCESSCODE: ${SMARTSCHOOL_ACCESSCODE}

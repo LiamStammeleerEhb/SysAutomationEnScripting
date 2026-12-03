@@ -7,7 +7,7 @@ $result = Invoke-Pester -Path $Path -PassThru -Output None
 "Pester: $($result.PassedCount) geslaagd, $($result.FailedCount) mislukt"
 $result.Failed | ForEach-Object { "  FAIL $($_.ExpandedPath): $($_.ErrorRecord[0])" }
 
-$issues = Invoke-ScriptAnalyzer -Path "$root/src" -Recurse -Settings "$root/PSScriptAnalyzerSettings.psd1"
+$issues = "$root/src", "$root/mock" | ForEach-Object { Invoke-ScriptAnalyzer -Path $_ -Recurse -Settings "$root/PSScriptAnalyzerSettings.psd1" }
 "ScriptAnalyzer: $(@($issues).Count) issue(s)"
 $issues | ForEach-Object { "  $($_.RuleName) $($_.ScriptName):$($_.Line) $($_.Message)" }
 

@@ -16,3 +16,6 @@ Formaat: datum · onderdeel · keuze · alternatieven · reden · status (getest
 | 2026-12-03 | Schemabeheer | genummerde `.sql`-migraties + `PRAGMA user_version` | schema in code, tool zoals Flyway | geen extra afhankelijkheid, idempotent, schema leesbaar als SQL | getest (unit) |
 | 2026-12-03 | Integriteit | constraints in DB (FK, uniek per provider, CHECK) | enkel in PowerShell valideren | dubbele accounts/gebruikersnamen worden hard geweigerd, ook bij bugs in de kern | getest (unit) |
 | 2026-12-03 | Exports | enkel lezen (`Get-State*`) exporteren | alles exporteren | schrijven loopt via plan/apply, zodat er altijd audit is | actief |
+| 2026-12-03 | Smartschool-mock | Pode (PowerShell) | Python/Flask, Node, WireMock | één taal in het project; Pode staat ook als UI-extra gepland | getest (unit + integratie) |
+| 2026-12-03 | Mock-opbouw | logica in `MockHandlers.psm1`, Pode enkel transport | alles in Pode-routes | handlers testbaar zonder server; snelle unit-tests | getest |
+| 2026-12-03 | Mock-concurrency | 1 thread, in-memory state | locking, SQLite in mock | mock is voor tests; eenvoud boven schaal | actief |

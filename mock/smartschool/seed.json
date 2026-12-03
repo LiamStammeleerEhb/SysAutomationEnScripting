@@ -1,0 +1,11 @@
+{
+  "classes": [
+    { "code": "Leerlingen", "name": "Leerlingen", "desc": "Alle leerlingen", "type": "G", "parent": "" },
+    { "code": "1A",  "name": "1A",  "desc": "Eerste jaar A", "type": "G", "parent": "Leerlingen" },
+    { "code": "1AA", "name": "1AA", "desc": "Klas 1AA",      "type": "K", "parent": "1A" },
+    { "code": "1AB", "name": "1AB", "desc": "Klas 1AB",      "type": "K", "parent": "1A" },
+    { "code": "2A",  "name": "2A",  "desc": "Tweede jaar A", "type": "G", "parent": "Leerlingen" },
+    { "code": "2AA", "name": "2AA", "desc": "Klas 2AA",      "type": "K", "parent": "2A" },
+    { "code": "2AB", "name": "2AB", "desc": "Klas 2AB",      "type": "K", "parent": "2A" }
+  ]
+}

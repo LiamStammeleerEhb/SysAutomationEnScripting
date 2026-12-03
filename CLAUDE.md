@@ -13,7 +13,7 @@ Voorstel: `docs/voorstel.md` (enkel lezen als scope-vraag; niet standaard laden)
 - `src/Leerlingenbeheer/` module. `Public/` = geëxporteerd, `Private/` = intern, `Providers/<Naam>/` = één provider.
 - Provider-interface: `Get-State`, `New-Account`, `Disable-Account`, `Move-Class`. Kern kent enkel die interface.
 - `config/*.example.psd1` = template; echte config niet committen.
-- `tests/Unit` (fake providers, draait in CI) · `tests/Integration` (echte AD op lab-VM, nooit in CI).
+- `tests/Unit` (fake providers, draait in CI) · `tests/Integration`: `SmartschoolMock.Tests.ps1` (tegen mock-container), AD-tests enkel op lab-VM, nooit in CI.
 - `mock/smartschool/` lokale mock van de Smartschool-webservice. API + mapping: `docs/smartschool-api.md` (bovenste tabel volstaat meestal).
 
 ## Conventies
@@ -24,6 +24,7 @@ Voorstel: `docs/voorstel.md` (enkel lezen als scope-vraag; niet standaard laden)
 ## Commando's (pwsh draait in container, niet lokaal)
 - Shell: `docker compose run --rm pwsh`
 - Tests: `docker compose run --rm pwsh -NonInteractive -File ./scripts/test.ps1` (Pester + PSScriptAnalyzer, compacte output)
+- Mock: `docker compose up -d smartschool-mock` · integratie: `... -File ./scripts/test.ps1 -Path ./tests/Integration/SmartschoolMock.Tests.ps1`
 
 ## Tokens
 - Niet lezen: `data/`, `logs/`, `*.sqlite`, `*.xlsx`, `docs/voorstel.md` tenzij nodig.
