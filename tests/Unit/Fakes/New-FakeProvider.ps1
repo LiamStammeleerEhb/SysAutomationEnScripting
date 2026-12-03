@@ -24,7 +24,7 @@ function New-FakeProvider {
             $Context.Accounts.Values
         } `
         -NewAccount {
-            param($Context, $Student, $Username, $Password)
+            param($Context, $Student, $Username, [securestring]$Password)
             $Context.Calls.Add("NewAccount:$($Student.InternalNumber)")
             if ('NewAccount' -in $Context.FailOn) { throw 'NewAccount faalt (fake)' }
             $Context.Accounts[$Student.InternalNumber] = [pscustomobject]@{

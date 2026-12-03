@@ -85,10 +85,30 @@ Get-StateRun -Database $db -Last 1 -IncludeAudit | Select-Object -ExpandProperty
 
 ## Smartschool (Providers/Smartschool)
 
+### New-SmartschoolProvider
+`-Settings` = providerblok uit de config. Faalt meteen zonder `Url` of AccessCode.
+
+| Sleutel | Standaard | Betekenis |
+|---|---|---|
+| `Url` | — (verplicht) | SOAP-endpoint |
+| `Namespace` | `Url` | SOAP-namespace |
+| `AccessCode` | `$env:SMARTSCHOOL_ACCESSCODE` | string of SecureString |
+| `RootGroup` | `Leerlingen` | `GetState` leest deze groep recursief |
+| `BaseRole` | `1` | enkel accounts met deze basisrol tellen mee |
+| `DisableMethod` | `Unregister` | `Unregister` = `unregisterStudent`, `Inactive` = `setAccountStatus inactive` |
+| `ForcePasswordChange` | `$true` | `changePasswordAtNextLogin` bij `savePassword` |
+
+Mapping: `GetState` → `getAllAccountsExtended`; `NewAccount` → `saveUser` + `saveUserToClass` (+ `savePassword` als er een wachtwoord is); `DisableAccount` → zie `DisableMethod`; `MoveClass` → `saveUserToClass`. `NewAccount` is idempotent (`saveUser` = upsert); faalt de klastoewijzing, dan herstelt een nieuwe run dat.
+```powershell
+$ss = New-SmartschoolProvider -Settings $config.Providers.Smartschool
+Invoke-ProviderOperation $ss GetState
+```
+
 | Functie | Doel |
 |---|---|
 | `Invoke-SmartschoolCall` | `-Settings @{Url; Namespace?; AccessCode; TimeoutSec?}` `-Method` `-Parameters [ordered]`. Zet `accesscode` vooraan, POST als SOAP 1.1, geeft `return` als string. SOAP-fault, verbindingsfout of gekende foutcode → exception. `-Raw` slaat foutcode-controle over. Logt nooit parameters. |
 | `New-SmartschoolSoapEnvelope` | Bouwt de envelope. Volgorde = volgorde van de hashtable. `int`→`xsd:int`, `bool`→`xsd:boolean`, rest `xsd:string` (XML-escaped). |
+| `ConvertTo-SmartschoolDate` | Datum → `yyyy-MM-dd`, leeg = vandaag. |
 | `Get-SmartschoolErrorCode` | Haalt `returnJsonErrorCodes` op, cachet per URL. `-Force` vernieuwt. |
 
 ```powershell

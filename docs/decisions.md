@@ -19,3 +19,7 @@ Formaat: datum · onderdeel · keuze · alternatieven · reden · status (getest
 | 2026-12-03 | Smartschool-mock | Pode (PowerShell) | Python/Flask, Node, WireMock | één taal in het project; Pode staat ook als UI-extra gepland | getest (unit + integratie) |
 | 2026-12-03 | Mock-opbouw | logica in `MockHandlers.psm1`, Pode enkel transport | alles in Pode-routes | handlers testbaar zonder server; snelle unit-tests | getest |
 | 2026-12-03 | Mock-concurrency | 1 thread, in-memory state | locking, SQLite in mock | mock is voor tests; eenvoud boven schaal | actief |
+| 2026-12-03 | Wachtwoord in contract | `SecureString`, pas omgezet bij verzenden | string | minder kans op lekken in logs/geheugen; PSScriptAnalyzer-regel | getest |
+| 2026-12-03 | Datum in contract | optionele `$EffectiveDate` | datum in Context | jaarovergang moet `officialDate` = 1 sept kunnen zetten zonder gedeelde state te wijzigen | getest |
+| 2026-12-03 | Smartschool-uitschrijving | standaard `unregisterStudent`, configureerbaar `Inactive` | `delUser` | nooit definitief verwijderen; school kiest | getest (mock) |
+| 2026-12-03 | Parameters SOAP-laag | `[IDictionary]` + `[ordered]` meegeven | `[OrderedDictionary]` | Pester kan functies met `[ordered]`-type niet mocken | actief |

@@ -15,7 +15,8 @@ function Invoke-SmartschoolCall {
         [string]$Method,
 
         # Parameters na accesscode, in de volgorde van de API-documentatie.
-        [Collections.Specialized.OrderedDictionary]$Parameters = [ordered]@{},
+        # IDictionary i.p.v. OrderedDictionary: Pester genereert anders een ongeldige [ordered]-typebeperking. Geef [ordered] mee (volgorde telt).
+        [Collections.IDictionary]$Parameters,
 
         # Geen foutcode-controle (nodig voor returnJsonErrorCodes zelf).
         [switch]$Raw
@@ -29,7 +30,7 @@ function Invoke-SmartschoolCall {
     $namespace = if ($Settings['Namespace']) { $Settings['Namespace'] } else { $Settings.Url }
 
     $allParameters = [ordered]@{ accesscode = $accessCode }
-    foreach ($key in $Parameters.Keys) { $allParameters[$key] = $Parameters[$key] }
+    if ($Parameters) { foreach ($key in $Parameters.Keys) { $allParameters[$key] = $Parameters[$key] } }
     $envelope = New-SmartschoolSoapEnvelope -Method $Method -Namespace $namespace -Parameters $allParameters
 
     Write-Verbose "Smartschool: $Method"   # Nooit parameters loggen (accesscode, wachtwoorden).

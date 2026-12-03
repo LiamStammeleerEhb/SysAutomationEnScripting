@@ -15,7 +15,7 @@ function New-SmartschoolSoapEnvelope {
         [Parameter(Mandatory)]
         [string]$Namespace,
 
-        [Collections.Specialized.OrderedDictionary]$Parameters = [ordered]@{}
+        [Collections.IDictionary]$Parameters = [ordered]@{}
     )
 
     $escape = { param($value) [Security.SecurityElement]::Escape([string]$value) }

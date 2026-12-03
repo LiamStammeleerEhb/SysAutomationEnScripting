@@ -22,6 +22,10 @@
             Url       = 'http://smartschool-mock:8080/Webservices/V3'
             Namespace = 'http://smartschool-mock:8080/Webservices/V3'
             # AccessCode komt uit $env:SMARTSCHOOL_ACCESSCODE of SecretManagement
+            RootGroup           = 'Leerlingen'   # groep waaronder alle leerlingklassen hangen
+            BaseRole            = '1'            # basisrol leerling (te verifiëren)
+            DisableMethod       = 'Unregister'   # of 'Inactive' (setAccountStatus)
+            ForcePasswordChange = $true          # wachtwoordwissel bij eerste aanmelding
         }
     }
 }
