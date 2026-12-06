@@ -35,7 +35,7 @@ New-Student -InternalNumber 1001 -FirstName 'Émile' -LastName 'Dubois' -ClassCo
 ```
 
 ### Import-StudentList
-Leest `.csv` (scheidingsteken `;` of `,` automatisch, UTF-8) of `.xlsx`. Herkent Nederlandse en Engelse kolomnamen; `-ColumnMap` voegt extra namen toe. Geboortedatum: `dd/MM/yyyy`, `d/M/yyyy`, `yyyy-MM-dd`, `dd-MM-yyyy`.
+Leest `.csv` (scheidingsteken `;` of `,` automatisch, of `-Delimiter`; UTF-8) of `.xlsx`. Herkent Nederlandse en Engelse kolomnamen; `-ColumnMap` voegt extra namen toe. Geboortedatum: `dd/MM/yyyy`, `d/M/yyyy`, `yyyy-MM-dd`, `dd-MM-yyyy`.
 - Ontbrekende verplichte kolom: exception.
 - Ongeldige rij: non-terminating error met rijnummer, import gaat verder.
 - Dubbel internnummer: waarschuwing, eerste blijft.

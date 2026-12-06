@@ -1,31 +1,108 @@
 # Leerlingenbeheer
 
-Automatisering van leerlingaccounts (AD, Smartschool, later M365) via plan/apply. Zie `docs/voorstel.md`.
+PowerShell 7-module die leerlingaccounts synchroniseert vanuit de leerlingenlijst (CSV/XLSX uit WISA) naar Active Directory en Smartschool. Graph/M365 volgt later.
 
-## Start
+Werkwijze **plan → apply**: eerst wordt een plan berekend (aanmaken, klas wijzigen, uitschrijven) en getoond. Pas na bevestiging wordt het uitgevoerd. Elke run komt met audit in een SQLite-statedatabase. Elk platform is een *provider* achter hetzelfde contract (`GetState`, `NewAccount`, `DisableAccount`, `MoveClass`, optioneel `EnsureClass`). Een fout bij één provider stopt de andere niet.
+
+## Vereisten
+- Docker + Docker Compose. PowerShell, Pester, PSScriptAnalyzer, ImportExcel en PSSQLite zitten in de container.
+- Voor AD: een Windows-machine of lab-VM met RSAT (`ActiveDirectory`-module). In de container bestaat die module niet. Zet daar `AD.Enabled = $false`.
+
+## Installatie
 ```bash
 cp .env.example .env
+cp config/school.example.psd1 config/school.psd1
 docker compose build pwsh
-docker compose run --rm pwsh
 ```
+`.env` en `config/school.psd1` worden niet gecommit.
+
+## Configuratie
+`config/school.psd1` (zie het voorbeeld voor alle sleutels):
+
+| Blok | Inhoud |
+|---|---|
+| `SchoolName` | verplicht |
+| `Username` | `Format` (tokens `{first}` `{last}` `{f}` `{id}`) en `MaxLength` (AD: 20) |
+| `ColumnMap` | extra kolomnamen per veld, naast de standaard Nederlandse/Engelse namen |
+| `Providers.AD` | `StudentsOU` (per klas een OU eronder), `DisabledOU`, `UpnSuffix`, optioneel `Server`, `ClassGroupFormat` |
+| `Providers.Smartschool` | `Url`, `RootGroup`, `BaseRole`, `DisableMethod` (`Unregister`/`Inactive`) |
+
+Elke provider heeft `Enabled = $true/$false`. Secrets komen nooit in de config: de Smartschool-accesscode komt uit `SMARTSCHOOL_ACCESSCODE` (in `.env`; in productie via SecretManagement).
 
 ## Gebruik
+De invoerlijst heeft minstens de kolommen internnummer, voornaam, naam en klas. Voorbeelden met fictieve leerlingen staan in `examples/`.
+
 ```bash
-docker compose run --rm pwsh -File ./scripts/Sync-Students.ps1 -InputPath ./in/lijst.csv -WhatIf
+# 1. preview: toont het plan en wijzigt niets (preview-run staat wel in de audit)
+docker compose run --rm pwsh -File ./scripts/Sync-Students.ps1 -InputPath ./examples/leerlingen.csv -WhatIf
+# 2. uitvoeren: toont het plan en vraagt "Doorvoeren? (j/n)"
+docker compose run --rm pwsh -File ./scripts/Sync-Students.ps1 -InputPath ./examples/leerlingen.csv
+# 3. geplande taak: zonder bevestiging
+docker compose run --rm pwsh -NonInteractive -File ./scripts/Sync-Students.ps1 -InputPath ./examples/leerlingen.csv -Force
 ```
-Zonder `-WhatIf` volgt een bevestiging; `-Force` voor een geplande taak. Zie `docs/functions.md` (Scripts).
+
+- **Startwachtwoorden** komen eenmalig in `out/wachtwoorden-<tijd>.csv`, enkel voor nieuw aangemaakte of geheractiveerde accounts. Bezorg ze en verwijder het bestand daarna. Ze worden nergens anders opgeslagen.
+- **Log**: transcript per run in `logs/`. **State**: `data/state.sqlite`.
+- **Exitcodes**: `0` ok, afgebroken of niets te doen · `1` run (deels) mislukt · `2` config- of invoerfout (bv. een ongeldige rij: de run stopt, anders zou die leerling uitgeschreven worden).
+- `-CompareLive` vergelijkt de state met de providers zelf en toont verschillen (drift) als waarschuwing.
+
+Leerlingen die niet meer in de lijst staan, worden uitgeschakeld, nooit verwijderd. AD verplaatst ze naar `DisabledOU`. Smartschool schrijft ze uit. Staat iemand later weer in de lijst, dan wordt het account geheractiveerd met dezelfde gebruikersnaam.
+
+### Jaarovergang
+Gebruik de klasindeling van het volgende schooljaar:
+```bash
+docker compose run --rm pwsh -File ./scripts/Sync-Students.ps1 -InputPath ./examples/klassen-2027.csv -JaarOvergang -EffectiveDate 2027-09-01 -WhatIf
+```
+- `-EffectiveDate` is standaard de eerstvolgende 1 september. Smartschool krijgt die als ingangsdatum.
+- Ontbrekende klassen worden aangemaakt via `EnsureClass`. Voor AD zijn dat de klas-OU en eventueel de klasgroep. Bij een gewone import is een ontbrekende klas-OU een fout.
+- AD kent geen ingangsdatum en voert alles meteen uit. **Draai de jaarovergang dus pas eind augustus.** Het plan waarschuwt bij een datum in de toekomst.
+- Het plan waarschuwt ook als meer dan 30% van de actieve leerlingen uitgeschreven zou worden.
+
+### Vanuit PowerShell
+```powershell
+Import-Module ./src/Leerlingenbeheer
+$config = Import-SchoolConfig ./config/school.psd1
+$db = Initialize-StateDatabase -Path ./data/state.sqlite
+$providers = Initialize-AccountProvider -Config $config
+$plan = New-SyncPlan -Student (Import-StudentList ./examples/leerlingen.csv) -Database $db -Provider $providers -Config $config
+$plan | Invoke-SyncPlan -Database $db -Provider $providers -WhatIf
+$plan | Invoke-SyncPlan -Database $db -Provider $providers -PasswordExportPath ./out/pw.csv
+Get-SyncReport -Database $db
+```
 
 ## Tests
+Unit-tests gebruiken fake providers en hebben geen netwerk nodig. Het testscript draait ook PSScriptAnalyzer:
 ```bash
 docker compose run --rm pwsh -NonInteractive -File ./scripts/test.ps1
 ```
 
-Integratietests tegen de Smartschool-mock:
+Integratietests draaien tegen de lokale Smartschool-mock. De mock moet met een accesscode starten, anders falen alle tests:
 ```bash
-docker compose up -d smartschool-mock
-docker compose run --rm pwsh -NonInteractive -File ./scripts/test.ps1 -Path ./tests/Integration/SmartschoolMock.Tests.ps1
+SMARTSCHOOL_ACCESSCODE=mock-accesscode docker compose up -d --force-recreate --wait smartschool-mock
+```
+```bash
+docker compose run --rm -e SMARTSCHOOL_ACCESSCODE=mock-accesscode -e SMARTSCHOOL_URL=http://smartschool-mock:8080/Webservices/V3 pwsh -NonInteractive -File ./scripts/test.ps1 -Path ./tests/Integration
 ```
 
-## Docs
-- `docs/functions.md` — functiereferentie
-- `docs/decisions.md` — designkeuzes
+De AD-integratietest wordt overgeslagen zonder AD. Op de lab-VM zet je `LB_AD_STUDENTSOU`, `LB_AD_DISABLEDOU` en `LB_AD_UPNSUFFIX`, maak je de OU's `1AA` en `2AA` aan en draai je `Invoke-Pester ./tests/Integration/ADProvider.Tests.ps1`.
+
+## Structuur
+```
+src/Leerlingenbeheer/   module: Public/ (geëxporteerd), Private/, Providers/<Naam>/
+scripts/                Sync-Students.ps1 (entry), test.ps1
+config/                 *.example.psd1 (template)
+mock/smartschool/       Pode-mock van de Smartschool-webservice
+tests/Unit, tests/Integration
+docs/                   functions.md, decisions.md, smartschool-api.md
+```
+
+## Documentatie
+- [`docs/functions.md`](docs/functions.md): functiereferentie, objecten en het providercontract
+- [`docs/decisions.md`](docs/decisions.md): designkeuzes en alternatieven die afvielen
+- [`docs/smartschool-api.md`](docs/smartschool-api.md): gebruikte Smartschool-methodes en mapping
+
+## Beperkingen
+- Naam- of geboortedatumwijzigingen worden in de state bijgewerkt, maar niet naar de providers gestuurd. De gebruikersnaam blijft bewust gelijk.
+- Lege klas-OU's van vorig jaar worden niet opgeruimd.
+- Smartschool-klassen worden niet aangemaakt: die komen uit WISA.
+- Nog niet getest tegen een echte AD of de echte Smartschool-API. Aannames staan in `docs/smartschool-api.md`.
