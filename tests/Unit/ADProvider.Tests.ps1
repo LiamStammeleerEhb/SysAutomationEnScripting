@@ -1,0 +1,166 @@
+BeforeAll {
+    # De ActiveDirectory-module bestaat niet in de container: stubs zodat Pester de cmdlets kan mocken.
+    $script:stubs = @{
+        'Get-ADUser'               = 'param($Filter, $SearchBase, $Properties, $Server)'
+        'Get-ADOrganizationalUnit' = 'param($Identity, $Server)'
+        'New-ADUser'               = 'param($SamAccountName, $UserPrincipalName, $Name, $DisplayName, $GivenName, $Surname, $EmployeeID, $Path, $Enabled, $AccountPassword, $ChangePasswordAtLogon, [switch]$PassThru, $Server)'
+        'Set-ADUser'               = 'param($Identity, $ChangePasswordAtLogon, $Server)'
+        'Set-ADAccountPassword'    = 'param($Identity, [switch]$Reset, $NewPassword, $Server)'
+        'Enable-ADAccount'         = 'param($Identity, $Server)'
+        'Disable-ADAccount'        = 'param($Identity, $Server)'
+        'Move-ADObject'            = 'param($Identity, $TargetPath, [switch]$PassThru, $Server)'
+        'Add-ADGroupMember'        = 'param($Identity, $Members, $Server)'
+        'Remove-ADGroupMember'     = '[CmdletBinding(SupportsShouldProcess)] param($Identity, $Members, $Server)'
+    }
+    foreach ($name in $script:stubs.Keys) {
+        if (-not (Get-Command $name -ErrorAction Ignore)) {
+            Set-Item "function:global:$name" ([scriptblock]::Create($script:stubs[$name]))
+        }
+    }
+
+    Import-Module "$PSScriptRoot/../../src/Leerlingenbeheer/Leerlingenbeheer.psd1" -Force
+    $script:base = 'OU=Leerlingen,DC=school,DC=lan'
+    $script:gone = 'OU=Uitgeschreven,DC=school,DC=lan'
+    $settings = @{ Enabled = $true; StudentsOU = $base; DisabledOU = $gone; UpnSuffix = 'school.lan'; ClassGroupFormat = 'LL-{0}' }
+    $student = New-Student -InternalNumber 1001 -FirstName 'Émile' -LastName 'Dubois' -ClassCode '1AA'
+    $pw = ConvertTo-SecureString 'Start1234!' -AsPlainText -Force
+
+    function New-TestUser($Dn, [bool]$Enabled = $true) {
+        [pscustomobject]@{ SamAccountName = 'emile.dubois'; employeeID = '1001'; DistinguishedName = $Dn; Enabled = $Enabled }
+    }
+}
+
+AfterAll {
+    foreach ($name in $script:stubs.Keys) { Remove-Item "function:global:$name" -ErrorAction Ignore }
+}
+
+Describe 'New-ADProvider' {
+    Context 'Configuratie' {
+        It 'vereist <_>' -ForEach 'StudentsOU', 'DisabledOU', 'UpnSuffix' {
+            $s = $settings.Clone(); $s.Remove($_)
+            { New-ADProvider -Settings $s } | Should -Throw "*$_*"
+        }
+
+        It 'weigert zonder ActiveDirectory-module' {
+            Mock -ModuleName Leerlingenbeheer Get-Command { $null } -ParameterFilter { $Name -eq 'Get-ADUser' }
+            { New-ADProvider -Settings $settings } | Should -Throw '*RSAT*'
+        }
+
+        It 'heeft standaardwaarden en geeft Server door' {
+            (New-ADProvider -Settings $settings).Context.ForcePasswordChange | Should -BeTrue
+            (New-ADProvider -Settings $settings).Context.AdParams.Count | Should -Be 0
+            (New-ADProvider -Settings ($settings + @{ Server = 'dc01' })).Context.AdParams.Server | Should -Be 'dc01'
+        }
+    }
+
+    Context 'Operaties' {
+        BeforeEach {
+            Mock -ModuleName Leerlingenbeheer Get-ADUser { }
+            Mock -ModuleName Leerlingenbeheer Get-ADOrganizationalUnit { [pscustomobject]@{ DistinguishedName = $Identity } }
+            Mock -ModuleName Leerlingenbeheer New-ADUser { [pscustomobject]@{ SamAccountName = $SamAccountName; DistinguishedName = "CN=$Name,$Path" } }
+            Mock -ModuleName Leerlingenbeheer Move-ADObject { [pscustomobject]@{ SamAccountName = 'emile.dubois'; DistinguishedName = "CN=emile.dubois,$TargetPath" } }
+            foreach ($c in 'Set-ADUser', 'Set-ADAccountPassword', 'Enable-ADAccount', 'Disable-ADAccount', 'Add-ADGroupMember', 'Remove-ADGroupMember') {
+                Mock -ModuleName Leerlingenbeheer $c { }
+            }
+            $p = New-ADProvider -Settings $settings
+        }
+
+        It 'GetState leest beide OU''s en haalt de klas uit de OU' {
+            Mock -ModuleName Leerlingenbeheer Get-ADUser {
+                [pscustomobject]@{ SamAccountName = 'a'; employeeID = '1001'; DistinguishedName = "CN=a,OU=1AA,$base"; Enabled = $true }
+                [pscustomobject]@{ SamAccountName = 'b'; employeeID = '1003'; DistinguishedName = "CN=b,OU=Graad1,$base"; Enabled = $true }
+            } -ParameterFilter { $SearchBase -eq $base }
+            Mock -ModuleName Leerlingenbeheer Get-ADUser {
+                [pscustomobject]@{ SamAccountName = 'c'; employeeID = '1002'; DistinguishedName = "CN=c,$gone"; Enabled = $false }
+            } -ParameterFilter { $SearchBase -eq $gone }
+
+            $state = (Invoke-ProviderOperation $p GetState).Output
+            $state.Count | Should -Be 3
+            $state[0].InternalNumber | Should -Be '1001'
+            $state[0].ClassCode | Should -Be '1AA'
+            $state[1].ClassCode | Should -Be 'Graad1'
+            $state[2].ClassCode | Should -BeNullOrEmpty
+            $state[2].Enabled | Should -BeFalse
+        }
+
+        It 'NewAccount maakt een nieuw account in de klas-OU met klasgroep' {
+            $r = Invoke-ProviderOperation $p NewAccount -ArgumentList $student, 'emile.dubois', $pw
+            $r.Status | Should -Be 'Succeeded'
+            $r.Output | Should -Be 'emile.dubois'
+            Should -Invoke -ModuleName Leerlingenbeheer New-ADUser -Times 1 -ParameterFilter {
+                $Path -eq "OU=1AA,$base" -and $EmployeeID -eq '1001' -and $UserPrincipalName -eq 'emile.dubois@school.lan' -and
+                $DisplayName -eq 'Émile Dubois' -and $Enabled -and $ChangePasswordAtLogon -and $AccountPassword
+            }
+            Should -Invoke -ModuleName Leerlingenbeheer Add-ADGroupMember -Times 1 -ParameterFilter { $Identity -eq 'LL-1AA' }
+        }
+
+        It 'NewAccount zonder wachtwoord maakt een uitgeschakeld account' {
+            Invoke-ProviderOperation $p NewAccount -ArgumentList $student, 'emile.dubois', $null | Out-Null
+            Should -Invoke -ModuleName Leerlingenbeheer New-ADUser -Times 1 -ParameterFilter { -not $Enabled -and -not $AccountPassword }
+        }
+
+        It 'NewAccount faalt als de klas-OU ontbreekt' {
+            Mock -ModuleName Leerlingenbeheer Get-ADOrganizationalUnit { throw 'not found' }
+            $r = Invoke-ProviderOperation $p NewAccount -ArgumentList $student, 'emile.dubois', $pw
+            $r.Status | Should -Be 'Failed'
+            $r.Error | Should -Match 'klas-OU'
+            Should -Invoke -ModuleName Leerlingenbeheer New-ADUser -Times 0
+        }
+
+        It 'NewAccount heractiveert een bestaand account (idempotent)' {
+            Mock -ModuleName Leerlingenbeheer Get-ADUser { New-TestUser "CN=emile.dubois,$gone" $false }
+            $r = Invoke-ProviderOperation $p NewAccount -ArgumentList $student, 'emile.dubois2', $pw
+            $r.Output | Should -Be 'emile.dubois'
+            Should -Invoke -ModuleName Leerlingenbeheer New-ADUser -Times 0
+            Should -Invoke -ModuleName Leerlingenbeheer Set-ADAccountPassword -Times 1 -ParameterFilter { $Reset }
+            Should -Invoke -ModuleName Leerlingenbeheer Set-ADUser -Times 1 -ParameterFilter { $ChangePasswordAtLogon }
+            Should -Invoke -ModuleName Leerlingenbeheer Enable-ADAccount -Times 1
+            Should -Invoke -ModuleName Leerlingenbeheer Move-ADObject -Times 1 -ParameterFilter { $TargetPath -eq "OU=1AA,$base" }
+            Should -Invoke -ModuleName Leerlingenbeheer Add-ADGroupMember -Times 1 -ParameterFilter { $Identity -eq 'LL-1AA' }
+        }
+
+        It 'NewAccount op een actief account in de juiste klas wijzigt niets' {
+            Mock -ModuleName Leerlingenbeheer Get-ADUser { New-TestUser "CN=emile.dubois,OU=1AA,$base" }
+            Invoke-ProviderOperation $p NewAccount -ArgumentList $student, 'emile.dubois', $null | Out-Null
+            foreach ($c in 'Enable-ADAccount', 'Move-ADObject', 'Add-ADGroupMember', 'Set-ADAccountPassword') {
+                Should -Invoke -ModuleName Leerlingenbeheer $c -Times 0
+            }
+        }
+
+        It 'DisableAccount schakelt uit, haalt uit de klasgroep en verplaatst' {
+            Mock -ModuleName Leerlingenbeheer Get-ADUser { New-TestUser "CN=emile.dubois,OU=1AA,$base" }
+            (Invoke-ProviderOperation $p DisableAccount -ArgumentList '1001').Status | Should -Be 'Succeeded'
+            Should -Invoke -ModuleName Leerlingenbeheer Disable-ADAccount -Times 1
+            Should -Invoke -ModuleName Leerlingenbeheer Remove-ADGroupMember -Times 1 -ParameterFilter { $Identity -eq 'LL-1AA' }
+            Should -Invoke -ModuleName Leerlingenbeheer Move-ADObject -Times 1 -ParameterFilter { $TargetPath -eq $gone }
+        }
+
+        It 'DisableAccount faalt als het account niet bestaat' {
+            $r = Invoke-ProviderOperation $p DisableAccount -ArgumentList '9999'
+            $r.Status | Should -Be 'Failed'
+            $r.Error | Should -Match '9999'
+        }
+
+        It 'MoveClass verplaatst en wisselt klasgroep' {
+            Mock -ModuleName Leerlingenbeheer Get-ADUser { New-TestUser "CN=emile.dubois,OU=1AA,$base" }
+            Invoke-ProviderOperation $p MoveClass -ArgumentList '1001', '2AA' | Out-Null
+            Should -Invoke -ModuleName Leerlingenbeheer Move-ADObject -Times 1 -ParameterFilter { $TargetPath -eq "OU=2AA,$base" }
+            Should -Invoke -ModuleName Leerlingenbeheer Remove-ADGroupMember -Times 1 -ParameterFilter { $Identity -eq 'LL-1AA' }
+            Should -Invoke -ModuleName Leerlingenbeheer Add-ADGroupMember -Times 1 -ParameterFilter { $Identity -eq 'LL-2AA' }
+        }
+
+        It 'zonder ClassGroupFormat geen groepen; Server wordt doorgegeven' {
+            $s = $settings.Clone(); $s.Remove('ClassGroupFormat'); $s.Server = 'dc01'
+            $plain = New-ADProvider -Settings $s
+            Mock -ModuleName Leerlingenbeheer Get-ADUser { New-TestUser "CN=emile.dubois,OU=1AA,$base" }
+            Invoke-ProviderOperation $plain MoveClass -ArgumentList '1001', '2AA' | Out-Null
+            Should -Invoke -ModuleName Leerlingenbeheer Add-ADGroupMember -Times 0
+            Should -Invoke -ModuleName Leerlingenbeheer Move-ADObject -Times 1 -ParameterFilter { $Server -eq 'dc01' }
+        }
+
+        It 'meerdere accounts met hetzelfde employeeID is een fout' {
+            Mock -ModuleName Leerlingenbeheer Get-ADUser { New-TestUser "CN=a,OU=1AA,$base"; New-TestUser "CN=b,OU=1AA,$base" }
+            (Invoke-ProviderOperation $p MoveClass -ArgumentList '1001', '2AA').Error | Should -Match 'meerdere'
+        }
+    }
+}

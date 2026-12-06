@@ -1,10 +1,10 @@
-# Handoff — volgende feature: AD-provider
+# Handoff — volgende feature: jaarovergang
 
 Lees eerst `CLAUDE.md`. Daarna enkel wat hieronder nodig is (`docs/functions.md` voor signaturen).
 
 ## Status (2026-12-06)
-Klaar en getest: config, leerlingimport + normalisatie, gebruikersnamen, providercontract + fake provider, SQLite-state, Smartschool SOAP-laag + mock + provider, plan/apply-kern, **entry-script** `scripts/Sync-Students.ps1` (plan tonen → bevestigen/`-Force` → apply → rapport, transcript in `logs/`, exitcodes 0/1/2).
-Tests: 86 unit, 9 integratie (mock), lint clean (nu ook `scripts/`).
+Klaar en getest: config, leerlingimport + normalisatie, gebruikersnamen, providercontract + fake provider, SQLite-state, Smartschool SOAP-laag + mock + provider, plan/apply-kern, entry-script `scripts/Sync-Students.ps1` (plan tonen → bevestigen/`-Force` → apply → rapport, transcript in `logs/`, exitcodes 0/1/2), **AD-provider** `Providers/AD/` (koppeling `employeeID`, klas = OU, optionele klasgroep, idempotente `NewAccount`; zie functions.md).
+Tests: 102 unit, 9 integratie (mock) + 1 lab-test AD (overgeslagen zonder AD), lint clean.
 
 Demo: `docker compose run --rm pwsh -File ./scripts/Sync-Students.ps1 -InputPath ./in/lijst.csv -WhatIf`
 
@@ -20,7 +20,7 @@ Get-SyncReport -Database $db
 ```
 
 ## Volgende taak
-**AD-provider** `Providers/AD/New-ADProvider.ps1`: `GetState` (OU-boom → klas), `NewAccount` (idempotent: bestaat al → enable + juiste OU, zie decisions "Heractivatie"), `DisableAccount` (disable + verplaats naar OU Uitgeschreven), `MoveClass` (OU/groep). Unit-tests met gemockte AD-cmdlets; echte tests enkel op lab-VM.
+**Jaarovergang** (`-Kind JaarOvergang -EffectiveDate 1/9`): nieuwe klaslijst voor het volgende schooljaar → MoveClass voor iedereen, ingangsdatum doorgeven (Smartschool `officialDate`; AD negeert die). AD: ontbrekende klas-OU's faalt nu bewust (decisions "AD klas-OU") — hier beslissen of de jaarovergang ze vooraf aanmaakt.
 
 ## Valkuilen
 - Scriptblocks van providers nooit met `GetNewClosure()` (verliest module-scope).
@@ -34,11 +34,13 @@ Get-SyncReport -Database $db
 - Functies met pipeline-input hebben een `process {}`-blok nodig (lint).
 - Mocks die een script (`& ./scripts/...`) aanroept: in de mockbody geen `$script:`-variabelen (wijst dan naar de scriptscope van het aangeroepen script).
 - `Start-/Stop-Transcript` respecteren `-WhatIf`: in scripts `-WhatIf:$false` meegeven.
+- AD-cmdlets bestaan niet in de container: unit-tests definiëren globale stubs (zie `tests/Unit/ADProvider.Tests.ps1`), anders kan Pester niet mocken.
+- Providerscriptblocks: parameters die je niet gebruikt (bv. `EffectiveDate` in AD) weglaten, anders lint-warning; extra argumenten vallen in `$args`.
 
 ## Open punten
 - Bij ICT-coördinator: internnummer = WISA-nummer? Smartschool-aannames in `docs/smartschool-api.md`.
 - Wijziging van naam/geboortedatum wordt in state bijgewerkt maar niet naar providers gepusht (geen contractoperatie). Gebruikersnaam blijft bewust gelijk.
-- Heractivatie hangt af van idempotente `NewAccount` in elke provider (AD!).
+- AD-provider nog niet tegen echte AD gedraaid: op lab-VM `LB_AD_STUDENTSOU`/`LB_AD_DISABLEDOU`/`LB_AD_UPNSUFFIX` zetten, OU's `1AA`/`2AA` aanmaken, `Invoke-Pester ./tests/Integration/ADProvider.Tests.ps1`.
 
 ## Daarna
-Jaarovergang (`-Kind JaarOvergang -EffectiveDate 1/9`), documentatie/README-afronding, eventueel Graph-provider.
+Documentatie/README-afronding, eventueel Graph-provider.

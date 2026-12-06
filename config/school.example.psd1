@@ -15,7 +15,13 @@
 
     Providers  = @{
         AD          = @{
-            Enabled = $true
+            Enabled             = $true
+            StudentsOU          = 'OU=Leerlingen,DC=school,DC=lan'    # per klas een OU eronder (OU=1AA,...)
+            DisabledOU          = 'OU=Uitgeschreven,DC=school,DC=lan'
+            UpnSuffix           = 'school.lan'
+            # Server            = 'dc01.school.lan'                    # optioneel
+            # ClassGroupFormat  = 'LL-{0}'                             # optioneel: klasgroep per klas
+            ForcePasswordChange = $true
         }
         Smartschool = @{
             Enabled   = $true

@@ -22,6 +22,7 @@
         'Get-StateAccount'
         'Get-StateRun'
         'New-SmartschoolProvider'
+        'New-ADProvider'
     )
     CmdletsToExport      = @()
     VariablesToExport    = @()

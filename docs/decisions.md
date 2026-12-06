@@ -34,3 +34,7 @@ Formaat: datum · onderdeel · keuze · alternatieven · reden · status (getest
 | 2026-12-06 | Bevestiging | plan tonen + `Read-Host`, `-Force` voor geplande taak | `ShouldContinue`, `-Confirm` | eenvoudig; `ShouldContinue` werkt niet onder `-NonInteractive` | getest (unit) |
 | 2026-12-06 | Ongeldige rijen | run stopt (exit 2) | rij overslaan en verdergaan | een overgeslagen leerling zou als uitschrijving gepland worden | getest (unit) |
 | 2026-12-06 | Logging | `Start-Transcript` per run in `logs/` | eigen logfunctie | alles wat de operator zag staat in het log; wachtwoorden enkel in CSV | getest (unit) |
+| 2026-12-06 | AD-koppeling | `employeeID` = internnummer | gebruikersnaam, `extensionAttribute` | stabiel bij naamswijziging; standaardattribuut, zelfde rol als `internnummer` in Smartschool | getest (unit) |
+| 2026-12-06 | AD klas-OU | ontbrekende OU = fout, nooit aanmaken | automatisch aanmaken | tikfout in de lijst maakt geen OU's aan; jaarovergang kan OU's later bewust aanmaken | getest (unit) |
+| 2026-12-06 | AD heractivatie | `NewAccount` op bestaand account: wachtwoord reset + enable + verplaatsen | enkel enable | leerling staat opnieuw in de wachtwoordexport, dus moet dat wachtwoord ook werken | getest (unit) |
+| 2026-12-06 | AD klasgroep | optioneel via `ClassGroupFormat` | altijd groep, of nooit | niet elke school gebruikt klasgroepen; OU volstaat voor GPO's | getest (unit) |

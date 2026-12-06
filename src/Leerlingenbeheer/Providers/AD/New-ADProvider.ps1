@@ -1,0 +1,114 @@
+function New-ADProvider {
+    <#
+    .SYNOPSIS
+        Active Directory-provider volgens het providercontract. Zie docs/functions.md.
+    #>
+    [CmdletBinding()]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
+        Justification = 'Maakt enkel een providerobject; wijzigingen lopen via Invoke-ProviderOperation.')]
+    [OutputType('Leerlingenbeheer.Provider')]
+    param(
+        # Providerblok uit de schoolconfig. Zie docs/functions.md voor sleutels en standaardwaarden.
+        [Parameter(Mandatory)]
+        [hashtable]$Settings
+    )
+
+    foreach ($key in 'StudentsOU', 'DisabledOU', 'UpnSuffix') {
+        if (-not $Settings[$key]) { throw "AD: '$key' ontbreekt in de config." }
+    }
+    if (-not (Get-Command -Name 'Get-ADUser' -ErrorAction Ignore)) {
+        throw 'AD: ActiveDirectory-module (RSAT) niet gevonden.'
+    }
+
+    $adParams = @{}
+    if ($Settings['Server']) { $adParams.Server = $Settings['Server'] }
+
+    $context = @{
+        StudentsOU          = $Settings['StudentsOU']
+        DisabledOU          = $Settings['DisabledOU']
+        UpnSuffix           = $Settings['UpnSuffix']
+        ClassGroupFormat    = $Settings['ClassGroupFormat']
+        ForcePasswordChange = if ($Settings.ContainsKey('ForcePasswordChange')) { [bool]$Settings['ForcePasswordChange'] } else { $true }
+        AdParams            = $adParams
+    }
+
+    # Geen GetNewClosure(): dat koppelt de scriptblocks los van de module (private functies onzichtbaar).
+    New-AccountProvider -Name 'AD' -Context $context `
+        -GetState {
+            param($Context)
+            $ad = $Context.AdParams
+            foreach ($base in $Context.StudentsOU, $Context.DisabledOU) {
+                Get-ADUser @ad -Filter "employeeID -like '*'" -SearchBase $base -Properties employeeID | ForEach-Object {
+                    [pscustomobject]@{
+                        InternalNumber = "$($_.employeeID)"
+                        Username       = $_.SamAccountName
+                        ClassCode      = Get-ADStudentClass -Context $Context -DistinguishedName $_.DistinguishedName
+                        Enabled        = [bool]$_.Enabled
+                    }
+                }
+            }
+        } `
+        -NewAccount {
+            param($Context, $Student, $Username, [securestring]$Password)   # EffectiveDate: geen betekenis in AD
+            $ad = $Context.AdParams
+            $classOU = Resolve-ADClassOU -Context $Context -ClassCode $Student.ClassCode
+            $user = Find-ADStudentUser -Context $Context -InternalNumber $Student.InternalNumber
+
+            if (-not $user) {
+                $new = @{
+                    SamAccountName    = $Username
+                    UserPrincipalName = "$Username@$($Context.UpnSuffix)"
+                    Name              = $Username   # uniek in de OU, ook bij gelijke namen
+                    DisplayName       = "$($Student.FirstName) $($Student.LastName)"
+                    GivenName         = $Student.FirstName
+                    Surname           = $Student.LastName
+                    EmployeeID        = "$($Student.InternalNumber)"
+                    Path              = $classOU
+                    Enabled           = [bool]$Password   # AD weigert een actief account zonder wachtwoord
+                }
+                if ($Password) {
+                    $new.AccountPassword = $Password
+                    $new.ChangePasswordAtLogon = $Context.ForcePasswordChange
+                }
+                $user = New-ADUser @ad @new -PassThru
+            }
+            else {
+                # Heractivatie: bestaand account hergebruiken (gebruikersnaam blijft die van AD).
+                $oldClass = Get-ADStudentClass -Context $Context -DistinguishedName $user.DistinguishedName
+                if ($Password) {
+                    Set-ADAccountPassword @ad -Identity $user -Reset -NewPassword $Password
+                    if ($Context.ForcePasswordChange) { Set-ADUser @ad -Identity $user -ChangePasswordAtLogon $true }
+                }
+                if (-not $user.Enabled) { Enable-ADAccount @ad -Identity $user }
+                if ((Get-ADParentPath $user.DistinguishedName) -ne $classOU) {
+                    $user = Move-ADObject @ad -Identity $user -TargetPath $classOU -PassThru
+                }
+                Set-ADStudentClassGroup -Context $Context -User $user -OldClassCode $oldClass -NewClassCode $Student.ClassCode
+                return $user.SamAccountName
+            }
+            Set-ADStudentClassGroup -Context $Context -User $user -NewClassCode $Student.ClassCode
+            $Username
+        } `
+        -DisableAccount {
+            param($Context, $InternalNumber)
+            $ad = $Context.AdParams
+            $user = Find-ADStudentUser -Context $Context -InternalNumber $InternalNumber -Required
+            $oldClass = Get-ADStudentClass -Context $Context -DistinguishedName $user.DistinguishedName
+            if ($user.Enabled) { Disable-ADAccount @ad -Identity $user }
+            Set-ADStudentClassGroup -Context $Context -User $user -OldClassCode $oldClass
+            if ((Get-ADParentPath $user.DistinguishedName) -ne $Context.DisabledOU) {
+                Move-ADObject @ad -Identity $user -TargetPath $Context.DisabledOU
+            }
+        } `
+        -MoveClass {
+            param($Context, $InternalNumber, $ClassCode)
+            $ad = $Context.AdParams
+            $classOU = Resolve-ADClassOU -Context $Context -ClassCode $ClassCode
+            $user = Find-ADStudentUser -Context $Context -InternalNumber $InternalNumber -Required
+            $oldClass = Get-ADStudentClass -Context $Context -DistinguishedName $user.DistinguishedName
+            if ((Get-ADParentPath $user.DistinguishedName) -ne $classOU) {
+                $user = Move-ADObject @ad -Identity $user -TargetPath $classOU -PassThru
+            }
+            Set-ADStudentClassGroup -Context $Context -User $user -OldClassCode $oldClass -NewClassCode $ClassCode
+        }
+}

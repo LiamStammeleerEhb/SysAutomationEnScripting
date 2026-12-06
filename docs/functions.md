@@ -60,7 +60,7 @@ Invoke-ProviderOperation -Provider $p -Operation MoveClass -ArgumentList '1001',
 ```
 
 ### Initialize-AccountProvider
-Per provider in `Config.Providers` met `Enabled = $true`: `New-<Naam>Provider -Settings <blok>`. Uitgeschakeld = overgeslagen (stop-vlag). Ingeschakeld zonder factory (bv. `AD` nu): waarschuwing, overgeslagen.
+Per provider in `Config.Providers` met `Enabled = $true`: `New-<Naam>Provider -Settings <blok>`. Uitgeschakeld = overgeslagen (stop-vlag). Ingeschakeld zonder factory (bv. `Graph` nu): waarschuwing, overgeslagen.
 ```powershell
 $providers = Initialize-AccountProvider -Config $config
 ```
@@ -187,6 +187,43 @@ Invoke-SmartschoolCall -Settings $config.Providers.Smartschool -Method saveUserT
     -Parameters ([ordered]@{ userIdentifier = '1001'; class = '2AA'; officialDate = '2027-09-01' })
 ```
 
+## AD (Providers/AD)
+
+### New-ADProvider
+`-Settings` = providerblok uit de config. Faalt meteen zonder `StudentsOU`, `DisabledOU`, `UpnSuffix` of zonder ActiveDirectory-module (RSAT).
+
+| Sleutel | Standaard | Betekenis |
+|---|---|---|
+| `StudentsOU` | — (verplicht) | DN; per klas een OU er direct onder (`OU=1AA,<StudentsOU>`) |
+| `DisabledOU` | — (verplicht) | DN waar uitgeschreven accounts naartoe gaan |
+| `UpnSuffix` | — (verplicht) | UPN = `<gebruikersnaam>@<UpnSuffix>` |
+| `Server` | — | DC, doorgegeven aan elke AD-cmdlet |
+| `ClassGroupFormat` | — | bv. `LL-{0}`: klasgroep per klas. Leeg = enkel OU |
+| `ForcePasswordChange` | `$true` | `ChangePasswordAtLogon` bij aanmaken/heractiveren |
+
+Koppeling via `employeeID` = internnummer. Klas-OU moet bestaan (wordt nooit aangemaakt). DN's in de config exact zoals in AD.
+
+| Operatie | AD |
+|---|---|
+| `GetState` | `Get-ADUser` met `employeeID` onder `StudentsOU` en `DisabledOU`; klas = OU direct onder `StudentsOU`, anders leeg |
+| `NewAccount` | nieuw → `New-ADUser` (Name = gebruikersnaam, actief enkel met wachtwoord). Bestaat al → wachtwoord reset, enable, verplaatsen, klasgroep; geeft bestaande gebruikersnaam terug |
+| `DisableAccount` | disable, uit klasgroep, naar `DisabledOU`. Onbekend internnummer = fout |
+| `MoveClass` | naar klas-OU, klasgroep wisselen |
+
+`EffectiveDate` wordt genegeerd (AD kent geen ingangsdatum).
+
+| Functie | Doel |
+|---|---|
+| `Find-ADStudentUser` | account op `employeeID`; `-Required` = fout als het ontbreekt; meerdere = fout |
+| `Resolve-ADClassOU` | DN van de klas-OU, fout als die niet bestaat |
+| `Get-ADStudentClass` | klascode uit DN, of `$null` |
+| `Get-ADParentPath` | DN van de container |
+| `Set-ADStudentClassGroup` | klasgroep oud → nieuw (enkel met `ClassGroupFormat`) |
+
+Lab-test: `tests/Integration/ADProvider.Tests.ps1`, overgeslagen zonder AD-module of `$env:LB_AD_STUDENTSOU` (+ `LB_AD_DISABLEDOU`, `LB_AD_UPNSUFFIX`; OU's `1AA` en `2AA` moeten bestaan).
+
 ## Testhulp
 
 `tests/Unit/Fakes/New-FakeProvider.ps1`: in-memory provider. `-FailOn NewAccount,...` laat operaties falen. Aanroepen staan in `$p.Context.Calls`.
+
+`tests/Unit/ADProvider.Tests.ps1`: stubs voor de AD-cmdlets (globale functies, enkel als de module ontbreekt) zodat Pester ze kan mocken.
