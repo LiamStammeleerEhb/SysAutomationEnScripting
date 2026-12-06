@@ -13,7 +13,7 @@ Describe 'State-database' {
         It 'is idempotent en zet de schemaversie' {
             { Initialize-StateDatabase -Path $db } | Should -Not -Throw
             InModuleScope Leerlingenbeheer -Parameters @{ db = $db } {
-                (Invoke-StateQuery -Database $db -Query 'PRAGMA user_version').user_version | Should -Be 1
+                (Invoke-StateQuery -Database $db -Query 'PRAGMA user_version').user_version | Should -Be 2
             }
         }
 

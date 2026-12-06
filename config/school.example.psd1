@@ -13,6 +13,25 @@
         # ClassCode = @('Klas 2026')
     }
 
+    # Jaarovergang (Invoke-JaarOvergang / Sync-Students.ps1 -JaarOvergang zonder -InputPath).
+    # Eén doel = automatisch, meerdere doelen = keuze per leerling (keuzelijst), $null = laatste jaar (uitschrijven).
+    # Elke klas met actieve leerlingen moet hier staan.
+    ClassProgression = @{
+        '1A'  = @('2AA', '2AB')
+        '1B'  = '2B'
+        '2AA' = '3AA'
+        '2AB' = '3AB'
+        '2B'  = '3B'
+        '3AA' = '4HA'
+        '3AB' = '4AD'
+        '4HA' = @('5HA', '5AD')
+        '4AD' = '5AD'
+        '5HA' = '6HA'
+        '5AD' = '6AD'
+        '6HA' = $null
+        '6AD' = $null
+    }
+
     Providers  = @{
         AD          = @{
             Enabled             = $true

@@ -26,6 +26,21 @@ function Import-SchoolConfig {
         }
     }
 
+    # Klasmapping voor de jaarovergang: klas -> doel (string), mogelijke doelen (lijst) of $null (laatste jaar).
+    if ($config.ContainsKey('ClassProgression')) {
+        $progression = $config.ClassProgression
+        if ($progression -isnot [hashtable]) { throw "ClassProgression in '$Path' moet een hashtable zijn." }
+        foreach ($class in $progression.Keys) {
+            if (-not "$class".Trim()) { throw "ClassProgression in '$Path' bevat een lege klas." }
+            $targets = @($progression[$class] | Where-Object { $null -ne $_ })
+            foreach ($t in $targets) {
+                if ($t -isnot [string] -or -not $t.Trim()) { throw "ClassProgression '$class' in '$Path': doel moet een niet-lege klascode zijn." }
+                if ($t.Trim() -eq "$class".Trim()) { throw "ClassProgression '$class' in '$Path' wijst naar zichzelf; gebruik blijvers." }
+            }
+            if (@($targets | Sort-Object -Unique).Count -ne $targets.Count) { throw "ClassProgression '$class' in '$Path' bevat een dubbel doel." }
+        }
+    }
+
     # Standaardwaarden aanvullen zonder expliciete waarden te overschrijven.
     $defaults = @{
         Username  = @{ Format = '{first}.{last}'; MaxLength = 20 }
