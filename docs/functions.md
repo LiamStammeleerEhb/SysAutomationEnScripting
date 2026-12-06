@@ -12,7 +12,9 @@ Per functie: doel, parameters, output, voorbeeld. Bijwerken bij elke nieuwe/gewi
 
 **`Leerlingenbeheer.Run`**: `RunId`, `Kind`, `Preview`, `Status` (`Running`/`Succeeded`/`PartiallyFailed`/`Failed`), `StartedAt`, `FinishedAt`, `Succeeded`/`Failed`/`Skipped` (tellingen), `Audit`.
 
-**`Leerlingenbeheer.SyncPlan`**: `CreatedAt`, `Kind` (`Import`/`JaarOvergang`/`Manual`), `EffectiveDate` (of `$null`), `Providers` (namen), `Students` (lijst, eerste bij dubbel internnummer), `Leavers` (uit te schrijven, uit state), `Items` (PlanItems), `Warnings` (drift, dubbels, toekomstige ingangsdatum, massale uitschrijving).
+**`Leerlingenbeheer.SyncPlan`**: `CreatedAt`, `Kind` (`Import`/`JaarOvergang`/`Manual`), `EffectiveDate` (of `$null`), `Providers` (namen), `Students` (lijst, eerste bij dubbel internnummer), `Leavers` (uit te schrijven, uit state), `Items` (PlanItems), `Repeaters`, `Warnings` (drift, dubbels, toekomstige ingangsdatum, massale uitschrijving, blijvers).
+
+**`Leerlingenbeheer.Repeater`**: `InternalNumber`, `CurrentClass` (state, of `$null`), `ListedClass` (lijst, of `$null`), `Status` (`Kept`/`KeptNotListed`/`NotInState`).
 
 **`Leerlingenbeheer.PlanItem`**: `Provider`, `Operation` (`EnsureClass`/`Create`/`MoveClass`/`Disable`/`NoChange`), `InternalNumber` (`$null` bij `EnsureClass`), `Username`, `ClassCode` (doelklas), `Reason`, `Student`.
 
@@ -69,7 +71,7 @@ $providers = Initialize-AccountProvider -Config $config
 ```
 
 ### New-SyncPlan
-`-Student[] -Database -Provider[] [-Config] [-CompareLive] [-IncludeNoChange] [-Kind Import] [-EffectiveDate]`. Wijzigt niets. Bron = state-DB.
+`-Student[] -Database -Provider[] [-Config] [-CompareLive] [-IncludeNoChange] [-Kind Import] [-EffectiveDate] [-Repeater[]]`. Wijzigt niets. Bron = state-DB.
 
 | Situatie (per leerling × provider) | Actie |
 |---|---|
@@ -84,6 +86,15 @@ $providers = Initialize-AccountProvider -Config $config
 - Leerlingen die niet in de lijst staan en nog `Active` zijn (of een actief account hebben) komen in `Leavers`.
 - `-Kind JaarOvergang` vereist `-EffectiveDate`. Kind en datum staan op het plan; `Invoke-SyncPlan` gebruikt ze, zodat preview en uitvoering gelijk zijn.
 - Waarschuwingen: ingangsdatum in de toekomst (providers zonder datum, zoals AD, voeren meteen uit); meer dan 30% van de actieve leerlingen uitgeschreven (vanaf 10 actieve).
+- `-Repeater` (blijvers, enkel bij `JaarOvergang`, anders exception), per internnummer:
+
+  | Blijver | Gevolg | `Status` |
+  |---|---|---|
+  | in lijst én actief in state | klas en groep uit de state, geen `MoveClass` | `Kept` |
+  | niet in lijst, actief in state | toegevoegd aan `Students`: niet uitgeschreven, blijft in huidige klas + waarschuwing | `KeptNotListed` |
+  | niet actief in state | gewone verwerking volgens de lijst (of genegeerd als ook niet in lijst) + waarschuwing | `NotInState` |
+
+  `EnsureClass` gebruikt de klassen ná de blijvercorrectie.
 - `-CompareLive`: `GetState` per provider, verschillen met de state als `Warnings` (+ `Write-Warning`). Fout bij `GetState` = waarschuwing, geen exception.
 ```powershell
 $plan = New-SyncPlan -Student (Import-StudentList ./in/lijst.csv) -Database $db -Provider $providers -Config $config
@@ -106,6 +117,19 @@ $plan | Invoke-SyncPlan -Database $db -Provider $providers -WhatIf          # pr
 $plan | Invoke-SyncPlan -Database $db -Provider $providers -PasswordExportPath ./out/wachtwoorden-2026-12-03.csv
 ```
 
+### Import-RepeaterList
+`-Path [-ColumnMap]`. Leest een blijverslijst (CSV, `;` of `,`) en geeft unieke internnummers (strings). Kolom = `ColumnMap.InternalNumber` of de standaardaliassen (`Internnummer`, `Stamboeknummer`, …); andere kolommen worden genegeerd. Geen internnummerkolom = exception.
+```powershell
+$blijvers = Import-RepeaterList ./in/blijvers.csv -ColumnMap $config.ColumnMap
+```
+
+### Export-StateSnapshot
+`-Database -Path [-ColumnMap] [-WhatIf]`. Schrijft de actieve leerlingen uit de state als leerlingenlijst (`;`, UTF-8, kolomkoppen = eerste naam per veld uit `ColumnMap` of de standaard). Geeft het `FileInfo` terug. Bestaand bestand = exception.
+- Rollback van een jaarovergang = dit bestand als gewone import draaien: klassen terug, uitgeschreven leerlingen geheractiveerd (nieuw startwachtwoord), nieuw aangemaakte accounts uitgeschakeld. Klassen van `EnsureClass` blijven bestaan.
+```powershell
+Export-StateSnapshot -Database $db -Path ./out/rollback.csv -ColumnMap $config.ColumnMap
+```
+
 ### Get-SyncReport
 `-Database [-RunId]` (leeg = laatste run, ook via pipeline van een `Run`). Eén `SyncReport` per provider.
 ```powershell
@@ -115,9 +139,11 @@ Get-SyncReport -Database $db | Format-Table Provider, Succeeded, Failed, Skipped
 ## Scripts
 
 ### scripts/Sync-Students.ps1
-`-InputPath [-ConfigPath] [-DatabasePath] [-PasswordExportPath] [-LogPath] [-CompareLive] [-Force] [-JaarOvergang] [-EffectiveDate] [-WhatIf]`. Volledige flow: config → lijst → providers → plan → (bevestigen) → apply → rapport.
+`-InputPath [-ConfigPath] [-DatabasePath] [-PasswordExportPath] [-LogPath] [-CompareLive] [-Force] [-JaarOvergang] [-EffectiveDate] [-Repeater[]] [-RepeaterPath] [-RollbackPath] [-WhatIf]`. Volledige flow: config → lijst → providers → plan → (bevestigen) → apply → rapport.
 - Standaardpaden: `config/school.psd1`, `data/state.sqlite`, `out/wachtwoorden-<tijd>.csv`, `logs/import-<tijd>.log` of `logs/jaarovergang-<tijd>.log` (transcript).
 - `-JaarOvergang`: lijst = klasindeling volgend schooljaar; plan met `-Kind JaarOvergang`, `-EffectiveDate` standaard de eerstvolgende 1 september (vandaag als het 1 september is).
+- Blijvers: `-Repeater` en/of `-RepeaterPath` (CSV, `Import-RepeaterList`), samengevoegd; enkel met `-JaarOvergang` (anders exitcode 2). Tabel "Blijvers" vóór de items.
+- `-JaarOvergang`, na bevestiging en vóór de apply: `Export-StateSnapshot` naar `-RollbackPath` (standaard `out/rollback-<tijd>.csv`). Niet bij `-WhatIf` of afbreken.
 - Toont waarschuwingen, aantallen per provider/operatie en de items. Leeg plan = stoppen.
 - `-WhatIf`: preview-run (in audit), geen wijzigingen. Zonder `-Force`: `Doorvoeren? (j/n)`.
 - Ongeldige rij in de lijst = stoppen (anders zou die leerling uitgeschreven worden).
@@ -127,6 +153,8 @@ Get-SyncReport -Database $db | Format-Table Provider, Succeeded, Failed, Skipped
 ./scripts/Sync-Students.ps1 -InputPath ./in/lijst.csv           # vraagt bevestiging
 ./scripts/Sync-Students.ps1 -InputPath ./in/lijst.csv -Force    # geplande taak
 ./scripts/Sync-Students.ps1 -InputPath ./in/klassen-2027.csv -JaarOvergang -EffectiveDate 2027-09-01 -WhatIf
+./scripts/Sync-Students.ps1 -InputPath ./in/klassen-2027.csv -JaarOvergang -RepeaterPath ./in/blijvers.csv
+./scripts/Sync-Students.ps1 -InputPath ./out/rollback-20270831-090000.csv   # jaarovergang terugdraaien
 ```
 
 ## State (SQLite)

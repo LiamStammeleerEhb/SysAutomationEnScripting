@@ -73,6 +73,12 @@ docker compose run --rm pwsh -File ./scripts/Sync-Students.ps1 -InputPath ./exam
 - Ontbrekende klassen worden aangemaakt via `EnsureClass`. Voor AD zijn dat de klas-OU en eventueel de klasgroep. Bij een gewone import is een ontbrekende klas-OU een fout.
 - AD kent geen ingangsdatum en voert alles meteen uit. **Draai de jaarovergang dus pas eind augustus.** Het plan waarschuwt bij een datum in de toekomst.
 - Het plan waarschuwt ook als meer dan 30% van de actieve leerlingen uitgeschreven zou worden.
+- **Blijvers** houden hun huidige klas, ook als de lijst iets anders zegt. Geef ze mee met `-RepeaterPath ./examples/blijvers.csv` (kolom `Internnummer`) of `-Repeater 9003,9005`. De preview toont een tabel met blijvers. Een blijver die niet in de lijst staat, blijft actief in zijn klas. Een blijver die niet in de state staat, wordt gemeld.
+- **Rollback:** vlak voor de uitvoering schrijft het script de huidige state weg als `out/rollback-<tijdstip>.csv` (`-RollbackPath`). Terugdraaien is een gewone run met dat bestand:
+  ```bash
+  docker compose run --rm pwsh -File ./scripts/Sync-Students.ps1 -InputPath ./out/rollback-20270831-090000.csv -WhatIf
+  ```
+  Klassen gaan terug en uitgeschreven leerlingen worden geheractiveerd (met een nieuw startwachtwoord). Accounts die tijdens de jaarovergang nieuw aangemaakt zijn, worden uitgeschakeld. Het bestand bevat persoonsgegevens: bewaar het veilig en verwijder het na de schoolstart.
 
 ### Vanuit PowerShell
 ```powershell
@@ -124,7 +130,7 @@ docs/                   functions.md, decisions.md, smartschool-api.md
 
 ## Beperkingen
 - Naam- of geboortedatumwijzigingen worden in de state bijgewerkt, maar niet naar de providers gestuurd. De gebruikersnaam blijft bewust gelijk.
-- Lege klas-OU's van vorig jaar worden niet opgeruimd.
+- Lege klas-OU's van vorig jaar worden niet opgeruimd. Een rollback verwijdert ook geen klassen die de jaarovergang aangemaakt heeft.
 - Smartschool-klassen worden niet aangemaakt: die komen uit WISA.
 - Graph: geen licentietoewijzing, geen Teams per klas; `department` van uitgeschreven accounts blijft de laatste klas.
 - Nog niet getest tegen een echte AD, de echte Smartschool-API of een M365-tenant. Aannames staan in `docs/smartschool-api.md`.

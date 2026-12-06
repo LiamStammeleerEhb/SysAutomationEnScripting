@@ -1,15 +1,16 @@
-# Handoff — volgende feature: blijverslijst + rollback (jaarovergang)
+# Handoff — volgende feature: te kiezen (zie Open punten)
 
 Lees eerst `CLAUDE.md`. Daarna enkel wat hieronder nodig is (`docs/functions.md` voor signaturen).
 
-## Status (2026-12-06, na Graph)
+## Status (2026-12-06, na blijvers + rollback)
 Klaar en getest: config, leerlingimport + normalisatie, gebruikersnamen, providercontract + fake provider, SQLite-state, Smartschool SOAP-laag + mock + provider, plan/apply-kern, entry-script `scripts/Sync-Students.ps1` (plan tonen → bevestigen/`-Force` → apply → rapport, transcript in `logs/`, exitcodes 0/1/2), AD-provider `Providers/AD/` (koppeling `employeeID`, klas = OU, optionele klasgroep, idempotente `NewAccount`), jaarovergang (`New-SyncPlan -Kind JaarOvergang -EffectiveDate`, optionele contractoperatie `EnsureClass` (AD: klas-OU + klasgroep), script `-JaarOvergang`, waarschuwingen toekomstige datum en > 30% uitschrijvingen; zie functions.md).
 **Graph-provider** `Providers/Graph/` (REST, certificaat-auth via JWT-assertion, koppeling `employeeId`, afbakening `employeeType`, klas = `department` + optionele klasgroep, uitschrijven = `accountEnabled=false` + sessies intrekken; zie functions.md en decisions.md).
+**Blijvers + rollback**: `New-SyncPlan -Repeater` (klas uit state gaat voor, blijver niet in lijst blijft actief, `plan.Repeaters`), `Import-RepeaterList`, `Export-StateSnapshot` (rollback-bestand = state als leerlingenlijst; terugdraaien = gewone import), script `-Repeater`/`-RepeaterPath`/`-RollbackPath` (snapshot na bevestiging, vóór apply). Voorbeeld `examples/blijvers.csv`.
 README afgewerkt (installatie, config, gebruik, jaarovergang, tests, beperkingen); fictieve voorbeeldlijsten in `examples/`.
-Tests: 143 unit, 10 integratie (mock) + lab-tests AD en Graph (overgeslagen zonder AD/tenant), lint clean. CI: `.github/workflows/ci.yml` (unit + integratie tegen mock, via `docker compose` met `.env.example`).
+Tests: 157 unit, 10 integratie (mock) + lab-tests AD en Graph (overgeslagen zonder AD/tenant), lint clean. CI: `.github/workflows/ci.yml` (unit + integratie tegen mock, via `docker compose` met `.env.example`).
 
 Demo: `docker compose run --rm pwsh -File ./scripts/Sync-Students.ps1 -InputPath ./examples/leerlingen.csv -WhatIf`
-Jaarovergang: `... -InputPath ./examples/klassen-2027.csv -JaarOvergang -EffectiveDate 2027-09-01 -WhatIf`
+Jaarovergang: `... -InputPath ./examples/klassen-2027.csv -JaarOvergang -EffectiveDate 2027-09-01 -RepeaterPath ./examples/blijvers.csv -WhatIf`
 
 Flow in de module (wat het script doet):
 ```powershell
@@ -23,7 +24,7 @@ Get-SyncReport -Database $db
 ```
 
 ## Volgende taak
-**Blijverslijst + rollback-bestand bij de jaarovergang** (MVP-punt 7 uit `docs/voorstel.md`, nog niet gebouwd): blijvers (CSV of parameter) houden hun klas in `New-SyncPlan -Kind JaarOvergang`; preview toont expliciet wie als blijver is overgeslagen en meldt blijvers die niet in de state staan; rollback-bestand (vorige klas per leerling) zodat een jaarovergang terug te draaien is. Eerst voorstel.
+MVP (voorstel punt 1–10) is gebouwd. Kandidaten: extra's uit `docs/voorstel.md` (stop-vlag/goedkeuringsmodus, wachtwoordbeleid per integratie, MCP-toolset, UI), of labtests AD/Graph (zie Open punten). Eerst met gebruiker kiezen.
 
 ## Valkuilen
 - Graph: extensiemethodes (`GetRSAPrivateKey`) werken niet in PS; gebruik `[RSACertificateExtensions]::GetRSAPrivateKey($cert)`.
@@ -42,6 +43,7 @@ Get-SyncReport -Database $db
 - `Start-/Stop-Transcript` respecteren `-WhatIf`: in scripts `-WhatIf:$false` meegeven.
 - AD-cmdlets bestaan niet in de container: unit-tests definiëren globale stubs (zie `tests/Unit/ADProvider.Tests.ps1`), anders kan Pester niet mocken.
 - `Invoke-SyncPlan` heeft geen `-Kind`/`-EffectiveDate` meer: die staan op het plan.
+- Scripttests: altijd `-RollbackPath` in `$TestDrive` meegeven, anders schrijft een jaarovergangstest naar `out/`.
 - Providerscriptblocks: parameters die je niet gebruikt (bv. `EffectiveDate` in AD) weglaten, anders lint-warning; extra argumenten vallen in `$args`.
 
 ## Open punten

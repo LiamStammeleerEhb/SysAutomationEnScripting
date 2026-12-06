@@ -16,6 +16,8 @@ function New-SyncPlan {
         Soort run. JaarOvergang plant ook EnsureClass per klas en vereist EffectiveDate.
     .PARAMETER EffectiveDate
         Officiële ingangsdatum (jaarovergang: 1 september); wordt aan elke operatie doorgegeven.
+    .PARAMETER Repeater
+        Internnummers van blijvers (enkel JaarOvergang): ze houden hun klas uit de state en worden niet uitgeschreven.
     #>
     [CmdletBinding()]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
@@ -43,10 +45,14 @@ function New-SyncPlan {
         [ValidateSet('Import', 'JaarOvergang', 'Manual')]
         [string]$Kind = 'Import',
 
-        [Nullable[datetime]]$EffectiveDate
+        [Nullable[datetime]]$EffectiveDate,
+
+        [string[]]$Repeater
     )
 
     if ($Kind -eq 'JaarOvergang' -and -not $EffectiveDate) { throw 'Jaarovergang vereist -EffectiveDate.' }
+    $Repeater = @($Repeater | Where-Object { $_ -and "$_".Trim() } | ForEach-Object { "$_".Trim() } | Sort-Object -Unique)
+    if ($Repeater -and $Kind -ne 'JaarOvergang') { throw 'Blijvers (-Repeater) enkel bij -Kind JaarOvergang.' }
 
     $usernameConfig = if ($Config['Username']) { $Config['Username'] } else { @{} }
     $usernameArgs = @{}
@@ -79,6 +85,43 @@ function New-SyncPlan {
                 Reason         = $Reason
                 Student        = $StudentObject
             })
+    }
+
+    # Blijvers: klas uit de state gaat voor op de lijst; ontbreken ze in de lijst, dan blijven ze toch actief.
+    $repeaters = [Collections.Generic.List[object]]::new()
+    if ($Repeater) {
+        $activeById = @{}
+        foreach ($s in Get-StateStudent -Database $Database -Status Active) { $activeById[$s.InternalNumber] = $s }
+        $Student = @($Student)
+        foreach ($id in $Repeater) {
+            $current = $activeById[$id]
+            $index = [array]::FindIndex([object[]]$Student, [Predicate[object]] { param($x) $x.InternalNumber -eq $id })
+            $listedStudent = if ($index -ge 0) { $Student[$index] } else { $null }
+            $status = if (-not $current) { 'NotInState' } elseif ($listedStudent) { 'Kept' } else { 'KeptNotListed' }
+            $repeaters.Add([pscustomobject]@{
+                    PSTypeName     = 'Leerlingenbeheer.Repeater'
+                    InternalNumber = $id
+                    CurrentClass   = if ($current) { $current.ClassCode } else { $null }
+                    ListedClass    = if ($listedStudent) { $listedStudent.ClassCode } else { $null }
+                    Status         = $status
+                })
+            switch ($status) {
+                'NotInState' {
+                    $warnings.Add("Blijver '$id' staat niet (actief) in de state$(if (-not $listedStudent) { ' en niet in de lijst; genegeerd' } else { '; gewone verwerking volgens de lijst' }).")
+                }
+                'Kept' {
+                    $kept = $listedStudent.PSObject.Copy()
+                    $kept.ClassCode = $current.ClassCode
+                    $kept.GroupCode = $current.GroupCode
+                    $Student[$index] = $kept
+                }
+                'KeptNotListed' {
+                    $warnings.Add("Blijver '$id' staat niet in de lijst; blijft actief in $($current.ClassCode).")
+                    $Student += New-Student -InternalNumber $current.InternalNumber -FirstName $current.FirstName -LastName $current.LastName `
+                        -ClassCode $current.ClassCode -GroupCode $current.GroupCode -BirthDate $current.BirthDate
+                }
+            }
+        }
     }
 
     if ($EffectiveDate -and $EffectiveDate.Date -gt [datetime]::Today) {
@@ -187,6 +230,7 @@ function New-SyncPlan {
         Students      = $listedStudents.ToArray()
         Leavers       = $leavers.ToArray()
         Items         = $items.ToArray()
+        Repeaters     = $repeaters.ToArray()
         Warnings      = $warnings.ToArray()
     }
 }

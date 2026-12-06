@@ -7,6 +7,54 @@ BeforeAll {
     }
 }
 
+Describe 'Export-StateSnapshot en Import-RepeaterList' {
+    BeforeEach {
+        $db = Initialize-StateDatabase -Path (Join-Path $TestDrive "state-$([guid]::NewGuid()).sqlite")
+        $a = New-FakeProvider -Name 'FakeA'
+        $s1 = New-Student -InternalNumber 1001 -FirstName 'Émile' -LastName 'Dubois' -ClassCode '1AA' -GroupCode '1A' -BirthDate '2014-03-14'
+        $s2 = New-TestStudent 1002 'Sara' 'Peeters' '1AB'
+        New-SyncPlan -Student $s1, $s2 -Database $db -Provider $a | Invoke-SyncPlan -Database $db -Provider $a | Out-Null
+        New-SyncPlan -Student $s1 -Database $db -Provider $a | Invoke-SyncPlan -Database $db -Provider $a | Out-Null
+        $file = Join-Path $TestDrive "snap-$([guid]::NewGuid()).csv"
+    }
+
+    It 'schrijft enkel actieve leerlingen, terug te lezen met Import-StudentList' {
+        Export-StateSnapshot -Database $db -Path $file | Should -BeOfType [IO.FileInfo]
+        $back = @(Import-StudentList -Path $file)
+        $back | Should -HaveCount 1
+        $back[0].InternalNumber | Should -Be '1001'
+        $back[0].FirstName | Should -Be 'Émile'
+        $back[0].GroupCode | Should -Be '1A'
+        $back[0].BirthDate | Should -Be ([datetime]'2014-03-14')
+    }
+
+    It 'gebruikt de kolomnamen uit de config' {
+        Export-StateSnapshot -Database $db -Path $file -ColumnMap @{ ClassCode = 'Klasgroep' } | Out-Null
+        (Get-Content $file -TotalCount 1) | Should -Match 'Klasgroep'
+        (Import-StudentList -Path $file -ColumnMap @{ ClassCode = 'Klasgroep' }).ClassCode | Should -Be '1AA'
+    }
+
+    It '-WhatIf schrijft niets en een bestaand bestand wordt niet overschreven' {
+        Export-StateSnapshot -Database $db -Path $file -WhatIf
+        Test-Path $file | Should -BeFalse
+        'x' | Set-Content $file
+        { Export-StateSnapshot -Database $db -Path $file } | Should -Throw '*bestaat al*'
+    }
+
+    It 'leest blijvers met ; of , en kolomaliassen' {
+        "Internnummer;Opmerking`n1001;x`n 1002 ;`n1001;dubbel`n;leeg" | Set-Content $file
+        Import-RepeaterList -Path $file | Should -Be @('1001', '1002')
+        $f2 = Join-Path $TestDrive "b-$([guid]::NewGuid()).csv"
+        "Stamboeknummer,Naam`n1003,X" | Set-Content $f2
+        Import-RepeaterList -Path $f2 | Should -Be '1003'
+    }
+
+    It 'faalt zonder internnummerkolom' {
+        "Naam`nX" | Set-Content $file
+        { Import-RepeaterList -Path $file } | Should -Throw '*Internnummer*'
+    }
+}
+
 Describe 'Initialize-AccountProvider' {
     It 'maakt enkel ingeschakelde providers met bestaande factory' {
         $config = @{
@@ -134,6 +182,62 @@ Describe 'Sync-kern' {
                 'NewAccount:1004', 'MoveClass:1001:2AA@2026-09-01', 'MoveClass:1002:2AB@2026-09-01', 'DisableAccount:1003')
             @(Get-StateAccount -Database $db).InternalNumber | Should -Not -Contain '1AA'
             ($run.Audit | Where-Object operation -EQ 'EnsureClass').target | Should -Be @('1AA', '2AA', '2AB')
+        }
+
+        It 'blijver houdt zijn klas uit de state' {
+            $plan = New-SyncPlan -Student $next -Database $db -Provider $a -Kind JaarOvergang -EffectiveDate '2026-09-01' -Repeater 1001
+            $plan.Items | Where-Object InternalNumber -EQ '1001' | Should -BeNullOrEmpty
+            ($plan.Students | Where-Object InternalNumber -EQ '1001').ClassCode | Should -Be '1AA'
+            $plan.Repeaters | Should -HaveCount 1
+            $r = $plan.Repeaters[0]
+            $r.Status | Should -Be 'Kept'
+            $r.CurrentClass | Should -Be '1AA'
+            $r.ListedClass | Should -Be '2AA'
+            # Klas van de blijver wordt ook voorzien; de lijstklas 2AA niet meer.
+            ($plan.Items | Where-Object Operation -EQ 'EnsureClass').ClassCode | Should -Be @('1AA', '2AB')
+        }
+
+        It 'blijver die niet in de lijst staat, blijft actief' {
+            $plan = New-SyncPlan -Student $next -Database $db -Provider $a -Kind JaarOvergang -EffectiveDate '2026-09-01' -Repeater 1003 -WarningAction SilentlyContinue
+            $plan.Items | Where-Object InternalNumber -EQ '1003' | Should -BeNullOrEmpty
+            $plan.Leavers | Should -BeNullOrEmpty
+            $plan.Repeaters[0].Status | Should -Be 'KeptNotListed'
+            $plan.Warnings -join "`n" | Should -Match "Blijver '1003' staat niet in de lijst"
+        }
+
+        It 'meldt blijvers die niet in de state staan' {
+            $plan = New-SyncPlan -Student $next -Database $db -Provider $a -Kind JaarOvergang -EffectiveDate '2026-09-01' -Repeater 1004, 9999 -WarningAction SilentlyContinue
+            ($plan.Repeaters | Sort-Object InternalNumber).Status | Should -Be @('NotInState', 'NotInState')
+            ($plan.Items | Where-Object InternalNumber -EQ '1004').Operation | Should -Be 'Create'
+            $plan.Warnings -join "`n" | Should -Match "'9999'.*genegeerd"
+            $plan.Warnings -join "`n" | Should -Match "'1004'.*volgens de lijst"
+        }
+
+        It 'blijvers enkel bij een jaarovergang' {
+            { New-SyncPlan -Student $next -Database $db -Provider $a -Repeater 1001 } | Should -Throw '*JaarOvergang*'
+        }
+
+        It 'apply houdt de klas van een blijver in de state' {
+            New-SyncPlan -Student $next -Database $db -Provider $a -Kind JaarOvergang -EffectiveDate '2026-09-01' -Repeater 1001 |
+                Invoke-SyncPlan -Database $db -Provider $a | Out-Null
+            (Get-StateStudent -Database $db -InternalNumber 1001).ClassCode | Should -Be '1AA'
+            (Get-StateAccount -Database $db | Where-Object InternalNumber -EQ '1001').ClassCode | Should -Be '1AA'
+        }
+
+        It 'rollback-bestand zet een jaarovergang terug als gewone import' {
+            $file = Join-Path $TestDrive "rollback-$([guid]::NewGuid()).csv"
+            $before = Get-StateStudent -Database $db -Status Active | Select-Object InternalNumber, ClassCode
+            Export-StateSnapshot -Database $db -Path $file | Out-Null
+            New-SyncPlan -Student $next -Database $db -Provider $a -Kind JaarOvergang -EffectiveDate '2026-09-01' |
+                Invoke-SyncPlan -Database $db -Provider $a | Out-Null
+            $a.Context.Calls.Clear()
+
+            $plan = New-SyncPlan -Student (Import-StudentList -Path $file) -Database $db -Provider $a
+            ($plan.Items | ForEach-Object { "$($_.Operation):$($_.InternalNumber)" } | Sort-Object) |
+                Should -Be @('Create:1003', 'Disable:1004', 'MoveClass:1001', 'MoveClass:1002')
+            $plan | Invoke-SyncPlan -Database $db -Provider $a | Out-Null
+            Get-StateStudent -Database $db -Status Active | Select-Object InternalNumber, ClassCode |
+                ConvertTo-Json | Should -Be ($before | ConvertTo-Json)
         }
 
         It 'waarschuwt voor een ingangsdatum in de toekomst' {

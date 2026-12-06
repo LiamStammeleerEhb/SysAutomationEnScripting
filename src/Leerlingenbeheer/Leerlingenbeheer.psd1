@@ -17,6 +17,8 @@
         'New-SyncPlan'
         'Invoke-SyncPlan'
         'Get-SyncReport'
+        'Import-RepeaterList'
+        'Export-StateSnapshot'
         'Initialize-StateDatabase'
         'Get-StateStudent'
         'Get-StateAccount'

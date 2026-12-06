@@ -20,6 +20,12 @@
     Lijst is de klasindeling van het volgende schooljaar: klassen voorzien (EnsureClass), run-soort JaarOvergang.
 .PARAMETER EffectiveDate
     Officiële ingangsdatum. Bij -JaarOvergang standaard de eerstvolgende 1 september.
+.PARAMETER Repeater
+    Internnummers van blijvers (enkel met -JaarOvergang): ze houden hun huidige klas.
+.PARAMETER RepeaterPath
+    CSV met blijvers (kolom Internnummer); wordt samengevoegd met -Repeater.
+.PARAMETER RollbackPath
+    Rollback-bestand bij -JaarOvergang (standaard out/rollback-<tijdstip>.csv): state vóór de run, terug te zetten als gewone import.
 #>
 [CmdletBinding(SupportsShouldProcess)]
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'Interactief entry-script; output gaat ook naar transcript.')]
@@ -34,12 +40,16 @@ param(
     [switch]$CompareLive,
     [switch]$Force,
     [switch]$JaarOvergang,
-    [Nullable[datetime]]$EffectiveDate
+    [Nullable[datetime]]$EffectiveDate,
+    [string[]]$Repeater,
+    [string]$RepeaterPath,
+    [string]$RollbackPath
 )
 
 $ErrorActionPreference = 'Stop'
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 if (-not $PasswordExportPath) { $PasswordExportPath = "$PSScriptRoot/../out/wachtwoorden-$stamp.csv" }
+if (-not $RollbackPath) { $RollbackPath = "$PSScriptRoot/../out/rollback-$stamp.csv" }
 $kind = if ($JaarOvergang) { 'JaarOvergang' } else { 'Import' }
 if ($JaarOvergang -and -not $EffectiveDate) {
     $EffectiveDate = [datetime]::new((Get-Date).Year, 9, 1)
@@ -59,7 +69,7 @@ Start-Transcript -Path $LogPath -WhatIf:$false | Out-Null
 function Invoke-Sync {
     # Geeft de exitcode terug: 0 ok, 1 run (deels) mislukt, 2 invoer-/configfout.
     param($InputPath, $ConfigPath, $DatabasePath, $PasswordExportPath, [bool]$CompareLive, [bool]$Force, [bool]$Preview,
-        $Kind, $EffectiveDate)
+        $Kind, $EffectiveDate, [string[]]$Repeater, $RepeaterPath, $RollbackPath)
     try {
         $config = Import-SchoolConfig -Path $ConfigPath
         $students = @(Import-StudentList -Path $InputPath -ColumnMap $config.ColumnMap -ErrorAction SilentlyContinue -ErrorVariable rowErrors)
@@ -69,6 +79,9 @@ function Invoke-Sync {
             throw "$(@($rowErrors).Count) ongeldige rij(en) in '$InputPath'; corrigeer de lijst."
         }
         if (-not $students) { throw "Geen leerlingen in '$InputPath'." }
+        if ($RepeaterPath) { $Repeater = @($Repeater) + @(Import-RepeaterList -Path $RepeaterPath -ColumnMap $config.ColumnMap) }
+        $Repeater = @($Repeater | Where-Object { $_ })
+        if ($Repeater -and $Kind -ne 'JaarOvergang') { throw 'Blijvers enkel bij -JaarOvergang.' }
         $providers = @(Initialize-AccountProvider -Config $config)
         if (-not $providers) { throw 'Geen ingeschakelde providers.' }
         $db = Initialize-StateDatabase -Path $DatabasePath
@@ -84,8 +97,14 @@ function Invoke-Sync {
 
     $planArgs = @{ Kind = $Kind }
     if ($EffectiveDate) { $planArgs.EffectiveDate = $EffectiveDate }
+    if ($Repeater) { $planArgs.Repeater = $Repeater }
     $plan = New-SyncPlan -Student $students -Database $db -Provider $providers -Config $config -CompareLive:$CompareLive @planArgs
     foreach ($warning in $plan.Warnings) { Write-Host "  ! $warning" -ForegroundColor Yellow }
+    if ($plan.Repeaters) {
+        Write-Host 'Blijvers:' -ForegroundColor Cyan
+        $plan.Repeaters | Sort-Object InternalNumber |
+            Format-Table InternalNumber, CurrentClass, ListedClass, Status -AutoSize | Out-String | Write-Host
+    }
     if (-not $plan.Items) {
         Write-Host 'Niets te doen.' -ForegroundColor Green
         return 0
@@ -102,6 +121,10 @@ function Invoke-Sync {
         if (-not $Force -and (Read-Host 'Doorvoeren? (j/n)') -notmatch '^(j|ja|y|yes)$') {
             Write-Host 'Afgebroken, niets gewijzigd.' -ForegroundColor Yellow
             return 0
+        }
+        if ($Kind -eq 'JaarOvergang') {
+            $snapshot = Export-StateSnapshot -Database $db -Path $RollbackPath -ColumnMap $config.ColumnMap -Confirm:$false
+            Write-Host "Rollback-bestand: $($snapshot.FullName) (persoonsgegevens; terugdraaien = gewone run met dit bestand als -InputPath)"
         }
         $run = $plan | Invoke-SyncPlan -Database $db -Provider $providers -PasswordExportPath $PasswordExportPath -Confirm:$false
     }
@@ -121,7 +144,8 @@ function Invoke-Sync {
 
 try {
     $exitCode = Invoke-Sync -InputPath $InputPath -ConfigPath $ConfigPath -DatabasePath $DatabasePath `
-        -PasswordExportPath $PasswordExportPath -CompareLive $CompareLive -Force $Force -Preview $preview -Kind $kind -EffectiveDate $EffectiveDate
+        -PasswordExportPath $PasswordExportPath -CompareLive $CompareLive -Force $Force -Preview $preview -Kind $kind -EffectiveDate $EffectiveDate `
+        -Repeater $Repeater -RepeaterPath $RepeaterPath -RollbackPath $RollbackPath
 }
 catch {
     Write-Host "FOUT: $($_.Exception.Message)" -ForegroundColor Red
