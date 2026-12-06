@@ -45,4 +45,14 @@ Describe 'Sync naar Smartschool-mock' -Tag 'Mock' {
         $plan.Items | Should -BeNullOrEmpty
         $plan.Warnings | Should -BeNullOrEmpty
     }
+
+    It 'jaarovergang stuurt officialDate mee' {
+        New-SyncPlan -Student $students -Database $db -Provider $providers | Invoke-SyncPlan -Database $db -Provider $providers | Out-Null
+        $students[0].ClassCode = '2AA'
+        $plan = New-SyncPlan -Student $students -Database $db -Provider $providers -Kind JaarOvergang -EffectiveDate '2026-09-01'
+        $plan.Items.Operation | Should -Be 'MoveClass'   # Smartschool kent geen EnsureClass
+        $run = Invoke-SyncPlan -Plan $plan -Database $db -Provider $providers
+        $run.Kind | Should -Be 'JaarOvergang'
+        (Get-MockUser 1001).ClassHistory[-1].officialDate | Should -Be '2026-09-01'
+    }
 }

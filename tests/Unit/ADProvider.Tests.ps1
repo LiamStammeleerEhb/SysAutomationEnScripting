@@ -3,6 +3,9 @@ BeforeAll {
     $script:stubs = @{
         'Get-ADUser'               = 'param($Filter, $SearchBase, $Properties, $Server)'
         'Get-ADOrganizationalUnit' = 'param($Identity, $Server)'
+        'New-ADOrganizationalUnit' = 'param($Name, $Path, $Server)'
+        'Get-ADGroup'              = 'param($Identity, $Server)'
+        'New-ADGroup'              = 'param($Name, $SamAccountName, $GroupScope, $GroupCategory, $Path, $Server)'
         'New-ADUser'               = 'param($SamAccountName, $UserPrincipalName, $Name, $DisplayName, $GivenName, $Surname, $EmployeeID, $Path, $Enabled, $AccountPassword, $ChangePasswordAtLogon, [switch]$PassThru, $Server)'
         'Set-ADUser'               = 'param($Identity, $ChangePasswordAtLogon, $Server)'
         'Set-ADAccountPassword'    = 'param($Identity, [switch]$Reset, $NewPassword, $Server)'
@@ -59,7 +62,7 @@ Describe 'New-ADProvider' {
             Mock -ModuleName Leerlingenbeheer Get-ADOrganizationalUnit { [pscustomobject]@{ DistinguishedName = $Identity } }
             Mock -ModuleName Leerlingenbeheer New-ADUser { [pscustomobject]@{ SamAccountName = $SamAccountName; DistinguishedName = "CN=$Name,$Path" } }
             Mock -ModuleName Leerlingenbeheer Move-ADObject { [pscustomobject]@{ SamAccountName = 'emile.dubois'; DistinguishedName = "CN=emile.dubois,$TargetPath" } }
-            foreach ($c in 'Set-ADUser', 'Set-ADAccountPassword', 'Enable-ADAccount', 'Disable-ADAccount', 'Add-ADGroupMember', 'Remove-ADGroupMember') {
+            foreach ($c in 'New-ADOrganizationalUnit', 'Get-ADGroup', 'New-ADGroup', 'Set-ADUser', 'Set-ADAccountPassword', 'Enable-ADAccount', 'Disable-ADAccount', 'Add-ADGroupMember', 'Remove-ADGroupMember') {
                 Mock -ModuleName Leerlingenbeheer $c { }
             }
             $p = New-ADProvider -Settings $settings
@@ -156,6 +159,22 @@ Describe 'New-ADProvider' {
             Invoke-ProviderOperation $plain MoveClass -ArgumentList '1001', '2AA' | Out-Null
             Should -Invoke -ModuleName Leerlingenbeheer Add-ADGroupMember -Times 0
             Should -Invoke -ModuleName Leerlingenbeheer Move-ADObject -Times 1 -ParameterFilter { $Server -eq 'dc01' }
+        }
+
+        It 'EnsureClass maakt ontbrekende klas-OU en klasgroep' {
+            Mock -ModuleName Leerlingenbeheer Get-ADOrganizationalUnit { throw 'not found' }
+            Mock -ModuleName Leerlingenbeheer Get-ADGroup { throw 'not found' }
+            $r = Invoke-ProviderOperation $p EnsureClass -ArgumentList '3AA'
+            $r.Status | Should -Be 'Succeeded'
+            $r.Output | Should -Be "OU=3AA,$base"
+            Should -Invoke -ModuleName Leerlingenbeheer New-ADOrganizationalUnit -Times 1 -ParameterFilter { $Name -eq '3AA' -and $Path -eq $base }
+            Should -Invoke -ModuleName Leerlingenbeheer New-ADGroup -Times 1 -ParameterFilter { $Name -eq 'LL-3AA' -and $Path -eq "OU=3AA,$base" }
+        }
+
+        It 'EnsureClass op een bestaande klas wijzigt niets' {
+            Invoke-ProviderOperation $p EnsureClass -ArgumentList '1AA' | Out-Null
+            Should -Invoke -ModuleName Leerlingenbeheer New-ADOrganizationalUnit -Times 0
+            Should -Invoke -ModuleName Leerlingenbeheer New-ADGroup -Times 0
         }
 
         It 'meerdere accounts met hetzelfde employeeID is een fout' {

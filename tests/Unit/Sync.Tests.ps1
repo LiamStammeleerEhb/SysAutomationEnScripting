@@ -93,6 +93,65 @@ Describe 'Sync-kern' {
         }
     }
 
+    Context 'Jaarovergang' {
+        BeforeEach {
+            New-SyncPlan -Student $students -Database $db -Provider $a | Invoke-SyncPlan -Database $db -Provider $a | Out-Null
+            $a.Context.Calls.Clear()
+            $next = @(
+                New-TestStudent 1001 'Émile' 'Dubois' '2AA'
+                New-TestStudent 1002 'Emile' 'Dubois' '2AB'
+                New-TestStudent 1004 'Lien' 'Maes' '1AA'
+            )
+            $plain = New-AccountProvider -Name 'Plain' -GetState {} -NewAccount {} -DisableAccount {} -MoveClass {}
+        }
+
+        It 'vereist EffectiveDate' {
+            { New-SyncPlan -Student $next -Database $db -Provider $a -Kind JaarOvergang } | Should -Throw '*EffectiveDate*'
+        }
+
+        It 'plant EnsureClass per klas, enkel voor providers die het ondersteunen' {
+            $plan = New-SyncPlan -Student $next -Database $db -Provider $a, $plain -Kind JaarOvergang -EffectiveDate '2026-09-01'
+            $plan.Kind | Should -Be 'JaarOvergang'
+            $ensure = @($plan.Items | Where-Object Operation -EQ 'EnsureClass')
+            $ensure.Provider | Sort-Object -Unique | Should -Be 'FakeA'
+            $ensure.ClassCode | Should -Be @('1AA', '2AA', '2AB')
+        }
+
+        It 'een gewone import plant geen EnsureClass' {
+            $plan = New-SyncPlan -Student $next -Database $db -Provider $a
+            $plan.Kind | Should -Be 'Import'
+            $plan.Items.Operation | Should -Not -Contain 'EnsureClass'
+        }
+
+        It 'voert klassen eerst uit, met datum, zonder state voor klassen' {
+            $a.MoveClass = { param($Context, $InternalNumber, $ClassCode, $EffectiveDate) $Context.Calls.Add("MoveClass:${InternalNumber}:$ClassCode@$($EffectiveDate.ToString('yyyy-MM-dd'))") }
+            $run = New-SyncPlan -Student $next -Database $db -Provider $a -Kind JaarOvergang -EffectiveDate '2026-09-01' |
+                Invoke-SyncPlan -Database $db -Provider $a
+            $run.Kind | Should -Be 'JaarOvergang'
+            $run.Status | Should -Be 'Succeeded'
+            $a.Context.Calls | Should -Be @(
+                'EnsureClass:1AA', 'EnsureClass:2AA', 'EnsureClass:2AB',
+                'NewAccount:1004', 'MoveClass:1001:2AA@2026-09-01', 'MoveClass:1002:2AB@2026-09-01', 'DisableAccount:1003')
+            @(Get-StateAccount -Database $db).InternalNumber | Should -Not -Contain '1AA'
+            ($run.Audit | Where-Object operation -EQ 'EnsureClass').target | Should -Be @('1AA', '2AA', '2AB')
+        }
+
+        It 'waarschuwt voor een ingangsdatum in de toekomst' {
+            $plan = New-SyncPlan -Student $next -Database $db -Provider $a -Kind JaarOvergang -EffectiveDate ([datetime]::Today.AddDays(30)) -WarningAction SilentlyContinue
+            $plan.Warnings -join "`n" | Should -Match 'toekomst'
+        }
+    }
+
+    Context 'Waarschuwing massale uitschrijving' {
+        It 'waarschuwt boven 30% vanaf 10 actieve leerlingen' {
+            $many = 1..10 | ForEach-Object { New-TestStudent (2000 + $_) 'Leerling' "Nummer$_" '1AA' }
+            New-SyncPlan -Student $many -Database $db -Provider $a | Invoke-SyncPlan -Database $db -Provider $a | Out-Null
+            (New-SyncPlan -Student $many[0..6] -Database $db -Provider $a).Warnings | Should -BeNullOrEmpty
+            $plan = New-SyncPlan -Student $many[0..5] -Database $db -Provider $a -WarningAction SilentlyContinue
+            $plan.Warnings -join "`n" | Should -Match '4 van 10 .*40%'
+        }
+    }
+
     Context 'Invoke-SyncPlan' {
         It 'maakt accounts aan en registreert state en audit' {
             $run = New-SyncPlan -Student $students -Database $db -Provider $a, $b | Invoke-SyncPlan -Database $db -Provider $a, $b
@@ -144,8 +203,8 @@ Describe 'Sync-kern' {
             $p = New-AccountProvider -Name 'Dated' -Context @{ Dates = [Collections.Generic.List[object]]::new() } `
                 -GetState { } -DisableAccount { } -MoveClass { } `
                 -NewAccount { param($Context, $Student, $Username, $Password, $EffectiveDate) $Context.Dates.Add($EffectiveDate) }
-            New-SyncPlan -Student $students[0] -Database $db -Provider $p |
-                Invoke-SyncPlan -Database $db -Provider $p -EffectiveDate '2027-09-01' | Out-Null
+            New-SyncPlan -Student $students[0] -Database $db -Provider $p -EffectiveDate '2027-09-01' -WarningAction SilentlyContinue |
+                Invoke-SyncPlan -Database $db -Provider $p | Out-Null
             $p.Context.Dates[0] | Should -Be ([datetime]'2027-09-01')
         }
 

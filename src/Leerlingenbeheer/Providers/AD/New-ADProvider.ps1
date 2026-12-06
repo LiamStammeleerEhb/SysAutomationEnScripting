@@ -110,5 +110,18 @@ function New-ADProvider {
                 $user = Move-ADObject @ad -Identity $user -TargetPath $classOU -PassThru
             }
             Set-ADStudentClassGroup -Context $Context -User $user -OldClassCode $oldClass -NewClassCode $ClassCode
+        } `
+        -EnsureClass {
+            param($Context, $ClassCode)
+            $ad = $Context.AdParams
+            $dn = "OU=$ClassCode,$($Context.StudentsOU)"
+            try { Get-ADOrganizationalUnit @ad -Identity $dn | Out-Null }
+            catch { New-ADOrganizationalUnit @ad -Name $ClassCode -Path $Context.StudentsOU }
+            if ($Context.ClassGroupFormat) {
+                $group = $Context.ClassGroupFormat -f $ClassCode
+                try { Get-ADGroup @ad -Identity $group | Out-Null }
+                catch { New-ADGroup @ad -Name $group -SamAccountName $group -GroupScope Global -GroupCategory Security -Path $dn }
+            }
+            $dn
         }
 }

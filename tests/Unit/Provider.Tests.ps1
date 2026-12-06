@@ -33,6 +33,14 @@ Describe 'Invoke-ProviderOperation' {
         $r.Target | Should -Be '1'
     }
 
+    It 'EnsureClass is optioneel; zonder implementatie Failed' {
+        $p = New-AccountProvider -Name 'X' -GetState {} -NewAccount {} -DisableAccount {} -MoveClass {}
+        $r = Invoke-ProviderOperation $p EnsureClass -ArgumentList '1AA'
+        $r.Status | Should -Be 'Failed'
+        $r.Error | Should -Match 'ondersteunt EnsureClass niet'
+        (Invoke-ProviderOperation (New-FakeProvider) EnsureClass -ArgumentList '1AA').Status | Should -Be 'Succeeded'
+    }
+
     It 'voert niets uit bij -WhatIf, behalve GetState' {
         $p = New-FakeProvider
         (Invoke-ProviderOperation $p NewAccount -ArgumentList $student, 'a.b', $null -WhatIf).Status | Should -Be 'Skipped'

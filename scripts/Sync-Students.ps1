@@ -16,6 +16,10 @@
     Vergelijk de state met de live toestand van elke provider (waarschuwingen).
 .PARAMETER Force
     Niet om bevestiging vragen (geplande taak).
+.PARAMETER JaarOvergang
+    Lijst is de klasindeling van het volgende schooljaar: klassen voorzien (EnsureClass), run-soort JaarOvergang.
+.PARAMETER EffectiveDate
+    Officiële ingangsdatum. Bij -JaarOvergang standaard de eerstvolgende 1 september.
 #>
 [CmdletBinding(SupportsShouldProcess)]
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'Interactief entry-script; output gaat ook naar transcript.')]
@@ -28,13 +32,20 @@ param(
     [string]$PasswordExportPath,
     [string]$LogPath,
     [switch]$CompareLive,
-    [switch]$Force
+    [switch]$Force,
+    [switch]$JaarOvergang,
+    [Nullable[datetime]]$EffectiveDate
 )
 
 $ErrorActionPreference = 'Stop'
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 if (-not $PasswordExportPath) { $PasswordExportPath = "$PSScriptRoot/../out/wachtwoorden-$stamp.csv" }
-if (-not $LogPath) { $LogPath = "$PSScriptRoot/../logs/sync-$stamp.log" }
+$kind = if ($JaarOvergang) { 'JaarOvergang' } else { 'Import' }
+if ($JaarOvergang -and -not $EffectiveDate) {
+    $EffectiveDate = [datetime]::new((Get-Date).Year, 9, 1)
+    if ($EffectiveDate -lt [datetime]::Today) { $EffectiveDate = $EffectiveDate.AddYears(1) }
+}
+if (-not $LogPath) { $LogPath = "$PSScriptRoot/../logs/$($kind.ToLower())-$stamp.log" }
 $preview = [bool]$WhatIfPreference
 
 if (-not (Get-Module Leerlingenbeheer)) {
@@ -47,7 +58,8 @@ Start-Transcript -Path $LogPath -WhatIf:$false | Out-Null
 
 function Invoke-Sync {
     # Geeft de exitcode terug: 0 ok, 1 run (deels) mislukt, 2 invoer-/configfout.
-    param($InputPath, $ConfigPath, $DatabasePath, $PasswordExportPath, [bool]$CompareLive, [bool]$Force, [bool]$Preview)
+    param($InputPath, $ConfigPath, $DatabasePath, $PasswordExportPath, [bool]$CompareLive, [bool]$Force, [bool]$Preview,
+        $Kind, $EffectiveDate)
     try {
         $config = Import-SchoolConfig -Path $ConfigPath
         $students = @(Import-StudentList -Path $InputPath -ColumnMap $config.ColumnMap -ErrorAction SilentlyContinue -ErrorVariable rowErrors)
@@ -66,8 +78,13 @@ function Invoke-Sync {
         return 2
     }
     Write-Host "$($students.Count) leerling(en), providers: $($providers.Name -join ', ')"
+    if ($Kind -ne 'Import' -or $EffectiveDate) {
+        Write-Host "Soort: $Kind$(if ($EffectiveDate) { ", ingangsdatum $($EffectiveDate.ToString('yyyy-MM-dd'))" })" -ForegroundColor Cyan
+    }
 
-    $plan = New-SyncPlan -Student $students -Database $db -Provider $providers -Config $config -CompareLive:$CompareLive
+    $planArgs = @{ Kind = $Kind }
+    if ($EffectiveDate) { $planArgs.EffectiveDate = $EffectiveDate }
+    $plan = New-SyncPlan -Student $students -Database $db -Provider $providers -Config $config -CompareLive:$CompareLive @planArgs
     foreach ($warning in $plan.Warnings) { Write-Host "  ! $warning" -ForegroundColor Yellow }
     if (-not $plan.Items) {
         Write-Host 'Niets te doen.' -ForegroundColor Green
@@ -104,7 +121,7 @@ function Invoke-Sync {
 
 try {
     $exitCode = Invoke-Sync -InputPath $InputPath -ConfigPath $ConfigPath -DatabasePath $DatabasePath `
-        -PasswordExportPath $PasswordExportPath -CompareLive $CompareLive -Force $Force -Preview $preview
+        -PasswordExportPath $PasswordExportPath -CompareLive $CompareLive -Force $Force -Preview $preview -Kind $kind -EffectiveDate $EffectiveDate
 }
 catch {
     Write-Host "FOUT: $($_.Exception.Message)" -ForegroundColor Red

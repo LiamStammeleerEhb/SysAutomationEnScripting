@@ -11,7 +11,7 @@ function Invoke-ProviderOperation {
         $Provider,
 
         [Parameter(Mandatory)]
-        [ValidateSet('GetState', 'NewAccount', 'DisableAccount', 'MoveClass')]
+        [ValidateSet('GetState', 'NewAccount', 'DisableAccount', 'MoveClass', 'EnsureClass')]
         [string]$Operation,
 
         # Argumenten na Context, in contractvolgorde.
@@ -35,6 +35,12 @@ function Invoke-ProviderOperation {
     # GetState wijzigt niets en draait dus ook bij -WhatIf.
     $isRead = $Operation -eq 'GetState'
     if (-not $isRead -and -not $PSCmdlet.ShouldProcess("$($Provider.Name): $Target", $Operation)) {
+        return $result
+    }
+
+    if (-not $Provider.$Operation) {
+        $result.Status = 'Failed'
+        $result.Error = "Provider '$($Provider.Name)' ondersteunt $Operation niet."
         return $result
     }
 

@@ -12,6 +12,10 @@ function New-SyncPlan {
         Leest ook GetState van elke provider en meldt drift als waarschuwing.
     .PARAMETER IncludeNoChange
         Neemt ook NoChange-items op.
+    .PARAMETER Kind
+        Soort run. JaarOvergang plant ook EnsureClass per klas en vereist EffectiveDate.
+    .PARAMETER EffectiveDate
+        Officiële ingangsdatum (jaarovergang: 1 september); wordt aan elke operatie doorgegeven.
     #>
     [CmdletBinding()]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
@@ -34,8 +38,15 @@ function New-SyncPlan {
 
         [switch]$CompareLive,
 
-        [switch]$IncludeNoChange
+        [switch]$IncludeNoChange,
+
+        [ValidateSet('Import', 'JaarOvergang', 'Manual')]
+        [string]$Kind = 'Import',
+
+        [Nullable[datetime]]$EffectiveDate
     )
+
+    if ($Kind -eq 'JaarOvergang' -and -not $EffectiveDate) { throw 'Jaarovergang vereist -EffectiveDate.' }
 
     $usernameConfig = if ($Config['Username']) { $Config['Username'] } else { @{} }
     $usernameArgs = @{}
@@ -68,6 +79,18 @@ function New-SyncPlan {
                 Reason         = $Reason
                 Student        = $StudentObject
             })
+    }
+
+    if ($EffectiveDate -and $EffectiveDate.Date -gt [datetime]::Today) {
+        $warnings.Add("Ingangsdatum $($EffectiveDate.ToString('yyyy-MM-dd')) ligt in de toekomst; providers zonder ingangsdatum (AD) voeren alles meteen uit.")
+    }
+
+    if ($Kind -eq 'JaarOvergang') {
+        # Klassen eerst voorzien (idempotent), enkel bij providers die het ondersteunen.
+        $classes = $Student.ClassCode | Where-Object { $_ } | Sort-Object -Unique
+        foreach ($p in $Provider | Where-Object EnsureClass) {
+            foreach ($c in $classes) { Add-PlanItem $p.Name 'EnsureClass' $null $null $c 'Klas voorzien' $null }
+        }
     }
 
     $listed = @{}
@@ -120,6 +143,13 @@ function New-SyncPlan {
         if ($planned -or $s.Status -eq 'Active') { $leavers.Add($s) }
     }
 
+    # Veel uitschrijvingen tegelijk wijst eerder op een onvolledige lijst dan op echte vertrekkers.
+    $active = @(Get-StateStudent -Database $Database -Status Active).Count
+    $leaving = @($leavers | Where-Object Status -EQ 'Active').Count
+    if ($active -ge 10 -and $leaving / $active -gt 0.3) {
+        $warnings.Add("$leaving van $active actieve leerlingen worden uitgeschreven ($([math]::Round(100 * $leaving / $active))%). Is de lijst volledig?")
+    }
+
     if ($CompareLive) {
         foreach ($p in $Provider) {
             $live = Invoke-ProviderOperation -Provider $p -Operation GetState -Target '*'
@@ -149,12 +179,14 @@ function New-SyncPlan {
     foreach ($w in $warnings) { Write-Warning $w }
 
     [pscustomobject]@{
-        PSTypeName = 'Leerlingenbeheer.SyncPlan'
-        CreatedAt  = [datetime]::UtcNow
-        Providers  = @($Provider.Name)
-        Students   = $listedStudents.ToArray()
-        Leavers    = $leavers.ToArray()
-        Items      = $items.ToArray()
-        Warnings   = $warnings.ToArray()
+        PSTypeName    = 'Leerlingenbeheer.SyncPlan'
+        CreatedAt     = [datetime]::UtcNow
+        Kind          = $Kind
+        EffectiveDate = $EffectiveDate
+        Providers     = @($Provider.Name)
+        Students      = $listedStudents.ToArray()
+        Leavers       = $leavers.ToArray()
+        Items         = $items.ToArray()
+        Warnings      = $warnings.ToArray()
     }
 }

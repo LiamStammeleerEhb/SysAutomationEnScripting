@@ -6,15 +6,15 @@ Per functie: doel, parameters, output, voorbeeld. Bijwerken bij elke nieuwe/gewi
 
 **`Leerlingenbeheer.Student`**: `InternalNumber` (sleutel), `FirstName`, `LastName`, `ClassCode` (uppercase, geen spaties), `GroupCode`, `BirthDate` (datum of `$null`).
 
-**`Leerlingenbeheer.Provider`**: `Name`, `Context` (hashtable), `GetState`, `NewAccount`, `DisableAccount`, `MoveClass` (scriptblocks).
+**`Leerlingenbeheer.Provider`**: `Name`, `Context` (hashtable), `GetState`, `NewAccount`, `DisableAccount`, `MoveClass`, `EnsureClass` (scriptblocks; `EnsureClass` kan `$null` zijn).
 
 **`Leerlingenbeheer.Account`**: `Provider`, `InternalNumber`, `Username`, `ClassCode`, `Enabled`, `UpdatedAt`.
 
 **`Leerlingenbeheer.Run`**: `RunId`, `Kind`, `Preview`, `Status` (`Running`/`Succeeded`/`PartiallyFailed`/`Failed`), `StartedAt`, `FinishedAt`, `Succeeded`/`Failed`/`Skipped` (tellingen), `Audit`.
 
-**`Leerlingenbeheer.SyncPlan`**: `CreatedAt`, `Providers` (namen), `Students` (lijst, eerste bij dubbel internnummer), `Leavers` (uit te schrijven, uit state), `Items` (PlanItems), `Warnings` (drift, dubbels).
+**`Leerlingenbeheer.SyncPlan`**: `CreatedAt`, `Kind` (`Import`/`JaarOvergang`/`Manual`), `EffectiveDate` (of `$null`), `Providers` (namen), `Students` (lijst, eerste bij dubbel internnummer), `Leavers` (uit te schrijven, uit state), `Items` (PlanItems), `Warnings` (drift, dubbels, toekomstige ingangsdatum, massale uitschrijving).
 
-**`Leerlingenbeheer.PlanItem`**: `Provider`, `Operation` (`Create`/`MoveClass`/`Disable`/`NoChange`), `InternalNumber`, `Username`, `ClassCode` (doelklas), `Reason`, `Student`.
+**`Leerlingenbeheer.PlanItem`**: `Provider`, `Operation` (`EnsureClass`/`Create`/`MoveClass`/`Disable`/`NoChange`), `InternalNumber` (`$null` bij `EnsureClass`), `Username`, `ClassCode` (doelklas), `Reason`, `Student`.
 
 **`Leerlingenbeheer.SyncReport`**: `RunId`, `Preview`, `Provider`, `Succeeded`, `Failed`, `Skipped`, `Errors` (`"<operatie> <internnummer>: <melding>"`).
 
@@ -44,7 +44,7 @@ Import-StudentList -Path ./in/lijst.csv -ColumnMap @{ ClassCode = 'Klas 2026' } 
 ```
 
 ### New-AccountProvider
-Maakt een provider die het contract implementeert. Alle vier de operaties zijn verplicht. Elke scriptblock krijgt `Context` als eerste argument.
+Maakt een provider die het contract implementeert. De vier kernoperaties zijn verplicht; `EnsureClass` is optioneel. Elke scriptblock krijgt `Context` als eerste argument.
 
 | Operatie | Argumenten | Teruggave |
 |---|---|---|
@@ -52,9 +52,12 @@ Maakt een provider die het contract implementeert. Alle vier de operaties zijn v
 | `NewAccount` | `$Context, $Student, $Username, $Password` | vrij |
 | `DisableAccount` | `$Context, $InternalNumber` | vrij |
 | `MoveClass` | `$Context, $InternalNumber, $ClassCode` | vrij |
+| `EnsureClass` (optioneel) | `$Context, $ClassCode` | vrij; idempotent, enkel bij jaarovergang |
+
+Na de contractargumenten volgt `$EffectiveDate` als die in het plan staat (niet bij `GetState`/`EnsureClass`).
 
 ### Invoke-ProviderOperation
-Voert één operatie uit en geeft altijd een `OperationResult` terug: een fout bij één provider stopt de run niet. Ondersteunt `-WhatIf`/`-Confirm`; `GetState` draait ook bij `-WhatIf` (alleen lezen).
+Voert één operatie uit en geeft altijd een `OperationResult` terug: een fout bij één provider stopt de run niet. Operatie die de provider niet implementeert = `Failed`. Ondersteunt `-WhatIf`/`-Confirm`; `GetState` draait ook bij `-WhatIf` (alleen lezen).
 ```powershell
 Invoke-ProviderOperation -Provider $p -Operation MoveClass -ArgumentList '1001', '2AA' -Target '1001' -WhatIf
 ```
@@ -66,7 +69,7 @@ $providers = Initialize-AccountProvider -Config $config
 ```
 
 ### New-SyncPlan
-`-Student[] -Database -Provider[] [-Config] [-CompareLive] [-IncludeNoChange]`. Wijzigt niets. Bron = state-DB.
+`-Student[] -Database -Provider[] [-Config] [-CompareLive] [-IncludeNoChange] [-Kind Import] [-EffectiveDate]`. Wijzigt niets. Bron = state-DB.
 
 | Situatie (per leerling × provider) | Actie |
 |---|---|
@@ -75,9 +78,12 @@ $providers = Initialize-AccountProvider -Config $config
 | in lijst, andere klas | `MoveClass` |
 | in lijst, alles gelijk | `NoChange` (enkel met `-IncludeNoChange`) |
 | niet in lijst, account actief | `Disable` |
+| `-Kind JaarOvergang`, per klas in de lijst × provider met `EnsureClass` | `EnsureClass` |
 
 - Eén gebruikersnaam per leerling over alle providers (`Config.Username.Format`/`MaxLength`), uniek t.o.v. state én eerder in hetzelfde plan.
 - Leerlingen die niet in de lijst staan en nog `Active` zijn (of een actief account hebben) komen in `Leavers`.
+- `-Kind JaarOvergang` vereist `-EffectiveDate`. Kind en datum staan op het plan; `Invoke-SyncPlan` gebruikt ze, zodat preview en uitvoering gelijk zijn.
+- Waarschuwingen: ingangsdatum in de toekomst (providers zonder datum, zoals AD, voeren meteen uit); meer dan 30% van de actieve leerlingen uitgeschreven (vanaf 10 actieve).
 - `-CompareLive`: `GetState` per provider, verschillen met de state als `Warnings` (+ `Write-Warning`). Fout bij `GetState` = waarschuwing, geen exception.
 ```powershell
 $plan = New-SyncPlan -Student (Import-StudentList ./in/lijst.csv) -Database $db -Provider $providers -Config $config
@@ -85,16 +91,16 @@ $plan.Items | Format-Table Provider, Operation, InternalNumber, Username, ClassC
 ```
 
 ### Invoke-SyncPlan
-`-Plan (pipeline) -Database -Provider[] [-Kind Import] [-PasswordExportPath] [-EffectiveDate] [-WhatIf]`. Geeft de `Run` terug (met audit).
+`-Plan (pipeline) -Database -Provider[] [-PasswordExportPath] [-WhatIf]`. Run-soort en ingangsdatum komen uit het plan. Geeft de `Run` terug (met audit).
 1. `Start-StateRun` (preview bij `-WhatIf`).
 2. Leerlingen uit het plan opslaan (`Active`).
-3. Items in volgorde `Create` → `MoveClass` → `Disable`; per item `Invoke-ProviderOperation` + auditregel. Bij succes: `Set-StateAccount`. Fout = waarschuwing, volgende item gaat door. Provider niet meegegeven = `Failed` in audit.
+3. Items in volgorde `EnsureClass` → `Create` → `MoveClass` → `Disable`; `EnsureClass` krijgt de klascode als target en schrijft geen state; per item `Invoke-ProviderOperation` + auditregel. Bij succes: `Set-StateAccount`. Fout = waarschuwing, volgende item gaat door. Provider niet meegegeven = `Failed` in audit.
 4. `Leavers` → status `Left`.
 5. `Complete-StateRun` (status uit audit; exception = `Failed`).
 
 - `-WhatIf`: enkel run + `Skipped`-audit, geen provider- of state-wijzigingen.
 - `-PasswordExportPath`: één startwachtwoord per leerling (alle providers), enkel in geheugen als `SecureString`; na de run (ook bij exception) CSV met `InternalNumber;Username;ClassCode;Password` voor geslaagde `Create`s. Bestaand bestand = exception vóór de run. Zonder pad: geen wachtwoord meegegeven.
-- `-EffectiveDate`: doorgegeven als laatste argument aan elke operatie (jaarovergang: 1 september).
+- `Plan.EffectiveDate`: doorgegeven als laatste argument aan `NewAccount`/`MoveClass`/`DisableAccount` (jaarovergang: 1 september).
 ```powershell
 $plan | Invoke-SyncPlan -Database $db -Provider $providers -WhatIf          # preview
 $plan | Invoke-SyncPlan -Database $db -Provider $providers -PasswordExportPath ./out/wachtwoorden-2026-12-03.csv
@@ -109,8 +115,9 @@ Get-SyncReport -Database $db | Format-Table Provider, Succeeded, Failed, Skipped
 ## Scripts
 
 ### scripts/Sync-Students.ps1
-`-InputPath [-ConfigPath] [-DatabasePath] [-PasswordExportPath] [-LogPath] [-CompareLive] [-Force] [-WhatIf]`. Volledige flow: config → lijst → providers → plan → (bevestigen) → apply → rapport.
-- Standaardpaden: `config/school.psd1`, `data/state.sqlite`, `out/wachtwoorden-<tijd>.csv`, `logs/sync-<tijd>.log` (transcript).
+`-InputPath [-ConfigPath] [-DatabasePath] [-PasswordExportPath] [-LogPath] [-CompareLive] [-Force] [-JaarOvergang] [-EffectiveDate] [-WhatIf]`. Volledige flow: config → lijst → providers → plan → (bevestigen) → apply → rapport.
+- Standaardpaden: `config/school.psd1`, `data/state.sqlite`, `out/wachtwoorden-<tijd>.csv`, `logs/import-<tijd>.log` of `logs/jaarovergang-<tijd>.log` (transcript).
+- `-JaarOvergang`: lijst = klasindeling volgend schooljaar; plan met `-Kind JaarOvergang`, `-EffectiveDate` standaard de eerstvolgende 1 september (vandaag als het 1 september is).
 - Toont waarschuwingen, aantallen per provider/operatie en de items. Leeg plan = stoppen.
 - `-WhatIf`: preview-run (in audit), geen wijzigingen. Zonder `-Force`: `Doorvoeren? (j/n)`.
 - Ongeldige rij in de lijst = stoppen (anders zou die leerling uitgeschreven worden).
@@ -119,6 +126,7 @@ Get-SyncReport -Database $db | Format-Table Provider, Succeeded, Failed, Skipped
 ./scripts/Sync-Students.ps1 -InputPath ./in/lijst.csv -WhatIf
 ./scripts/Sync-Students.ps1 -InputPath ./in/lijst.csv           # vraagt bevestiging
 ./scripts/Sync-Students.ps1 -InputPath ./in/lijst.csv -Force    # geplande taak
+./scripts/Sync-Students.ps1 -InputPath ./in/klassen-2027.csv -JaarOvergang -EffectiveDate 2027-09-01 -WhatIf
 ```
 
 ## State (SQLite)
@@ -201,7 +209,7 @@ Invoke-SmartschoolCall -Settings $config.Providers.Smartschool -Method saveUserT
 | `ClassGroupFormat` | — | bv. `LL-{0}`: klasgroep per klas. Leeg = enkel OU |
 | `ForcePasswordChange` | `$true` | `ChangePasswordAtLogon` bij aanmaken/heractiveren |
 
-Koppeling via `employeeID` = internnummer. Klas-OU moet bestaan (wordt nooit aangemaakt). DN's in de config exact zoals in AD.
+Koppeling via `employeeID` = internnummer. Klas-OU moet bestaan; enkel `EnsureClass` (jaarovergang) maakt ze aan. DN's in de config exact zoals in AD.
 
 | Operatie | AD |
 |---|---|
@@ -209,6 +217,7 @@ Koppeling via `employeeID` = internnummer. Klas-OU moet bestaan (wordt nooit aan
 | `NewAccount` | nieuw → `New-ADUser` (Name = gebruikersnaam, actief enkel met wachtwoord). Bestaat al → wachtwoord reset, enable, verplaatsen, klasgroep; geeft bestaande gebruikersnaam terug |
 | `DisableAccount` | disable, uit klasgroep, naar `DisabledOU`. Onbekend internnummer = fout |
 | `MoveClass` | naar klas-OU, klasgroep wisselen |
+| `EnsureClass` | klas-OU onder `StudentsOU` aanmaken als ze ontbreekt; met `ClassGroupFormat` ook de klasgroep (Global, Security) in die OU. Geeft de OU-DN |
 
 `EffectiveDate` wordt genegeerd (AD kent geen ingangsdatum).
 

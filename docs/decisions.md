@@ -38,3 +38,7 @@ Formaat: datum · onderdeel · keuze · alternatieven · reden · status (getest
 | 2026-12-06 | AD klas-OU | ontbrekende OU = fout, nooit aanmaken | automatisch aanmaken | tikfout in de lijst maakt geen OU's aan; jaarovergang kan OU's later bewust aanmaken | getest (unit) |
 | 2026-12-06 | AD heractivatie | `NewAccount` op bestaand account: wachtwoord reset + enable + verplaatsen | enkel enable | leerling staat opnieuw in de wachtwoordexport, dus moet dat wachtwoord ook werken | getest (unit) |
 | 2026-12-06 | AD klasgroep | optioneel via `ClassGroupFormat` | altijd groep, of nooit | niet elke school gebruikt klasgroepen; OU volstaat voor GPO's | getest (unit) |
+| 2026-12-06 | Jaarovergang klassen | optionele contractoperatie `EnsureClass`, enkel gepland bij `-Kind JaarOvergang` | AD-specifieke stap in het script; altijd aanmaken | zichtbaar in plan/`-WhatIf`, kern blijft provider-agnostisch; gewone import houdt 'ontbrekende OU = fout' | getest (unit) |
+| 2026-12-06 | Kind/datum op het plan | `New-SyncPlan -Kind -EffectiveDate`, `Invoke-SyncPlan` leest ze | parameters op `Invoke-SyncPlan` | preview en uitvoering kunnen niet met andere waarden draaien | getest (unit + mock) |
+| 2026-12-06 | Smartschool-klassen | niet aanmaken (`saveClass` niet gebruikt) | `EnsureClass` via `saveClass` | klassen komen in de praktijk uit WISA; mock ondersteunt het niet | — |
+| 2026-12-06 | Massale uitschrijving | waarschuwing bij > 30% (vanaf 10 actieve) | harde stop | de operator bevestigt het plan toch; jaarovergang heeft legitiem ~1/6 vertrekkers | getest (unit) |

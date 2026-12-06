@@ -1,15 +1,14 @@
 function Invoke-SyncPlan {
     <#
     .SYNOPSIS
-        Voert een SyncPlan uit met audit per actie. -WhatIf registreert een preview-run zonder wijzigingen. Zie docs/functions.md.
+        Voert een SyncPlan uit met audit per actie. -WhatIf registreert een preview-run zonder wijzigingen.
+        Kind en EffectiveDate komen uit het plan. Zie docs/functions.md.
     .PARAMETER Plan
         Resultaat van New-SyncPlan.
     .PARAMETER Provider
         Providers uit Initialize-AccountProvider; gekoppeld op naam.
     .PARAMETER PasswordExportPath
         CSV voor startwachtwoorden van nieuwe accounts. Zonder pad worden geen wachtwoorden gezet.
-    .PARAMETER EffectiveDate
-        Officiële datum voor klaswissel/uitschrijving (jaarovergang). Leeg = vandaag (provider bepaalt).
     #>
     [CmdletBinding(SupportsShouldProcess)]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingPlainTextForPassword', 'PasswordExportPath',
@@ -27,12 +26,7 @@ function Invoke-SyncPlan {
         [PSTypeName('Leerlingenbeheer.Provider')]
         [object[]]$Provider,
 
-        [ValidateSet('Import', 'JaarOvergang', 'Manual')]
-        [string]$Kind = 'Import',
-
-        [string]$PasswordExportPath,
-
-        [Nullable[datetime]]$EffectiveDate
+        [string]$PasswordExportPath
     )
 
     process {
@@ -44,11 +38,11 @@ function Invoke-SyncPlan {
         $providers = @{}
         foreach ($p in $Provider) { $providers[$p.Name] = $p }
         $dateArg = @()
-        if ($EffectiveDate) { $dateArg = @($EffectiveDate) }
-        $order = @{ Create = 0; MoveClass = 1; Disable = 2 }
-        $operationOf = @{ Create = 'NewAccount'; MoveClass = 'MoveClass'; Disable = 'DisableAccount' }
+        if ($Plan.EffectiveDate) { $dateArg = @($Plan.EffectiveDate) }
+        $order = @{ EnsureClass = 0; Create = 1; MoveClass = 2; Disable = 3 }
+        $operationOf = @{ EnsureClass = 'EnsureClass'; Create = 'NewAccount'; MoveClass = 'MoveClass'; Disable = 'DisableAccount' }
 
-        $runId = Start-StateRun -Database $Database -Kind $Kind -Preview:$preview
+        $runId = Start-StateRun -Database $Database -Kind $Plan.Kind -Preview:$preview
         $passwords = @{}      # internnummer -> SecureString (enkel in geheugen)
         $exported = [ordered]@{}  # internnummer -> exportregel, enkel na geslaagde Create
         $runStatus = $null
@@ -58,10 +52,11 @@ function Invoke-SyncPlan {
                 $Plan.Students | Set-StateStudent -Database $Database -WhatIf:$false -Confirm:$false
             }
 
-            $items = $Plan.Items | Where-Object Operation -In $order.Keys | Sort-Object { $order[$_.Operation] }, InternalNumber
+            $items = $Plan.Items | Where-Object Operation -In $order.Keys | Sort-Object { $order[$_.Operation] }, InternalNumber, ClassCode
             foreach ($item in $items) {
                 $operation = $operationOf[$item.Operation]
-                $id = $item.InternalNumber
+                $isClass = $item.Operation -eq 'EnsureClass'
+                $id = if ($isClass) { $item.ClassCode } else { $item.InternalNumber }
                 $p = $providers[$item.Provider]
 
                 $result = [pscustomobject]@{
@@ -87,6 +82,7 @@ function Invoke-SyncPlan {
                         }
                         'MoveClass' { $arguments = @($id, $item.ClassCode) + $dateArg }
                         'Disable' { $arguments = @($id) + $dateArg }
+                        'EnsureClass' { $arguments = @($id) }
                     }
                     $result = Invoke-ProviderOperation -Provider $p -Operation $operation -ArgumentList $arguments -Target $id -WhatIf:$false -Confirm:$false
                 }
@@ -96,6 +92,7 @@ function Invoke-SyncPlan {
                     if ($result.Status -eq 'Failed') { Write-Warning "[$($item.Provider)] $($item.Operation) '$id' mislukt: $($result.Error)" }
                     continue
                 }
+                if ($isClass) { continue }   # klassen zitten niet in de state
 
                 try {
                     $enabled = $item.Operation -ne 'Disable'

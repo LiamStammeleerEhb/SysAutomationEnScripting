@@ -47,6 +47,14 @@ Describe 'Sync-Students.ps1' {
         Get-Content $log -Raw | Should -Not -Match ((Import-Csv $pw -Delimiter ';')[0].Password)
     }
 
+    It '-JaarOvergang voorziet klassen en registreert de run-soort' {
+        Invoke-SyncScript @{ Force = $true; JaarOvergang = $true; EffectiveDate = '2026-09-01' } | Should -Be 0
+        $fake.Context.Calls | Should -Be @('EnsureClass:1AA', 'EnsureClass:1AB', 'NewAccount:1001', 'NewAccount:1002')
+        $db = Initialize-StateDatabase -Path $script:DatabasePath
+        (Get-StateRun -Database $db).Kind | Should -Be 'JaarOvergang'
+        $script:HostOutput | Should -Match 'ingangsdatum 2026-09-01'
+    }
+
     It 'vraagt bevestiging en breekt af bij nee' {
         Mock Read-Host { 'n' }
         Invoke-SyncScript | Should -Be 0

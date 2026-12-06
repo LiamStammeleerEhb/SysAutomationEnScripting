@@ -45,5 +45,10 @@ function New-FakeProvider {
             $Context.Calls.Add("MoveClass:${InternalNumber}:$ClassCode")
             if ('MoveClass' -in $Context.FailOn) { throw 'MoveClass faalt (fake)' }
             $Context.Accounts[$InternalNumber].ClassCode = $ClassCode
+        } `
+        -EnsureClass {
+            param($Context, $ClassCode)
+            $Context.Calls.Add("EnsureClass:$ClassCode")
+            if ('EnsureClass' -in $Context.FailOn) { throw 'EnsureClass faalt (fake)' }
         }
 }

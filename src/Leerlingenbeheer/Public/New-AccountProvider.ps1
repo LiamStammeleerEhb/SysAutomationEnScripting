@@ -20,6 +20,8 @@ function New-AccountProvider {
         [Parameter(Mandatory)] [scriptblock]$DisableAccount,
         # param($Context, $InternalNumber, $ClassCode)
         [Parameter(Mandatory)] [scriptblock]$MoveClass,
+        # Optioneel. param($Context, $ClassCode): klas aanmaken als ze ontbreekt (jaarovergang). Idempotent.
+        [scriptblock]$EnsureClass,
 
         # Provider-specifieke instellingen (URL, OU, ...). Wordt als eerste argument doorgegeven.
         [hashtable]$Context = @{}
@@ -33,5 +35,6 @@ function New-AccountProvider {
         NewAccount     = $NewAccount
         DisableAccount = $DisableAccount
         MoveClass      = $MoveClass
+        EnsureClass    = $EnsureClass
     }
 }
