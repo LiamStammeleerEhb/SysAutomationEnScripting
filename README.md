@@ -1,5 +1,7 @@
 # Leerlingenbeheer
 
+[![CI](https://github.com/LiamStammeleerEhb/SysAutomationEnScripting/actions/workflows/ci.yml/badge.svg)](https://github.com/LiamStammeleerEhb/SysAutomationEnScripting/actions/workflows/ci.yml)
+
 PowerShell 7-module die leerlingaccounts synchroniseert vanuit de leerlingenlijst (CSV/XLSX uit WISA) naar Active Directory en Smartschool. Graph/M365 volgt later.
 
 Werkwijze **plan → apply**: eerst wordt een plan berekend (aanmaken, klas wijzigen, uitschrijven) en getoond. Pas na bevestiging wordt het uitgevoerd. Elke run komt met audit in een SQLite-statedatabase. Elk platform is een *provider* achter hetzelfde contract (`GetState`, `NewAccount`, `DisableAccount`, `MoveClass`, optioneel `EnsureClass`). Een fout bij één provider stopt de andere niet.
@@ -84,12 +86,15 @@ SMARTSCHOOL_ACCESSCODE=mock-accesscode docker compose up -d --force-recreate --w
 docker compose run --rm -e SMARTSCHOOL_ACCESSCODE=mock-accesscode -e SMARTSCHOOL_URL=http://smartschool-mock:8080/Webservices/V3 pwsh -NonInteractive -File ./scripts/test.ps1 -Path ./tests/Integration
 ```
 
+CI (`.github/workflows/ci.yml`) draait beide bij elke push en pull request op `main`, met dezelfde container.
+
 De AD-integratietest wordt overgeslagen zonder AD. Op de lab-VM zet je `LB_AD_STUDENTSOU`, `LB_AD_DISABLEDOU` en `LB_AD_UPNSUFFIX`, maak je de OU's `1AA` en `2AA` aan en draai je `Invoke-Pester ./tests/Integration/ADProvider.Tests.ps1`.
 
 ## Structuur
 ```
 src/Leerlingenbeheer/   module: Public/ (geëxporteerd), Private/, Providers/<Naam>/
 scripts/                Sync-Students.ps1 (entry), test.ps1
+.github/workflows/      ci.yml (unit + integratie tegen mock)
 config/                 *.example.psd1 (template)
 mock/smartschool/       Pode-mock van de Smartschool-webservice
 tests/Unit, tests/Integration

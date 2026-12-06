@@ -5,7 +5,7 @@ Lees eerst `CLAUDE.md`. Daarna enkel wat hieronder nodig is (`docs/functions.md`
 ## Status (2026-12-06)
 Klaar en getest: config, leerlingimport + normalisatie, gebruikersnamen, providercontract + fake provider, SQLite-state, Smartschool SOAP-laag + mock + provider, plan/apply-kern, entry-script `scripts/Sync-Students.ps1` (plan tonen → bevestigen/`-Force` → apply → rapport, transcript in `logs/`, exitcodes 0/1/2), AD-provider `Providers/AD/` (koppeling `employeeID`, klas = OU, optionele klasgroep, idempotente `NewAccount`), **jaarovergang** (`New-SyncPlan -Kind JaarOvergang -EffectiveDate`, optionele contractoperatie `EnsureClass` (AD: klas-OU + klasgroep), script `-JaarOvergang`, waarschuwingen toekomstige datum en > 30% uitschrijvingen; zie functions.md).
 README afgewerkt (installatie, config, gebruik, jaarovergang, tests, beperkingen); fictieve voorbeeldlijsten in `examples/`.
-Tests: 112 unit, 10 integratie (mock) + 1 lab-test AD (overgeslagen zonder AD), lint clean.
+Tests: 112 unit, 10 integratie (mock) + 1 lab-test AD (overgeslagen zonder AD), lint clean. CI: `.github/workflows/ci.yml` (unit + integratie tegen mock, via `docker compose` met `.env.example`).
 
 Demo: `docker compose run --rm pwsh -File ./scripts/Sync-Students.ps1 -InputPath ./examples/leerlingen.csv -WhatIf`
 Jaarovergang: `... -InputPath ./examples/klassen-2027.csv -JaarOvergang -EffectiveDate 2027-09-01 -WhatIf`
@@ -41,7 +41,6 @@ Get-SyncReport -Database $db
 - Providerscriptblocks: parameters die je niet gebruikt (bv. `EffectiveDate` in AD) weglaten, anders lint-warning; extra argumenten vallen in `$args`.
 
 ## Open punten
-- Er is geen CI-workflow (`.github/workflows`), ondanks "unit-tests draaien in CI" in CLAUDE.md.
 - AD draait niet in de container: lokaal demo'en met `AD.Enabled = $false`.
 - Bij ICT-coördinator: internnummer = WISA-nummer? Smartschool-aannames in `docs/smartschool-api.md`.
 - Wijziging van naam/geboortedatum wordt in state bijgewerkt maar niet naar providers gepusht (geen contractoperatie). Gebruikersnaam blijft bewust gelijk.

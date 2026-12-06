@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # .env.example bevat enkel de fictieve mock-accesscode
+      - run: cp .env.example .env
+      - run: docker compose build pwsh
+      - name: Pester + PSScriptAnalyzer
+        run: docker compose run --rm -T pwsh -NonInteractive -File ./scripts/test.ps1
+
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cp .env.example .env
+      - run: docker compose build pwsh smartschool-mock
+      - name: Mock starten
+        run: docker compose up -d --wait smartschool-mock
+      - name: Integratietests (mock)
+        run: docker compose run --rm -T pwsh -NonInteractive -File ./scripts/test.ps1 -Path ./tests/Integration
+      - name: Mock-log bij fout
+        if: failure()
+        run: docker compose logs smartschool-mock
