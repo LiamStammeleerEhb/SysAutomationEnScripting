@@ -10,7 +10,7 @@ jobs:
   unit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       # .env.example bevat enkel de fictieve mock-accesscode
       - run: cp .env.example .env
       - run: docker compose build pwsh
@@ -20,7 +20,7 @@ jobs:
   integration:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: cp .env.example .env
       - run: docker compose build pwsh smartschool-mock
       - name: Mock starten
