@@ -44,7 +44,7 @@ Describe 'Sync-Students.ps1' {
         $fake.Context.Calls | Should -Be @('NewAccount:1001', 'NewAccount:1002')
         (Import-Csv $pw -Delimiter ';').Count | Should -Be 2
         Get-Content $log -Raw | Should -Match 'Succeeded'
-        Get-Content $log -Raw | Should -Not -Match ((Import-Csv $pw -Delimiter ';')[0].Password)
+        Get-Content $log -Raw | Should -Not -Match ([regex]::Escape((Import-Csv $pw -Delimiter ';')[0].Password))
     }
 
     It '-JaarOvergang voorziet klassen en registreert de run-soort' {

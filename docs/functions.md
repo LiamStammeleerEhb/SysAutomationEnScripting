@@ -63,7 +63,7 @@ Invoke-ProviderOperation -Provider $p -Operation MoveClass -ArgumentList '1001',
 ```
 
 ### Initialize-AccountProvider
-Per provider in `Config.Providers` met `Enabled = $true`: `New-<Naam>Provider -Settings <blok>`. Uitgeschakeld = overgeslagen (stop-vlag). Ingeschakeld zonder factory (bv. `Graph` nu): waarschuwing, overgeslagen.
+Per provider in `Config.Providers` met `Enabled = $true`: `New-<Naam>Provider -Settings <blok>`. Uitgeschakeld = overgeslagen (stop-vlag). Ingeschakeld zonder factory: waarschuwing, overgeslagen.
 ```powershell
 $providers = Initialize-AccountProvider -Config $config
 ```
@@ -231,8 +231,54 @@ Koppeling via `employeeID` = internnummer. Klas-OU moet bestaan; enkel `EnsureCl
 
 Lab-test: `tests/Integration/ADProvider.Tests.ps1`, overgeslagen zonder AD-module of `$env:LB_AD_STUDENTSOU` (+ `LB_AD_DISABLEDOU`, `LB_AD_UPNSUFFIX`; OU's `1AA` en `2AA` moeten bestaan).
 
+## Graph / M365 (Providers/Graph)
+
+### New-GraphProvider
+`-Settings` = providerblok uit de config. Gewone REST-aanroepen (`Invoke-RestMethod`), geen Microsoft.Graph-SDK. Aanmelden met client credentials en een **certificaat** (JWT client assertion), geen client secret. Faalt meteen zonder `TenantId`, `ClientId`, `UpnSuffix` of certificaatinstelling; het certificaat zelf wordt pas bij de eerste aanroep geladen.
+
+| Sleutel | Omgevingsvariabele | Standaard | Betekenis |
+|---|---|---|---|
+| `TenantId` | `LB_GRAPH_TENANTID` | — (verplicht) | Entra-tenant |
+| `ClientId` | `LB_GRAPH_CLIENTID` | — (verplicht) | app-registratie |
+| `CertificatePath` | `LB_GRAPH_CERTPATH` | — | pfx buiten de repo; wachtwoord enkel via `LB_GRAPH_CERTPASSWORD` |
+| `CertificateThumbprint` | `LB_GRAPH_CERTTHUMBPRINT` | — | alternatief: certificaat uit de store (`My`, CurrentUser, dan LocalMachine) |
+| `UpnSuffix` | `LB_GRAPH_UPNSUFFIX` | — (verplicht) | UPN = `<gebruikersnaam>@<UpnSuffix>` (geverifieerd domein) |
+| `UsageLocation` | — | `BE` | nodig voor licenties |
+| `EmployeeType` | — | `Leerling` | afbakening: `GetState` ziet enkel accounts met dit `employeeType` |
+| `ClassGroupFormat` | — | — | bv. `LL-{0}`: beveiligingsgroep per klas. Leeg = enkel `department` |
+| `ForcePasswordChange` | — | `$true` | `forceChangePasswordNextSignIn` |
+| `RevokeSessions` | — | `$true` | `revokeSignInSessions` bij uitschrijven |
+| `MaxRetries` | — | `3` | nieuwe pogingen bij 429/503/504 |
+| `GraphUrl`, `AuthorityUrl` | — | publieke cloud | andere cloud of testserver |
+
+App-rechten (application, admin consent): `User.ReadWrite.All`; `User-PasswordProfile.ReadWrite.All` om bij heractivatie een wachtwoord te zetten; `Group.ReadWrite.All` met `ClassGroupFormat`.
+
+| Operatie | Graph |
+|---|---|
+| `GetState` | `GET /users?$filter=employeeType eq '<EmployeeType>'` (paging); klas = `department`, gebruikersnaam = UPN vóór `@`. Zonder `employeeId` = waarschuwing, genegeerd |
+| `NewAccount` | nieuw → controle UPN vrij, `POST /users` (`employeeId`, `employeeType`, `department`, `usageLocation`, `passwordProfile`), klasgroep. Zonder startwachtwoord: onbekend random wachtwoord en `accountEnabled = false` (zoals AD). Bestaat al (op `employeeId`) → `PATCH` enable/klas/wachtwoord, klasgroep; geeft bestaande gebruikersnaam terug. UPN van een ander internnummer = fout |
+| `DisableAccount` | `accountEnabled = false`, sessies intrekken, uit klasgroep. `department` blijft (laatste klas). Onbekend internnummer = fout |
+| `MoveClass` | `PATCH department`, klasgroep wisselen. Klasgroep ontbreekt = fout |
+| `EnsureClass` | enkel met `ClassGroupFormat`: beveiligingsgroep aanmaken als ze ontbreekt. Geeft groeps-id |
+
+`EffectiveDate` wordt genegeerd. Licenties worden niet toegewezen: gebruik groepsgebaseerde licenties in Entra.
+
+| Functie | Doel |
+|---|---|
+| `Invoke-GraphRequest` | enige HTTP-laag: `-All` volgt `@odata.nextLink`; 429/503/504 → wacht `Retry-After` (anders 2^n s); 401 → token één keer vernieuwen. Fout = exception met `Data['StatusCode']` en Graph-foutcode; query en body worden nooit gelogd |
+| `Get-GraphAccessToken` | token via client assertion; cache in `$Context.Token` tot 5 min voor verloop; `-Refresh` |
+| `New-GraphClientAssertion` | JWT (RS256, `x5t`), 10 min geldig |
+| `Get-GraphCertificate` | certificaat met private key uit pfx of store |
+| `Find-GraphStudentUser` | account op `employeeId` of `-UserPrincipalName`; `-Required`; meerdere = fout |
+| `Get-GraphGroupId` | groep op `displayName`, of `$null` |
+| `Set-GraphStudentClassGroup` | klasgroep oud → nieuw; al lid / geen lid meer = ok; 404 op nieuw account → tot 3 keer opnieuw (replicatie) |
+
+Lab-test: `tests/Integration/GraphProvider.Tests.ps1`, overgeslagen zonder `$env:LB_GRAPH_TENANTID`. Maakt/verwijdert een fictieve leerling `990001` en groepen `LB-Test-1AA`/`2AA`.
+
 ## Testhulp
 
 `tests/Unit/Fakes/New-FakeProvider.ps1`: in-memory provider. `-FailOn NewAccount,...` laat operaties falen. Aanroepen staan in `$p.Context.Calls`.
+
+`tests/Unit/Fakes/New-FakeGraph.ps1`: in-memory Graph (users, groepen, `$ref`-lidmaatschap) achter een mock van `Invoke-GraphRequest`. Geeft kopieën terug zoals echte JSON. Aanroepen in `$g.Calls`.
 
 `tests/Unit/ADProvider.Tests.ps1`: stubs voor de AD-cmdlets (globale functies, enkel als de module ontbreekt) zodat Pester ze kan mocken.

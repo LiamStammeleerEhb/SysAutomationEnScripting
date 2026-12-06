@@ -12,14 +12,14 @@ Describe 'Initialize-AccountProvider' {
         $config = @{
             SchoolName = 'Test'
             Providers  = @{
-                Graph       = @{ Enabled = $true }
+                Onbekend    = @{ Enabled = $true }
                 Smartschool = @{ Enabled = $true; Url = 'http://x/Webservices/V3'; AccessCode = 'x' }
                 M365        = @{ Enabled = $false }
             }
         }
         $providers = @(Initialize-AccountProvider -Config $config -WarningVariable warn -WarningAction SilentlyContinue)
         $providers.Name | Should -Be @('Smartschool')
-        $warn | Should -Match 'New-GraphProvider'
+        $warn | Should -Match 'New-OnbekendProvider'
     }
 }
 

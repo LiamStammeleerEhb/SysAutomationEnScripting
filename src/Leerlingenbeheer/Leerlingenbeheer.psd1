@@ -23,6 +23,7 @@
         'Get-StateRun'
         'New-SmartschoolProvider'
         'New-ADProvider'
+        'New-GraphProvider'
     )
     CmdletsToExport      = @()
     VariablesToExport    = @()

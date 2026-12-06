@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/LiamStammeleerEhb/SysAutomationEnScripting/actions/workflows/ci.yml/badge.svg)](https://github.com/LiamStammeleerEhb/SysAutomationEnScripting/actions/workflows/ci.yml)
 
-PowerShell 7-module die leerlingaccounts synchroniseert vanuit de leerlingenlijst (CSV/XLSX uit WISA) naar Active Directory en Smartschool. Graph/M365 volgt later.
+PowerShell 7-module die leerlingaccounts synchroniseert vanuit de leerlingenlijst (CSV/XLSX uit WISA) naar Active Directory, Smartschool en Microsoft 365 (Graph).
 
 Werkwijze **plan → apply**: eerst wordt een plan berekend (aanmaken, klas wijzigen, uitschrijven) en getoond. Pas na bevestiging wordt het uitgevoerd. Elke run komt met audit in een SQLite-statedatabase. Elk platform is een *provider* achter hetzelfde contract (`GetState`, `NewAccount`, `DisableAccount`, `MoveClass`, optioneel `EnsureClass`). Een fout bij één provider stopt de andere niet.
 
@@ -28,8 +28,22 @@ docker compose build pwsh
 | `ColumnMap` | extra kolomnamen per veld, naast de standaard Nederlandse/Engelse namen |
 | `Providers.AD` | `StudentsOU` (per klas een OU eronder), `DisabledOU`, `UpnSuffix`, optioneel `Server`, `ClassGroupFormat` |
 | `Providers.Smartschool` | `Url`, `RootGroup`, `BaseRole`, `DisableMethod` (`Unregister`/`Inactive`) |
+| `Providers.Graph` | `TenantId`, `ClientId`, `CertificatePath` of `CertificateThumbprint`, `UpnSuffix`, optioneel `EmployeeType`, `ClassGroupFormat` |
 
-Elke provider heeft `Enabled = $true/$false`. Secrets komen nooit in de config: de Smartschool-accesscode komt uit `SMARTSCHOOL_ACCESSCODE` (in `.env`; in productie via SecretManagement).
+Elke provider heeft `Enabled = $true/$false`. Secrets komen nooit in de config: de Smartschool-accesscode komt uit `SMARTSCHOOL_ACCESSCODE` (in `.env`; in productie via SecretManagement). Graph meldt aan met een certificaat; het pfx staat buiten de repo en het wachtwoord komt uit `LB_GRAPH_CERTPASSWORD`.
+
+### Microsoft 365 (Graph) instellen
+1. Entra-beheercentrum → App-registraties → nieuwe registratie (één tenant).
+2. Certificaat aanmaken en de publieke sleutel (`.cer`) uploaden onder *Certificaten en geheimen*. Geen client secret.
+   ```powershell
+   $cert = New-SelfSignedCertificate -Subject 'CN=Leerlingenbeheer' -CertStoreLocation Cert:\CurrentUser\My -KeySpec Signature -NotAfter (Get-Date).AddYears(2)
+   Export-Certificate -Cert $cert -FilePath leerlingenbeheer.cer
+   Export-PfxCertificate -Cert $cert -FilePath leerlingenbeheer.pfx -Password (Read-Host -AsSecureString)
+   ```
+3. API-machtigingen (toepassing) + beheerderstoestemming: `User.ReadWrite.All`, `User-PasswordProfile.ReadWrite.All`, en `Group.ReadWrite.All` als je `ClassGroupFormat` gebruikt.
+4. `TenantId`, `ClientId`, `CertificatePath` en `UpnSuffix` invullen in `Providers.Graph` en `Enabled = $true`.
+
+Licenties worden niet door de module toegewezen: gebruik groepsgebaseerde licenties in Entra.
 
 ## Gebruik
 De invoerlijst heeft minstens de kolommen internnummer, voornaam, naam en klas. Voorbeelden met fictieve leerlingen staan in `examples/`.
@@ -90,6 +104,8 @@ CI (`.github/workflows/ci.yml`) draait beide bij elke push en pull request op `m
 
 De AD-integratietest wordt overgeslagen zonder AD. Op de lab-VM zet je `LB_AD_STUDENTSOU`, `LB_AD_DISABLEDOU` en `LB_AD_UPNSUFFIX`, maak je de OU's `1AA` en `2AA` aan en draai je `Invoke-Pester ./tests/Integration/ADProvider.Tests.ps1`.
 
+De Graph-integratietest wordt overgeslagen zonder `LB_GRAPH_TENANTID`. Gebruik een test-tenant (bv. M365 developer tenant) en zet `LB_GRAPH_TENANTID`, `LB_GRAPH_CLIENTID`, `LB_GRAPH_UPNSUFFIX`, `LB_GRAPH_CERTPATH` en `LB_GRAPH_CERTPASSWORD`.
+
 ## Structuur
 ```
 src/Leerlingenbeheer/   module: Public/ (geëxporteerd), Private/, Providers/<Naam>/
@@ -110,4 +126,5 @@ docs/                   functions.md, decisions.md, smartschool-api.md
 - Naam- of geboortedatumwijzigingen worden in de state bijgewerkt, maar niet naar de providers gestuurd. De gebruikersnaam blijft bewust gelijk.
 - Lege klas-OU's van vorig jaar worden niet opgeruimd.
 - Smartschool-klassen worden niet aangemaakt: die komen uit WISA.
-- Nog niet getest tegen een echte AD of de echte Smartschool-API. Aannames staan in `docs/smartschool-api.md`.
+- Graph: geen licentietoewijzing, geen Teams per klas; `department` van uitgeschreven accounts blijft de laatste klas.
+- Nog niet getest tegen een echte AD, de echte Smartschool-API of een M365-tenant. Aannames staan in `docs/smartschool-api.md`.

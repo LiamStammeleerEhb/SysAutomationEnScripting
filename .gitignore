@@ -12,3 +12,9 @@ logs/*
 !examples/*.csv
 testResults.xml
 .claude/settings.local.json
+# certificaten/sleutels (Graph)
+*.pfx
+*.p12
+*.pem
+*.key
+*.cer

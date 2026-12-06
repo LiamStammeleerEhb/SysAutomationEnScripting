@@ -1,6 +1,6 @@
 # Leerlingenbeheer — eindwerk SAS
 
-PowerShell 7 module: leerlingen syncen naar AD/Smartschool (later Graph) via plan/apply.
+PowerShell 7 module: leerlingen syncen naar AD/Smartschool/M365 (Graph) via plan/apply.
 Voorstel: `docs/voorstel.md` (enkel lezen als scope-vraag; niet standaard laden).
 
 ## Werkwijze

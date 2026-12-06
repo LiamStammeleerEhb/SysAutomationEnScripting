@@ -33,5 +33,18 @@
             DisableMethod       = 'Unregister'   # of 'Inactive' (setAccountStatus)
             ForcePasswordChange = $true          # wachtwoordwissel bij eerste aanmelding
         }
+        Graph       = @{
+            Enabled             = $false
+            TenantId            = '00000000-0000-0000-0000-000000000000'   # of $env:LB_GRAPH_TENANTID
+            ClientId            = '00000000-0000-0000-0000-000000000000'   # app-registratie, of $env:LB_GRAPH_CLIENTID
+            CertificatePath     = '/secrets/leerlingenbeheer.pfx'          # buiten de repo; wachtwoord in $env:LB_GRAPH_CERTPASSWORD
+            # CertificateThumbprint = '...'                                # alternatief: certificaatstore
+            UpnSuffix           = 'school.be'
+            UsageLocation       = 'BE'
+            EmployeeType        = 'Leerling'      # afbakening van leerlingaccounts
+            # ClassGroupFormat  = 'LL-{0}'        # optioneel: beveiligingsgroep per klas
+            ForcePasswordChange = $true
+            RevokeSessions      = $true           # sessies intrekken bij uitschrijven
+        }
     }
 }
