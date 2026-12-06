@@ -1,0 +1,116 @@
+#Requires -Version 7.2
+<#
+.SYNOPSIS
+    Synchroniseert een leerlingenlijst naar alle ingeschakelde providers: plan tonen, bevestigen, uitvoeren, rapport. Zie docs/functions.md.
+.PARAMETER InputPath
+    Leerlingenlijst (.csv of .xlsx).
+.PARAMETER ConfigPath
+    Schoolconfig (standaard config/school.psd1).
+.PARAMETER DatabasePath
+    SQLite-state (standaard data/state.sqlite).
+.PARAMETER PasswordExportPath
+    CSV met startwachtwoorden (standaard out/wachtwoorden-<tijdstip>.csv). Mag nog niet bestaan.
+.PARAMETER LogPath
+    Transcript van de run (standaard logs/sync-<tijdstip>.log).
+.PARAMETER CompareLive
+    Vergelijk de state met de live toestand van elke provider (waarschuwingen).
+.PARAMETER Force
+    Niet om bevestiging vragen (geplande taak).
+#>
+[CmdletBinding(SupportsShouldProcess)]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'Interactief entry-script; output gaat ook naar transcript.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingPlainTextForPassword', 'PasswordExportPath', Justification = 'Pad, geen wachtwoord.')]
+param(
+    [Parameter(Mandatory)]
+    [string]$InputPath,
+    [string]$ConfigPath = "$PSScriptRoot/../config/school.psd1",
+    [string]$DatabasePath = "$PSScriptRoot/../data/state.sqlite",
+    [string]$PasswordExportPath,
+    [string]$LogPath,
+    [switch]$CompareLive,
+    [switch]$Force
+)
+
+$ErrorActionPreference = 'Stop'
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+if (-not $PasswordExportPath) { $PasswordExportPath = "$PSScriptRoot/../out/wachtwoorden-$stamp.csv" }
+if (-not $LogPath) { $LogPath = "$PSScriptRoot/../logs/sync-$stamp.log" }
+$preview = [bool]$WhatIfPreference
+
+if (-not (Get-Module Leerlingenbeheer)) {
+    Import-Module "$PSScriptRoot/../src/Leerlingenbeheer/Leerlingenbeheer.psd1"
+}
+
+$logDir = Split-Path $LogPath -Parent
+if ($logDir -and -not (Test-Path $logDir)) { New-Item -ItemType Directory -Path $logDir -WhatIf:$false | Out-Null }
+Start-Transcript -Path $LogPath -WhatIf:$false | Out-Null
+
+function Invoke-Sync {
+    # Geeft de exitcode terug: 0 ok, 1 run (deels) mislukt, 2 invoer-/configfout.
+    param($InputPath, $ConfigPath, $DatabasePath, $PasswordExportPath, [bool]$CompareLive, [bool]$Force, [bool]$Preview)
+    try {
+        $config = Import-SchoolConfig -Path $ConfigPath
+        $students = @(Import-StudentList -Path $InputPath -ColumnMap $config.ColumnMap -ErrorAction SilentlyContinue -ErrorVariable rowErrors)
+        if ($rowErrors) {
+            # Ongeldige rijen zouden als uitschrijving gepland worden: liever stoppen.
+            $rowErrors | ForEach-Object { Write-Host "  $_" -ForegroundColor Red }
+            throw "$(@($rowErrors).Count) ongeldige rij(en) in '$InputPath'; corrigeer de lijst."
+        }
+        if (-not $students) { throw "Geen leerlingen in '$InputPath'." }
+        $providers = @(Initialize-AccountProvider -Config $config)
+        if (-not $providers) { throw 'Geen ingeschakelde providers.' }
+        $db = Initialize-StateDatabase -Path $DatabasePath
+    }
+    catch {
+        Write-Host "FOUT (invoer): $($_.Exception.Message)" -ForegroundColor Red
+        return 2
+    }
+    Write-Host "$($students.Count) leerling(en), providers: $($providers.Name -join ', ')"
+
+    $plan = New-SyncPlan -Student $students -Database $db -Provider $providers -Config $config -CompareLive:$CompareLive
+    foreach ($warning in $plan.Warnings) { Write-Host "  ! $warning" -ForegroundColor Yellow }
+    if (-not $plan.Items) {
+        Write-Host 'Niets te doen.' -ForegroundColor Green
+        return 0
+    }
+    $plan.Items | Group-Object Provider, Operation | Sort-Object Name |
+        Format-Table @{ n = 'Provider, Operatie'; e = 'Name' }, Count -AutoSize | Out-String | Write-Host
+    $plan.Items | Sort-Object Provider, Operation, InternalNumber |
+        Format-Table Provider, Operation, InternalNumber, Username, ClassCode, Reason -AutoSize | Out-String | Write-Host
+
+    if ($Preview) {
+        $run = $plan | Invoke-SyncPlan -Database $db -Provider $providers -WhatIf
+    }
+    else {
+        if (-not $Force -and (Read-Host 'Doorvoeren? (j/n)') -notmatch '^(j|ja|y|yes)$') {
+            Write-Host 'Afgebroken, niets gewijzigd.' -ForegroundColor Yellow
+            return 0
+        }
+        $run = $plan | Invoke-SyncPlan -Database $db -Provider $providers -PasswordExportPath $PasswordExportPath -Confirm:$false
+    }
+
+    $reports = @(Get-SyncReport -Database $db -RunId $run.RunId)
+    $reports | Format-Table Provider, Succeeded, Failed, Skipped -AutoSize | Out-String | Write-Host
+    foreach ($report in $reports) {
+        foreach ($err in $report.Errors) { Write-Host "  $($report.Provider): $err" -ForegroundColor Red }
+    }
+    $color = if ($run.Status -eq 'Succeeded') { 'Green' } else { 'Red' }
+    Write-Host "Run $($run.RunId): $($run.Status)$(if ($Preview) { ' (preview)' })" -ForegroundColor $color
+    if (-not $Preview -and (Test-Path $PasswordExportPath)) {
+        Write-Host "Startwachtwoorden: $((Resolve-Path $PasswordExportPath).Path) (veilig bewaren, daarna verwijderen)"
+    }
+    if ($run.Status -eq 'Succeeded') { 0 } else { 1 }
+}
+
+try {
+    $exitCode = Invoke-Sync -InputPath $InputPath -ConfigPath $ConfigPath -DatabasePath $DatabasePath `
+        -PasswordExportPath $PasswordExportPath -CompareLive $CompareLive -Force $Force -Preview $preview
+}
+catch {
+    Write-Host "FOUT: $($_.Exception.Message)" -ForegroundColor Red
+    $exitCode = 1
+}
+finally {
+    Stop-Transcript -WhatIf:$false | Out-Null
+}
+exit $exitCode

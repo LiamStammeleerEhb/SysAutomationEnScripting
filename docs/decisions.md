@@ -30,3 +30,7 @@ Formaat: datum · onderdeel · keuze · alternatieven · reden · status (getest
 | 2026-12-03 | Volgorde apply | leerlingen opslaan → Create → MoveClass → Disable | volgorde van de lijst | FK accounts→students; voorspelbare audit | getest (unit) |
 | 2026-12-03 | Uitschrijving | `Left` + Disable; ook `Left` met nog actief account opnieuw plannen | enkel `Active` bekijken | mislukte Disable wordt bij volgende run hersteld | getest (unit) |
 | 2026-12-03 | Preview | `-WhatIf` registreert een run (`Preview`) met `Skipped`-audit | preview niet loggen | aantoonbaar wie wanneer welke preview bekeek | getest (unit) |
+| 2026-12-06 | Entry-script | `scripts/Sync-Students.ps1`, geen public functie | `Sync-Student` exporteren | enkel orkestratie (I/O, bevestiging, exitcode); logica blijft testbaar in de module | getest (unit) |
+| 2026-12-06 | Bevestiging | plan tonen + `Read-Host`, `-Force` voor geplande taak | `ShouldContinue`, `-Confirm` | eenvoudig; `ShouldContinue` werkt niet onder `-NonInteractive` | getest (unit) |
+| 2026-12-06 | Ongeldige rijen | run stopt (exit 2) | rij overslaan en verdergaan | een overgeslagen leerling zou als uitschrijving gepland worden | getest (unit) |
+| 2026-12-06 | Logging | `Start-Transcript` per run in `logs/` | eigen logfunctie | alles wat de operator zag staat in het log; wachtwoorden enkel in CSV | getest (unit) |

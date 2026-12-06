@@ -1,12 +1,14 @@
-# Handoff — volgende feature: AD-provider (of eerst entry-script)
+# Handoff — volgende feature: AD-provider
 
 Lees eerst `CLAUDE.md`. Daarna enkel wat hieronder nodig is (`docs/functions.md` voor signaturen).
 
-## Status (2026-12-03)
-Klaar en getest: config, leerlingimport + normalisatie, gebruikersnamen, providercontract + fake provider, SQLite-state, Smartschool SOAP-laag + mock + provider, **plan/apply-kern** (`Initialize-AccountProvider`, `New-SyncPlan`, `Invoke-SyncPlan`, `Get-SyncReport`, startwachtwoorden + export).
-Tests: 79 unit, 9 integratie (mock), lint clean.
+## Status (2026-12-06)
+Klaar en getest: config, leerlingimport + normalisatie, gebruikersnamen, providercontract + fake provider, SQLite-state, Smartschool SOAP-laag + mock + provider, plan/apply-kern, **entry-script** `scripts/Sync-Students.ps1` (plan tonen → bevestigen/`-Force` → apply → rapport, transcript in `logs/`, exitcodes 0/1/2).
+Tests: 86 unit, 9 integratie (mock), lint clean (nu ook `scripts/`).
 
-Volledige flow werkt al:
+Demo: `docker compose run --rm pwsh -File ./scripts/Sync-Students.ps1 -InputPath ./in/lijst.csv -WhatIf`
+
+Flow in de module (wat het script doet):
 ```powershell
 $config = Import-SchoolConfig ./config/school.psd1
 $db = Initialize-StateDatabase -Path ./data/state.sqlite
@@ -17,9 +19,8 @@ $plan | Invoke-SyncPlan -Database $db -Provider $providers -PasswordExportPath .
 Get-SyncReport -Database $db
 ```
 
-## Volgende taak (kiezen bij start)
-1. **Entry-script** `scripts/Sync-Students.ps1` (klein): bovenstaande flow, `-WhatIf` standaard tonen + bevestigen, rapport naar console/log. Goed voor demo.
-2. **AD-provider** `Providers/AD/New-ADProvider.ps1`: `GetState` (OU-boom → klas), `NewAccount` (idempotent: bestaat al → enable + juiste OU, zie decisions "Heractivatie"), `DisableAccount` (disable + verplaats naar OU Uitgeschreven), `MoveClass` (OU/groep). Unit-tests met gemockte AD-cmdlets; echte tests enkel op lab-VM.
+## Volgende taak
+**AD-provider** `Providers/AD/New-ADProvider.ps1`: `GetState` (OU-boom → klas), `NewAccount` (idempotent: bestaat al → enable + juiste OU, zie decisions "Heractivatie"), `DisableAccount` (disable + verplaats naar OU Uitgeschreven), `MoveClass` (OU/groep). Unit-tests met gemockte AD-cmdlets; echte tests enkel op lab-VM.
 
 ## Valkuilen
 - Scriptblocks van providers nooit met `GetNewClosure()` (verliest module-scope).
@@ -31,6 +32,8 @@ Get-SyncReport -Database $db
 - Strict mode: hashtable-sleutels die mogelijk ontbreken lezen met `$h['key']`.
 - `[Nullable[datetime]]` heeft in PS geen `.Value` (wordt automatisch uitgepakt).
 - Functies met pipeline-input hebben een `process {}`-blok nodig (lint).
+- Mocks die een script (`& ./scripts/...`) aanroept: in de mockbody geen `$script:`-variabelen (wijst dan naar de scriptscope van het aangeroepen script).
+- `Start-/Stop-Transcript` respecteren `-WhatIf`: in scripts `-WhatIf:$false` meegeven.
 
 ## Open punten
 - Bij ICT-coördinator: internnummer = WISA-nummer? Smartschool-aannames in `docs/smartschool-api.md`.

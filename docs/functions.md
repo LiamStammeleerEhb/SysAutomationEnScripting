@@ -106,6 +106,21 @@ $plan | Invoke-SyncPlan -Database $db -Provider $providers -PasswordExportPath .
 Get-SyncReport -Database $db | Format-Table Provider, Succeeded, Failed, Skipped
 ```
 
+## Scripts
+
+### scripts/Sync-Students.ps1
+`-InputPath [-ConfigPath] [-DatabasePath] [-PasswordExportPath] [-LogPath] [-CompareLive] [-Force] [-WhatIf]`. Volledige flow: config → lijst → providers → plan → (bevestigen) → apply → rapport.
+- Standaardpaden: `config/school.psd1`, `data/state.sqlite`, `out/wachtwoorden-<tijd>.csv`, `logs/sync-<tijd>.log` (transcript).
+- Toont waarschuwingen, aantallen per provider/operatie en de items. Leeg plan = stoppen.
+- `-WhatIf`: preview-run (in audit), geen wijzigingen. Zonder `-Force`: `Doorvoeren? (j/n)`.
+- Ongeldige rij in de lijst = stoppen (anders zou die leerling uitgeschreven worden).
+- Exitcode: `0` ok/afgebroken/niets te doen, `1` run `PartiallyFailed`/`Failed` of onverwachte fout, `2` config-/invoerfout.
+```powershell
+./scripts/Sync-Students.ps1 -InputPath ./in/lijst.csv -WhatIf
+./scripts/Sync-Students.ps1 -InputPath ./in/lijst.csv           # vraagt bevestiging
+./scripts/Sync-Students.ps1 -InputPath ./in/lijst.csv -Force    # geplande taak
+```
+
 ## State (SQLite)
 
 Schema: `src/Leerlingenbeheer/State/Sql/NNN-*.sql`. Versie in `PRAGMA user_version`. Wijziging = nieuw bestand, nooit een bestaand aanpassen. Tabellen: `students`, `accounts` (PK internnummer+provider, unieke gebruikersnaam per provider), `runs`, `audit` (geen wachtwoorden, enkel internnummer).

@@ -9,6 +9,12 @@ docker compose build pwsh
 docker compose run --rm pwsh
 ```
 
+## Gebruik
+```bash
+docker compose run --rm pwsh -File ./scripts/Sync-Students.ps1 -InputPath ./in/lijst.csv -WhatIf
+```
+Zonder `-WhatIf` volgt een bevestiging; `-Force` voor een geplande taak. Zie `docs/functions.md` (Scripts).
+
 ## Tests
 ```bash
 docker compose run --rm pwsh -NonInteractive -File ./scripts/test.ps1
