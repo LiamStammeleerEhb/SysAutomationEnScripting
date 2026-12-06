@@ -18,6 +18,8 @@ function New-SyncPlan {
         Officiële ingangsdatum (jaarovergang: 1 september); wordt aan elke operatie doorgegeven.
     .PARAMETER Repeater
         Internnummers van blijvers (enkel JaarOvergang): ze houden hun klas uit de state en worden niet uitgeschreven.
+    .PARAMETER Promotion
+        Resultaat van Get-PromotedStudent (enkel JaarOvergang); komt op het plan en wordt bij de apply in de state gezet.
     #>
     [CmdletBinding()]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
@@ -47,12 +49,16 @@ function New-SyncPlan {
 
         [Nullable[datetime]]$EffectiveDate,
 
-        [string[]]$Repeater
+        [string[]]$Repeater,
+
+        [PSTypeName('Leerlingenbeheer.Promotion')]
+        [object[]]$Promotion = @()
     )
 
     if ($Kind -eq 'JaarOvergang' -and -not $EffectiveDate) { throw 'Jaarovergang vereist -EffectiveDate.' }
     $Repeater = @($Repeater | Where-Object { $_ -and "$_".Trim() } | ForEach-Object { "$_".Trim() } | Sort-Object -Unique)
     if ($Repeater -and $Kind -ne 'JaarOvergang') { throw 'Blijvers (-Repeater) enkel bij -Kind JaarOvergang.' }
+    if ($Promotion -and $Kind -ne 'JaarOvergang') { throw 'Doorschuiven (-Promotion) enkel bij -Kind JaarOvergang.' }
 
     $usernameConfig = if ($Config['Username']) { $Config['Username'] } else { @{} }
     $usernameArgs = @{}
@@ -122,6 +128,12 @@ function New-SyncPlan {
                 }
             }
         }
+    }
+
+    $pending = @($Promotion | Where-Object Status -EQ 'Pending')
+    if ($pending) {
+        $perClass = ($pending | Group-Object FromClass | Sort-Object Name | ForEach-Object { "$($_.Name) ($($_.Count))" }) -join ', '
+        $warnings.Add("$($pending.Count) leerling(en) wachten op een klaskeuze en blijven voorlopig in hun klas: $perClass.")
     }
 
     if ($EffectiveDate -and $EffectiveDate.Date -gt [datetime]::Today) {
@@ -231,6 +243,7 @@ function New-SyncPlan {
         Leavers       = $leavers.ToArray()
         Items         = $items.ToArray()
         Repeaters     = $repeaters.ToArray()
+        Promotions    = @($Promotion)
         Warnings      = $warnings.ToArray()
     }
 }

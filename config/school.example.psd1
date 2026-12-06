@@ -17,11 +17,10 @@
     # Eén doel = automatisch, meerdere doelen = keuze per leerling (keuzelijst), $null = laatste jaar (uitschrijven).
     # Elke klas met actieve leerlingen moet hier staan.
     ClassProgression = @{
-        '1A'  = @('2AA', '2AB')
-        '1B'  = '2B'
+        '1AA' = @('2AA', '2AB')   # splitst: keuze per leerling
+        '1AB' = '2AB'
         '2AA' = '3AA'
         '2AB' = '3AB'
-        '2B'  = '3B'
         '3AA' = '4HA'
         '3AB' = '4AD'
         '4HA' = @('5HA', '5AD')

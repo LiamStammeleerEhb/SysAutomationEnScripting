@@ -43,7 +43,7 @@ function Get-PromotedStudent {
     foreach ($r in $Repeater) { if ("$r".Trim()) { [void]$repeaters.Add("$r".Trim()) } }
 
     $students = @(Get-StateStudent -Database $Database -Status Active)
-    $activeIds = [Collections.Generic.HashSet[string]]::new([string[]]@($students | ForEach-Object InternalNumber))
+    $activeIds = [Collections.Generic.HashSet[string]]::new([string[]]@($students | Select-Object -ExpandProperty InternalNumber))
     foreach ($id in $choiceOf.Keys | Where-Object { -not $activeIds.Contains($_) }) { Write-Warning "Keuze voor '$id' genegeerd: geen actieve leerling." }
     foreach ($id in $repeaters | Where-Object { -not $activeIds.Contains($_) }) { Write-Warning "Blijver '$id' genegeerd: geen actieve leerling." }
 

@@ -26,6 +26,7 @@ docker compose build pwsh
 | `SchoolName` | verplicht |
 | `Username` | `Format` (tokens `{first}` `{last}` `{f}` `{id}`) en `MaxLength` (AD: 20) |
 | `ColumnMap` | extra kolomnamen per veld, naast de standaard Nederlandse/Engelse namen |
+| `ClassProgression` | klasmapping voor de jaarovergang: klas → doel, lijst van mogelijke doelen (keuze per leerling) of `$null` (laatste jaar) |
 | `Providers.AD` | `StudentsOU` (per klas een OU eronder), `DisabledOU`, `UpnSuffix`, optioneel `Server`, `ClassGroupFormat` |
 | `Providers.Smartschool` | `Url`, `RootGroup`, `BaseRole`, `DisableMethod` (`Unregister`/`Inactive`) |
 | `Providers.Graph` | `TenantId`, `ClientId`, `CertificatePath` of `CertificateThumbprint`, `UpnSuffix`, optioneel `EmployeeType`, `ClassGroupFormat` |
@@ -65,10 +66,21 @@ docker compose run --rm pwsh -NonInteractive -File ./scripts/Sync-Students.ps1 -
 Leerlingen die niet meer in de lijst staan, worden uitgeschakeld, nooit verwijderd. AD verplaatst ze naar `DisabledOU`. Smartschool schrijft ze uit. Staat iemand later weer in de lijst, dan wordt het account geheractiveerd met dezelfde gebruikersnaam.
 
 ### Jaarovergang
-Gebruik de klasindeling van het volgende schooljaar:
+**Via de klasmapping (standaard).** Het script schuift de leerlingen uit de state door volgens `ClassProgression`:
+```bash
+docker compose run --rm pwsh -File ./scripts/Sync-Students.ps1 -JaarOvergang -EffectiveDate 2027-09-01 -ChoicePath ./examples/keuzes.csv -WhatIf
+```
+- Klas met één doel: automatisch. Laatste jaar (`$null`): uitgeschreven.
+- Klas met meerdere doelen (bv. `'4HA' = @('5HA','5AD')`): de keuze per leerling komt uit een ingevulde CSV (`Internnummer;Klas`, `-ChoicePath`). Wie nog geen keuze heeft, blijft voorlopig in zijn klas en actief. De preview meldt hoeveel leerlingen per klas nog wachten.
+- Draai later opnieuw met de aangevulde keuzelijst: wie al doorgeschoven is, schuift niet opnieuw door (tabel `promotions`). Wie nog wacht: `Get-StatePromotion -Database $db -Status Pending`.
+- Een klas zonder mapping of een keuze die geen geldig doel is, stopt de run (exitcode 2).
+
+**Via een volledige lijst** (uitzonderingen, bv. herindeling): de klasindeling van het volgende schooljaar als `-InputPath`:
 ```bash
 docker compose run --rm pwsh -File ./scripts/Sync-Students.ps1 -InputPath ./examples/klassen-2027.csv -JaarOvergang -EffectiveDate 2027-09-01 -WhatIf
 ```
+
+Voor beide routes:
 - `-EffectiveDate` is standaard de eerstvolgende 1 september. Smartschool krijgt die als ingangsdatum.
 - Ontbrekende klassen worden aangemaakt via `EnsureClass`. Voor AD zijn dat de klas-OU en eventueel de klasgroep. Bij een gewone import is een ontbrekende klas-OU een fout.
 - AD kent geen ingangsdatum en voert alles meteen uit. **Draai de jaarovergang dus pas eind augustus.** Het plan waarschuwt bij een datum in de toekomst.
@@ -79,6 +91,7 @@ docker compose run --rm pwsh -File ./scripts/Sync-Students.ps1 -InputPath ./exam
   docker compose run --rm pwsh -File ./scripts/Sync-Students.ps1 -InputPath ./out/rollback-20270831-090000.csv -WhatIf
   ```
   Klassen gaan terug en uitgeschreven leerlingen worden geheractiveerd (met een nieuw startwachtwoord). Accounts die tijdens de jaarovergang nieuw aangemaakt zijn, worden uitgeschakeld. Het bestand bevat persoonsgegevens: bewaar het veilig en verwijder het na de schoolstart.
+  Bij de klasmapping daarna ook de doorschuifregistratie terugzetten (het script toont de regel): `Undo-Promotion -Database ./data/state.sqlite -RunId <run>`.
 
 ### Vanuit PowerShell
 ```powershell
@@ -90,6 +103,9 @@ $plan = New-SyncPlan -Student (Import-StudentList ./examples/leerlingen.csv) -Da
 $plan | Invoke-SyncPlan -Database $db -Provider $providers -WhatIf
 $plan | Invoke-SyncPlan -Database $db -Provider $providers -PasswordExportPath ./out/pw.csv
 Get-SyncReport -Database $db
+# jaarovergang via klasmapping
+$keuzes = Import-ClassChoiceList ./examples/keuzes.csv
+Invoke-JaarOvergang -Database $db -Provider $providers -Config $config -EffectiveDate 2027-09-01 -Choice $keuzes -WhatIf
 ```
 
 ## Tests
@@ -130,6 +146,7 @@ docs/                   functions.md, decisions.md, smartschool-api.md
 
 ## Beperkingen
 - Naam- of geboortedatumwijzigingen worden in de state bijgewerkt, maar niet naar de providers gestuurd. De gebruikersnaam blijft bewust gelijk.
+- Bij doorschuiven via de klasmapping wordt de groep (`GroupCode`) leeg; een volgende import vult ze aan.
 - Lege klas-OU's van vorig jaar worden niet opgeruimd. Een rollback verwijdert ook geen klassen die de jaarovergang aangemaakt heeft.
 - Smartschool-klassen worden niet aangemaakt: die komen uit WISA.
 - Graph: geen licentietoewijzing, geen Teams per klas; `department` van uitgeschreven accounts blijft de laatste klas.

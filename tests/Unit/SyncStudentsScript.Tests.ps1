@@ -70,6 +70,32 @@ Describe 'Sync-Students.ps1' {
         (Get-StateStudent -Database $db).ClassCode | Should -Be @('2AA', '1AB')
     }
 
+    It '-JaarOvergang zonder -InputPath schuift door via de klasmapping, met keuzelijst' {
+        Invoke-SyncScript @{ Force = $true } | Should -Be 0
+        "@{ SchoolName = 'Test'; Providers = @{ Fake = @{ Enabled = `$true } }; ClassProgression = @{ '1AA' = '2AA'; '1AB' = @('2AB','2AC') } }" |
+            Set-Content $script:ConfigPath
+        Invoke-SyncScript @{ Force = $true; InputPath = $null; JaarOvergang = $true; EffectiveDate = '2026-09-01' } | Should -Be 0
+        $script:HostOutput | Should -Match 'wachten op een klaskeuze'
+        $script:HostOutput | Should -Match 'Undo-Promotion'
+        $db = Initialize-StateDatabase -Path $script:DatabasePath
+        (Get-StateStudent -Database $db).ClassCode | Should -Be @('2AA', '1AB')
+        (Get-StatePromotion -Database $db -SchoolYear 2026-2027).Status | Should -Be @('Promoted', 'Pending')
+
+        $keuze = Join-Path $TestDrive 'keuze.csv'
+        "Internnummer;Klas`n1002;2AC" | Set-Content $keuze
+        $script:RollbackPath = Join-Path $TestDrive "rollback-$([guid]::NewGuid()).csv"
+        Invoke-SyncScript @{ Force = $true; InputPath = $null; JaarOvergang = $true; EffectiveDate = '2026-09-01'; ChoicePath = $keuze } | Should -Be 0
+        (Get-StateStudent -Database $db).ClassCode | Should -Be @('2AA', '2AC')
+    }
+
+    It 'geeft 2 bij een klas zonder mapping of zonder -InputPath buiten jaarovergang' {
+        Invoke-SyncScript @{ Force = $true } | Should -Be 0
+        "@{ SchoolName = 'Test'; Providers = @{ Fake = @{ Enabled = `$true } }; ClassProgression = @{ '1AA' = '2AA' } }" | Set-Content $script:ConfigPath
+        Invoke-SyncScript @{ Force = $true; InputPath = $null; JaarOvergang = $true } | Should -Be 2
+        $script:HostOutput | Should -Match '1AB \(1\)'
+        Invoke-SyncScript @{ Force = $true; InputPath = $null } | Should -Be 2
+    }
+
     It '-WhatIf schrijft geen rollback-bestand' {
         Invoke-SyncScript @{ WhatIf = $true; JaarOvergang = $true; EffectiveDate = '2026-09-01' } | Should -Be 0
         Test-Path $script:RollbackPath | Should -BeFalse

@@ -1,7 +1,7 @@
 function Get-SchoolYear {
     <#
     .SYNOPSIS
-        Schooljaar (yyyy-yyyy) waarin een datum valt; het schooljaar start op 1 september.
+        Schooljaar (yyyy-yyyy) waarin een datum valt; het schooljaar start op 1 september. Zie docs/functions.md.
     #>
     [CmdletBinding()]
     [OutputType([string])]

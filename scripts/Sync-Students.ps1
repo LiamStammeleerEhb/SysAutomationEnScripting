@@ -3,7 +3,7 @@
 .SYNOPSIS
     Synchroniseert een leerlingenlijst naar alle ingeschakelde providers: plan tonen, bevestigen, uitvoeren, rapport. Zie docs/functions.md.
 .PARAMETER InputPath
-    Leerlingenlijst (.csv of .xlsx).
+    Leerlingenlijst (.csv of .xlsx). Verplicht, behalve bij -JaarOvergang (dan doorschuiven via ClassProgression in de config).
 .PARAMETER ConfigPath
     Schoolconfig (standaard config/school.psd1).
 .PARAMETER DatabasePath
@@ -17,7 +17,7 @@
 .PARAMETER Force
     Niet om bevestiging vragen (geplande taak).
 .PARAMETER JaarOvergang
-    Lijst is de klasindeling van het volgende schooljaar: klassen voorzien (EnsureClass), run-soort JaarOvergang.
+    Jaarovergang: zonder -InputPath doorschuiven via de klasmapping, met -InputPath is de lijst de klasindeling van volgend schooljaar.
 .PARAMETER EffectiveDate
     Officiële ingangsdatum. Bij -JaarOvergang standaard de eerstvolgende 1 september.
 .PARAMETER Repeater
@@ -25,13 +25,14 @@
 .PARAMETER RepeaterPath
     CSV met blijvers (kolom Internnummer); wordt samengevoegd met -Repeater.
 .PARAMETER RollbackPath
+    CSV met klaskeuzes (Internnummer;Klas) voor klassen met meerdere doelen (enkel -JaarOvergang zonder -InputPath).
+.PARAMETER RollbackPath
     Rollback-bestand bij -JaarOvergang (standaard out/rollback-<tijdstip>.csv): state vóór de run, terug te zetten als gewone import.
 #>
 [CmdletBinding(SupportsShouldProcess)]
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'Interactief entry-script; output gaat ook naar transcript.')]
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingPlainTextForPassword', 'PasswordExportPath', Justification = 'Pad, geen wachtwoord.')]
 param(
-    [Parameter(Mandatory)]
     [string]$InputPath,
     [string]$ConfigPath = "$PSScriptRoot/../config/school.psd1",
     [string]$DatabasePath = "$PSScriptRoot/../data/state.sqlite",
@@ -43,6 +44,7 @@ param(
     [Nullable[datetime]]$EffectiveDate,
     [string[]]$Repeater,
     [string]$RepeaterPath,
+    [string]$ChoicePath,
     [string]$RollbackPath
 )
 
@@ -69,22 +71,35 @@ Start-Transcript -Path $LogPath -WhatIf:$false | Out-Null
 function Invoke-Sync {
     # Geeft de exitcode terug: 0 ok, 1 run (deels) mislukt, 2 invoer-/configfout.
     param($InputPath, $ConfigPath, $DatabasePath, $PasswordExportPath, [bool]$CompareLive, [bool]$Force, [bool]$Preview,
-        $Kind, $EffectiveDate, [string[]]$Repeater, $RepeaterPath, $RollbackPath)
+        $Kind, $EffectiveDate, [string[]]$Repeater, $RepeaterPath, $ChoicePath, $RollbackPath)
+    $promotions = @()
     try {
+        if (-not $InputPath -and $Kind -ne 'JaarOvergang') { throw '-InputPath is verplicht (behalve bij -JaarOvergang).' }
+        if ($ChoicePath -and ($InputPath -or $Kind -ne 'JaarOvergang')) { throw '-ChoicePath enkel bij -JaarOvergang zonder -InputPath.' }
         $config = Import-SchoolConfig -Path $ConfigPath
-        $students = @(Import-StudentList -Path $InputPath -ColumnMap $config.ColumnMap -ErrorAction SilentlyContinue -ErrorVariable rowErrors)
-        if ($rowErrors) {
-            # Ongeldige rijen zouden als uitschrijving gepland worden: liever stoppen.
-            $rowErrors | ForEach-Object { Write-Host "  $_" -ForegroundColor Red }
-            throw "$(@($rowErrors).Count) ongeldige rij(en) in '$InputPath'; corrigeer de lijst."
-        }
-        if (-not $students) { throw "Geen leerlingen in '$InputPath'." }
         if ($RepeaterPath) { $Repeater = @($Repeater) + @(Import-RepeaterList -Path $RepeaterPath -ColumnMap $config.ColumnMap) }
         $Repeater = @($Repeater | Where-Object { $_ })
         if ($Repeater -and $Kind -ne 'JaarOvergang') { throw 'Blijvers enkel bij -JaarOvergang.' }
+        $db = Initialize-StateDatabase -Path $DatabasePath
+        if ($InputPath) {
+            $students = @(Import-StudentList -Path $InputPath -ColumnMap $config.ColumnMap -ErrorAction SilentlyContinue -ErrorVariable rowErrors)
+            if ($rowErrors) {
+                # Ongeldige rijen zouden als uitschrijving gepland worden: liever stoppen.
+                $rowErrors | ForEach-Object { Write-Host "  $_" -ForegroundColor Red }
+                throw "$(@($rowErrors).Count) ongeldige rij(en) in '$InputPath'; corrigeer de lijst."
+            }
+            if (-not $students) { throw "Geen leerlingen in '$InputPath'." }
+        }
+        else {
+            # Doorschuiven via de klasmapping; blijvers zitten in de promoties, niet meer via -Repeater op het plan.
+            $choices = if ($ChoicePath) { @(Import-ClassChoiceList -Path $ChoicePath -ColumnMap $config.ColumnMap) } else { @() }
+            $promotions = @(Get-PromotedStudent -Database $db -Config $config -SchoolYear (Get-SchoolYear $EffectiveDate) -Choice $choices -Repeater $Repeater)
+            if (-not $promotions) { throw 'Geen actieve leerlingen in de state.' }
+            $students = @($promotions | Where-Object Student | Select-Object -ExpandProperty Student)
+            $Repeater = @()
+        }
         $providers = @(Initialize-AccountProvider -Config $config)
         if (-not $providers) { throw 'Geen ingeschakelde providers.' }
-        $db = Initialize-StateDatabase -Path $DatabasePath
     }
     catch {
         Write-Host "FOUT (invoer): $($_.Exception.Message)" -ForegroundColor Red
@@ -98,12 +113,20 @@ function Invoke-Sync {
     $planArgs = @{ Kind = $Kind }
     if ($EffectiveDate) { $planArgs.EffectiveDate = $EffectiveDate }
     if ($Repeater) { $planArgs.Repeater = $Repeater }
+    if ($promotions) { $planArgs.Promotion = $promotions }
     $plan = New-SyncPlan -Student $students -Database $db -Provider $providers -Config $config -CompareLive:$CompareLive @planArgs
     foreach ($warning in $plan.Warnings) { Write-Host "  ! $warning" -ForegroundColor Yellow }
     if ($plan.Repeaters) {
         Write-Host 'Blijvers:' -ForegroundColor Cyan
         $plan.Repeaters | Sort-Object InternalNumber |
             Format-Table InternalNumber, CurrentClass, ListedClass, Status -AutoSize | Out-String | Write-Host
+    }
+    if ($promotions) {
+        Write-Host "Doorschuiven ($((Get-SchoolYear $EffectiveDate))):" -ForegroundColor Cyan
+        $promotions | Group-Object Status | Sort-Object Name |
+            Format-Table @{ n = 'Status'; e = 'Name' }, Count -AutoSize | Out-String | Write-Host
+        $promotions | Where-Object Status -In 'Repeated', 'Pending' | Sort-Object Status, FromClass, InternalNumber |
+            Format-Table InternalNumber, FromClass, Status -AutoSize | Out-String | Write-Host
     }
     if (-not $plan.Items) {
         Write-Host 'Niets te doen.' -ForegroundColor Green
@@ -136,6 +159,9 @@ function Invoke-Sync {
     }
     $color = if ($run.Status -eq 'Succeeded') { 'Green' } else { 'Red' }
     Write-Host "Run $($run.RunId): $($run.Status)$(if ($Preview) { ' (preview)' })" -ForegroundColor $color
+    if ($promotions -and -not $Preview) {
+        Write-Host "Terugdraaien: rollback-bestand importeren en daarna Undo-Promotion -Database '$db' -RunId $($run.RunId)"
+    }
     if (-not $Preview -and (Test-Path $PasswordExportPath)) {
         Write-Host "Startwachtwoorden: $((Resolve-Path $PasswordExportPath).Path) (veilig bewaren, daarna verwijderen)"
     }
@@ -145,7 +171,7 @@ function Invoke-Sync {
 try {
     $exitCode = Invoke-Sync -InputPath $InputPath -ConfigPath $ConfigPath -DatabasePath $DatabasePath `
         -PasswordExportPath $PasswordExportPath -CompareLive $CompareLive -Force $Force -Preview $preview -Kind $kind -EffectiveDate $EffectiveDate `
-        -Repeater $Repeater -RepeaterPath $RepeaterPath -RollbackPath $RollbackPath
+        -Repeater $Repeater -RepeaterPath $RepeaterPath -ChoicePath $ChoicePath -RollbackPath $RollbackPath
 }
 catch {
     Write-Host "FOUT: $($_.Exception.Message)" -ForegroundColor Red

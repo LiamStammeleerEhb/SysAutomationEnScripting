@@ -1,32 +1,33 @@
-# Handoff — volgende feature: klasmapping + doorschuiven (jaarovergang)
+# Handoff — volgende feature: MVP afronden (Smartschool-test, helpfiles)
 
 Lees eerst `CLAUDE.md`. Daarna enkel wat hieronder nodig is (`docs/functions.md` voor signaturen).
 
-## Status (2026-12-06, na blijvers + rollback)
+## Status (2026-12-06, na klasmapping + doorschuiven)
 Klaar en getest: config, leerlingimport + normalisatie, gebruikersnamen, providercontract + fake provider, SQLite-state, Smartschool SOAP-laag + mock + provider, plan/apply-kern, entry-script `scripts/Sync-Students.ps1` (plan tonen → bevestigen/`-Force` → apply → rapport, transcript in `logs/`, exitcodes 0/1/2), AD-provider `Providers/AD/` (koppeling `employeeID`, klas = OU, optionele klasgroep, idempotente `NewAccount`), jaarovergang (`New-SyncPlan -Kind JaarOvergang -EffectiveDate`, optionele contractoperatie `EnsureClass` (AD: klas-OU + klasgroep), script `-JaarOvergang`, waarschuwingen toekomstige datum en > 30% uitschrijvingen; zie functions.md).
 **Graph-provider** `Providers/Graph/` (REST, certificaat-auth via JWT-assertion, koppeling `employeeId`, afbakening `employeeType`, klas = `department` + optionele klasgroep, uitschrijven = `accountEnabled=false` + sessies intrekken; zie functions.md en decisions.md).
 **Blijvers + rollback**: `New-SyncPlan -Repeater` (klas uit state gaat voor, blijver niet in lijst blijft actief, `plan.Repeaters`), `Import-RepeaterList`, `Export-StateSnapshot` (rollback-bestand = state als leerlingenlijst; terugdraaien = gewone import), script `-Repeater`/`-RepeaterPath`/`-RollbackPath` (snapshot na bevestiging, vóór apply). Voorbeeld `examples/blijvers.csv`.
+**Klasmapping + doorschuiven**: `ClassProgression` in de config (klas → doel / lijst van doelen / `$null` = laatste jaar), `Import-ClassChoiceList` (keuze per leerling bij splitsende klassen), `Get-PromotedStudent` (state → lijst volgend jaar; `Pending` blijft in oude klas), tabel `promotions` (migratie 002; voorkomt dubbel doorschuiven, toont wie wacht: `Get-StatePromotion -Status Pending`), `New-SyncPlan -Promotion`, `Invoke-JaarOvergang`, `Undo-Promotion`, `Get-SchoolYear`. Script: `-JaarOvergang` zonder `-InputPath` = mapping (+ `-ChoicePath`); met `-InputPath` = CSV-route (uitzonderingen). Beslissingen in decisions.md.
 README afgewerkt (installatie, config, gebruik, jaarovergang, tests, beperkingen); fictieve voorbeeldlijsten in `examples/`.
-Tests: 157 unit, 10 integratie (mock) + lab-tests AD en Graph (overgeslagen zonder AD/tenant), lint clean. CI: `.github/workflows/ci.yml` (unit + integratie tegen mock, via `docker compose` met `.env.example`).
+Tests: 185 unit, 10 integratie (mock) + lab-tests AD en Graph (overgeslagen zonder AD/tenant), lint clean. CI: `.github/workflows/ci.yml` (unit + integratie tegen mock, via `docker compose` met `.env.example`).
 
 Demo: `docker compose run --rm pwsh -File ./scripts/Sync-Students.ps1 -InputPath ./examples/leerlingen.csv -WhatIf`
-Jaarovergang: `... -InputPath ./examples/klassen-2027.csv -JaarOvergang -EffectiveDate 2027-09-01 -RepeaterPath ./examples/blijvers.csv -WhatIf`
+Jaarovergang (mapping): `... -JaarOvergang -EffectiveDate 2027-09-01 -ChoicePath ./examples/keuzes.csv -RepeaterPath ./examples/blijvers.csv -WhatIf`
+Jaarovergang (lijst): `... -InputPath ./examples/klassen-2027.csv -JaarOvergang -EffectiveDate 2027-09-01 -RepeaterPath ./examples/blijvers.csv -WhatIf`
 
 Flow in de module (wat het script doet):
 ```powershell
 $config = Import-SchoolConfig ./config/school.psd1
 $db = Initialize-StateDatabase -Path ./data/state.sqlite
 $providers = Initialize-AccountProvider -Config $config
-$plan = New-SyncPlan -Student (Import-StudentList ./examples/leerlingen.csv) -Database $db -Provider $providers -Config $config   # jaarovergang: -Kind JaarOvergang -EffectiveDate 2027-09-01
+$plan = New-SyncPlan -Student (Import-StudentList ./examples/leerlingen.csv) -Database $db -Provider $providers -Config $config   # lijst-jaarovergang: -Kind JaarOvergang -EffectiveDate 2027-09-01
 $plan | Invoke-SyncPlan -Database $db -Provider $providers -WhatIf
 $plan | Invoke-SyncPlan -Database $db -Provider $providers -PasswordExportPath ./out/pw.csv
 Get-SyncReport -Database $db
+Invoke-JaarOvergang -Database $db -Provider $providers -Config $config -EffectiveDate 2027-09-01 -Choice (Import-ClassChoiceList ./examples/keuzes.csv) -WhatIf
 ```
 
 ## Volgende taak
-**Klasmapping + doorschuiven** (MVP-punt 7 en 8 uit `docs/voorstel.md`, nog niet gebouwd): nu werkt de jaarovergang enkel met een volledige nieuwe klasindeling als CSV. Het voorstel vraagt een klasmapping met volgorde in de schoolconfig (bv. `1AA` -> `2AA`, laatste jaar = uitschrijven) en `Invoke-JaarOvergang` die zelf doorschuift op basis van de state, met blijvers (`-Repeater`, al gebouwd), preview en rollback-bestand (`Export-StateSnapshot`, al gebouwd). Verhouding tot de bestaande CSV-route (`Sync-Students.ps1 -JaarOvergang`) bepalen en in `decisions.md` vastleggen. Eerst voorstel.
-
-Ook nog open in de MVP: punt 4 (minstens één test tegen de echte Smartschool tijdens de stage, vastleggen) en punt 10 (helpfiles: enkel comment-based help, geen `about_Leerlingenbeheer`; nagaan of dat volstaat).
+MVP afronden: punt 4 uit `docs/voorstel.md` (minstens één test tegen de echte Smartschool tijdens de stage, vastleggen) en punt 10 (helpfiles: enkel comment-based help, geen `about_Leerlingenbeheer`; nagaan of dat volstaat, eventueel `about_Leerlingenbeheer.help.txt` met de jaarovergang-flow). Eerst voorstel.
 
 ## Valkuilen
 - Graph: extensiemethodes (`GetRSAPrivateKey`) werken niet in PS; gebruik `[RSACertificateExtensions]::GetRSAPrivateKey($cert)`.
@@ -46,6 +47,8 @@ Ook nog open in de MVP: punt 4 (minstens één test tegen de echte Smartschool t
 - AD-cmdlets bestaan niet in de container: unit-tests definiëren globale stubs (zie `tests/Unit/ADProvider.Tests.ps1`), anders kan Pester niet mocken.
 - `Invoke-SyncPlan` heeft geen `-Kind`/`-EffectiveDate` meer: die staan op het plan.
 - Scripttests: altijd `-RollbackPath` in `$TestDrive` meegeven, anders schrijft een jaarovergangstest naar `out/`.
+- `ForEach-Object Eigenschap` (member-naam) respecteert `-WhatIf` ("Retrieve the value for property ...") en geeft dan niets terug: in module/script `Select-Object -ExpandProperty` gebruiken.
+- Nieuwe migratie = schemaversietest in `tests/Unit/State.Tests.ps1` ophogen.
 - Providerscriptblocks: parameters die je niet gebruikt (bv. `EffectiveDate` in AD) weglaten, anders lint-warning; extra argumenten vallen in `$args`.
 
 ## Open punten
@@ -53,5 +56,6 @@ Ook nog open in de MVP: punt 4 (minstens één test tegen de echte Smartschool t
 - AD draait niet in de container: lokaal demo'en met `AD.Enabled = $false`.
 - Bij ICT-coördinator: internnummer = WISA-nummer? Smartschool-aannames in `docs/smartschool-api.md`.
 - Wijziging van naam/geboortedatum wordt in state bijgewerkt maar niet naar providers gepusht (geen contractoperatie). Gebruikersnaam blijft bewust gelijk.
+- Klasmapping: `GroupCode` wordt leeg na doorschuiven. Rollback = snapshot importeren + `Undo-Promotion -RunId` (twee stappen). Een run zonder plan-items (bv. enkel `Pending`/blijvers) schrijft geen `promotions`.
 - Jaarovergang in AD verplaatst meteen (geen ingangsdatum): pas eind augustus draaien. Lege klas-OU's van vorig jaar worden niet opgeruimd.
 - AD-provider nog niet tegen echte AD gedraaid: op lab-VM `LB_AD_STUDENTSOU`/`LB_AD_DISABLEDOU`/`LB_AD_UPNSUFFIX` zetten, OU's `1AA`/`2AA` aanmaken, `Invoke-Pester ./tests/Integration/ADProvider.Tests.ps1`.

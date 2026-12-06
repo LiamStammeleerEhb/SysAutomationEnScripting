@@ -116,6 +116,9 @@ function Invoke-SyncPlan {
             if (-not $preview -and $Plan.Leavers) {
                 $Plan.Leavers | Set-StateStudent -Database $Database -Status Left -WhatIf:$false -Confirm:$false
             }
+            if (-not $preview -and $Plan.PSObject.Properties['Promotions'] -and $Plan.Promotions) {
+                $Plan.Promotions | Set-StatePromotion -Database $Database -RunId $runId -WhatIf:$false -Confirm:$false
+            }
         }
         catch {
             $runStatus = 'Failed'

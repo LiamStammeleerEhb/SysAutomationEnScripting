@@ -12,9 +12,15 @@ Per functie: doel, parameters, output, voorbeeld. Bijwerken bij elke nieuwe/gewi
 
 **`Leerlingenbeheer.Run`**: `RunId`, `Kind`, `Preview`, `Status` (`Running`/`Succeeded`/`PartiallyFailed`/`Failed`), `StartedAt`, `FinishedAt`, `Succeeded`/`Failed`/`Skipped` (tellingen), `Audit`.
 
-**`Leerlingenbeheer.SyncPlan`**: `CreatedAt`, `Kind` (`Import`/`JaarOvergang`/`Manual`), `EffectiveDate` (of `$null`), `Providers` (namen), `Students` (lijst, eerste bij dubbel internnummer), `Leavers` (uit te schrijven, uit state), `Items` (PlanItems), `Repeaters`, `Warnings` (drift, dubbels, toekomstige ingangsdatum, massale uitschrijving, blijvers).
+**`Leerlingenbeheer.SyncPlan`**: `CreatedAt`, `Kind` (`Import`/`JaarOvergang`/`Manual`), `EffectiveDate` (of `$null`), `Providers` (namen), `Students` (lijst, eerste bij dubbel internnummer), `Leavers` (uit te schrijven, uit state), `Items` (PlanItems), `Repeaters`, `Promotions` (uit `-Promotion`), `Warnings` (drift, dubbels, toekomstige ingangsdatum, massale uitschrijving, blijvers, openstaande klaskeuzes).
 
 **`Leerlingenbeheer.Repeater`**: `InternalNumber`, `CurrentClass` (state, of `$null`), `ListedClass` (lijst, of `$null`), `Status` (`Kept`/`KeptNotListed`/`NotInState`).
+
+**`Leerlingenbeheer.ClassChoice`**: `InternalNumber`, `ClassCode` (gekozen klas volgend schooljaar).
+
+**`Leerlingenbeheer.Promotion`**: `InternalNumber`, `SchoolYear`, `FromClass`, `ToClass` (`$null` bij `Pending`/`Graduated`), `Status` (`Promoted`/`Pending`/`Repeated`/`Graduated`/`AlreadyDone`), `Student` (leerling met klas volgend jaar; `$null` bij `Graduated`).
+
+**`Leerlingenbeheer.StatePromotion`**: rij uit tabel `promotions`: `InternalNumber`, `SchoolYear`, `FromClass`, `ToClass`, `Status`, `RunId`, `UpdatedAt`.
 
 **`Leerlingenbeheer.PlanItem`**: `Provider`, `Operation` (`EnsureClass`/`Create`/`MoveClass`/`Disable`/`NoChange`), `InternalNumber` (`$null` bij `EnsureClass`), `Username`, `ClassCode` (doelklas), `Reason`, `Student`.
 
@@ -25,7 +31,7 @@ Per functie: doel, parameters, output, voorbeeld. Bijwerken bij elke nieuwe/gewi
 ## Public
 
 ### Import-SchoolConfig
-Leest `config/<school>.psd1`, controleert `SchoolName`, `Providers` en per provider een booleaanse `Enabled`. Vult `Username` en `ColumnMap` aan met standaardwaarden.
+Leest `config/<school>.psd1`, controleert `SchoolName`, `Providers` en per provider een booleaanse `Enabled`. Vult `Username` en `ColumnMap` aan met standaardwaarden. Optioneel `ClassProgression` (klas → doel, lijst van doelen of `$null` = laatste jaar): geen lege klas/doel, geen klas naar zichzelf, geen dubbel doel.
 ```powershell
 $config = Import-SchoolConfig -Path ./config/school.psd1
 ```
@@ -95,6 +101,7 @@ $providers = Initialize-AccountProvider -Config $config
   | niet actief in state | gewone verwerking volgens de lijst (of genegeerd als ook niet in lijst) + waarschuwing | `NotInState` |
 
   `EnsureClass` gebruikt de klassen ná de blijvercorrectie.
+- `-Promotion` (enkel bij `JaarOvergang`): resultaat van `Get-PromotedStudent`, komt op het plan als `Promotions`; `-Student` = de `Student` van elke promotie. Waarschuwing met aantal `Pending` per klas.
 - `-CompareLive`: `GetState` per provider, verschillen met de state als `Warnings` (+ `Write-Warning`). Fout bij `GetState` = waarschuwing, geen exception.
 ```powershell
 $plan = New-SyncPlan -Student (Import-StudentList ./in/lijst.csv) -Database $db -Provider $providers -Config $config
@@ -106,7 +113,7 @@ $plan.Items | Format-Table Provider, Operation, InternalNumber, Username, ClassC
 1. `Start-StateRun` (preview bij `-WhatIf`).
 2. Leerlingen uit het plan opslaan (`Active`).
 3. Items in volgorde `EnsureClass` → `Create` → `MoveClass` → `Disable`; `EnsureClass` krijgt de klascode als target en schrijft geen state; per item `Invoke-ProviderOperation` + auditregel. Bij succes: `Set-StateAccount`. Fout = waarschuwing, volgende item gaat door. Provider niet meegegeven = `Failed` in audit.
-4. `Leavers` → status `Left`.
+4. `Leavers` → status `Left`; `Promotions` → tabel `promotions` (`Set-StatePromotion`, `AlreadyDone` overgeslagen).
 5. `Complete-StateRun` (status uit audit; exception = `Failed`).
 
 - `-WhatIf`: enkel run + `Skipped`-audit, geen provider- of state-wijzigingen.
@@ -130,6 +137,44 @@ $blijvers = Import-RepeaterList ./in/blijvers.csv -ColumnMap $config.ColumnMap
 Export-StateSnapshot -Database $db -Path ./out/rollback.csv -ColumnMap $config.ColumnMap
 ```
 
+### Import-ClassChoiceList
+`-Path [-ColumnMap]`. Leest een keuzelijst (CSV, `;` of `,`) met internnummer en klas (standaardaliassen of `ColumnMap`), voor klassen met meerdere doelen. Klascode genormaliseerd zoals `New-Student`. Lege regels genegeerd; regel met enkel internnummer of enkel klas, ontbrekende kolom of internnummer met twee verschillende klassen = exception.
+```powershell
+$keuzes = Import-ClassChoiceList ./in/keuzes.csv -ColumnMap $config.ColumnMap
+```
+
+### Get-SchoolYear
+`-Date` → `yyyy-yyyy`; het schooljaar start op 1 september (`2027-09-01` → `2027-2028`, `2027-08-31` → `2026-2027`).
+
+### Get-PromotedStudent
+`-Database -Config -SchoolYear [-Choice[]] [-Repeater[]]`. Schuift elke actieve leerling uit de state door volgens `Config.ClassProgression`. Wijzigt niets. Eén `Promotion` per leerling:
+
+| Situatie | `Status` | `Student.ClassCode` |
+|---|---|---|
+| al verwerkt voor dit schooljaar (niet `Pending`) | `AlreadyDone` | huidige klas |
+| blijver | `Repeated` | huidige klas (groep blijft) |
+| één doel | `Promoted` | doel |
+| meerdere doelen + geldige keuze (ook bij één doel mag de keuze dat doel zijn) | `Promoted` | keuze |
+| meerdere doelen, geen keuze | `Pending` | huidige klas (blijft actief) |
+| `$null` (laatste jaar) | `Graduated` | — (`Student = $null` → uitgeschreven) |
+
+- Fouten (samen in één exception): klas niet in de mapping (met aantallen), keuze die geen doel is, keuze voor een laatste jaar. Geen `ClassProgression` = exception.
+- Waarschuwing en genegeerd: keuze of blijver zonder actieve leerling, keuze voor een blijver of al verwerkte leerling.
+- Groep wordt leeg na doorschuiven (mapping is per klas; geen provider gebruikt de groep).
+
+### Invoke-JaarOvergang
+`-Database -Provider[] -Config -EffectiveDate [-Choice[]] [-Repeater[]] [-RollbackPath] [-PasswordExportPath] [-WhatIf]`. `Get-PromotedStudent` (schooljaar uit `EffectiveDate`) → `New-SyncPlan -Kind JaarOvergang -Promotion` → `Export-StateSnapshot` → `Invoke-SyncPlan`. Geeft de `Run` terug. `-WhatIf` = preview-run, geen snapshot. Buiten `-WhatIf` is `-RollbackPath` verplicht. Toont het plan niet: daarvoor het script.
+```powershell
+Invoke-JaarOvergang -Database $db -Provider $providers -Config $config -EffectiveDate 2027-09-01 -Choice $keuzes -WhatIf
+Invoke-JaarOvergang -Database $db -Provider $providers -Config $config -EffectiveDate 2027-09-01 -Choice $keuzes -RollbackPath ./out/rollback.csv -PasswordExportPath ./out/pw.csv
+```
+
+### Undo-Promotion
+`-Database -RunId [-WhatIf] [-Confirm]` (`ConfirmImpact High`). Verwijdert de rijen in `promotions` van die run, zodat die leerlingen bij een volgende jaarovergang opnieuw doorgeschoven worden. Geeft het aantal verwijderde rijen. Zet geen klassen of accounts terug: eerst het rollback-bestand importeren. Onbekende run = waarschuwing, 0.
+```powershell
+Undo-Promotion -Database $db -RunId 3f2c...
+```
+
 ### Get-SyncReport
 `-Database [-RunId]` (leeg = laatste run, ook via pipeline van een `Run`). Eén `SyncReport` per provider.
 ```powershell
@@ -139,9 +184,10 @@ Get-SyncReport -Database $db | Format-Table Provider, Succeeded, Failed, Skipped
 ## Scripts
 
 ### scripts/Sync-Students.ps1
-`-InputPath [-ConfigPath] [-DatabasePath] [-PasswordExportPath] [-LogPath] [-CompareLive] [-Force] [-JaarOvergang] [-EffectiveDate] [-Repeater[]] [-RepeaterPath] [-RollbackPath] [-WhatIf]`. Volledige flow: config → lijst → providers → plan → (bevestigen) → apply → rapport.
+`[-InputPath] [-ConfigPath] [-DatabasePath] [-PasswordExportPath] [-LogPath] [-CompareLive] [-Force] [-JaarOvergang] [-EffectiveDate] [-Repeater[]] [-RepeaterPath] [-ChoicePath] [-RollbackPath] [-WhatIf]`. Volledige flow: config → lijst → providers → plan → (bevestigen) → apply → rapport.
 - Standaardpaden: `config/school.psd1`, `data/state.sqlite`, `out/wachtwoorden-<tijd>.csv`, `logs/import-<tijd>.log` of `logs/jaarovergang-<tijd>.log` (transcript).
-- `-JaarOvergang`: lijst = klasindeling volgend schooljaar; plan met `-Kind JaarOvergang`, `-EffectiveDate` standaard de eerstvolgende 1 september (vandaag als het 1 september is).
+- `-InputPath` verplicht, behalve bij `-JaarOvergang`: zonder lijst schuift het script door via `ClassProgression` (`Get-PromotedStudent`, schooljaar uit `-EffectiveDate`), met optioneel `-ChoicePath` (`Import-ClassChoiceList`; enkel zonder `-InputPath`). Blijvers gaan dan naar `Get-PromotedStudent`. Toont tellingen per status en de blijvers/openstaande leerlingen; na de run de `Undo-Promotion`-regel voor terugdraaien. Klas zonder mapping = exitcode 2.
+- `-JaarOvergang -InputPath`: lijst = klasindeling volgend schooljaar (uitzonderingen, bv. herindeling); plan met `-Kind JaarOvergang`, `-EffectiveDate` standaard de eerstvolgende 1 september (vandaag als het 1 september is).
 - Blijvers: `-Repeater` en/of `-RepeaterPath` (CSV, `Import-RepeaterList`), samengevoegd; enkel met `-JaarOvergang` (anders exitcode 2). Tabel "Blijvers" vóór de items.
 - `-JaarOvergang`, na bevestiging en vóór de apply: `Export-StateSnapshot` naar `-RollbackPath` (standaard `out/rollback-<tijd>.csv`). Niet bij `-WhatIf` of afbreken.
 - Toont waarschuwingen, aantallen per provider/operatie en de items. Leeg plan = stoppen.
@@ -152,6 +198,7 @@ Get-SyncReport -Database $db | Format-Table Provider, Succeeded, Failed, Skipped
 ./scripts/Sync-Students.ps1 -InputPath ./in/lijst.csv -WhatIf
 ./scripts/Sync-Students.ps1 -InputPath ./in/lijst.csv           # vraagt bevestiging
 ./scripts/Sync-Students.ps1 -InputPath ./in/lijst.csv -Force    # geplande taak
+./scripts/Sync-Students.ps1 -JaarOvergang -EffectiveDate 2027-09-01 -ChoicePath ./in/keuzes.csv -WhatIf   # via klasmapping
 ./scripts/Sync-Students.ps1 -InputPath ./in/klassen-2027.csv -JaarOvergang -EffectiveDate 2027-09-01 -WhatIf
 ./scripts/Sync-Students.ps1 -InputPath ./in/klassen-2027.csv -JaarOvergang -RepeaterPath ./in/blijvers.csv
 ./scripts/Sync-Students.ps1 -InputPath ./out/rollback-20270831-090000.csv   # jaarovergang terugdraaien
@@ -159,7 +206,7 @@ Get-SyncReport -Database $db | Format-Table Provider, Succeeded, Failed, Skipped
 
 ## State (SQLite)
 
-Schema: `src/Leerlingenbeheer/State/Sql/NNN-*.sql`. Versie in `PRAGMA user_version`. Wijziging = nieuw bestand, nooit een bestaand aanpassen. Tabellen: `students`, `accounts` (PK internnummer+provider, unieke gebruikersnaam per provider), `runs`, `audit` (geen wachtwoorden, enkel internnummer).
+Schema: `src/Leerlingenbeheer/State/Sql/NNN-*.sql`. Versie in `PRAGMA user_version`. Wijziging = nieuw bestand, nooit een bestaand aanpassen. Tabellen: `students`, `accounts` (PK internnummer+provider, unieke gebruikersnaam per provider), `runs`, `audit` (geen wachtwoorden, enkel internnummer), `promotions` (v2; PK internnummer+schooljaar, status `Pending`/`Promoted`/`Repeated`/`Graduated`, laatste run).
 
 | Functie | Export | Doel |
 |---|---|---|
@@ -167,6 +214,8 @@ Schema: `src/Leerlingenbeheer/State/Sql/NNN-*.sql`. Versie in `PRAGMA user_versi
 | `Get-StateStudent -Database [-InternalNumber] [-Status Active\|Left]` | ja | Student-objecten + `Status`, `UpdatedAt`. |
 | `Get-StateAccount -Database [-Provider] [-InternalNumber]` | ja | Account-objecten, zelfde vorm als provider-`GetState`. |
 | `Get-StateRun -Database [-RunId] [-Last 20] [-IncludeAudit]` | ja | Runs met tellingen, nieuwste eerst. |
+| `Get-StatePromotion -Database [-SchoolYear] [-Status] [-RunId]` | ja | Doorschuifregistratie; bv. wie nog op een keuze wacht (`-Status Pending`). |
+| `Set-StatePromotion -Database -RunId -Promotion` | nee | Upsert per leerling+schooljaar (pipeline); `AlreadyDone` overgeslagen. |
 | `Set-StateStudent -Database -Student [-Status]` | nee | Upsert op internnummer. `-WhatIf` ondersteund. |
 | `Set-StateAccount -Database -Provider -InternalNumber -Username -ClassCode -Enabled` | nee | Upsert per provider. Faalt bij onbekende leerling of dubbele gebruikersnaam. |
 | `Start-StateRun -Database -Kind Import\|JaarOvergang\|Manual [-Preview]` | nee | Nieuwe run, geeft run-ID. |
@@ -187,6 +236,7 @@ Get-StateRun -Database $db -Last 1 -IncludeAudit | Select-Object -ExpandProperty
 | `Get-DefaultColumnMap` | Standaard kolomnamen per veld. |
 | `Get-StudentUsername` | Gebruikersnaam uit `-Format` (`{first}` `{last}` `{f}` `{id}`), `-MaxLength` (standaard 20), uniek t.o.v. `-Existing` via suffix 2, 3, ... |
 | `New-StudentPassword` | `-Length` (standaard 12) → `SecureString` via `RandomNumberGenerator`. Minstens één hoofdletter, kleine letter, cijfer, teken; geen `0 O 1 l I`. |
+| `Import-ListFile` | `-Path -Field[] [-ColumnMap]` → `@{ Rows; Columns }`: CSV met `;`/`,`, kolom per veld via aliassen. Gedeeld door blijvers- en keuzelijst. |
 | `Export-StudentPassword` | `-Path -Entry` → CSV (`;`, UTF-8). Overschrijft nooit. Enige plek waar een wachtwoord als platte tekst bestaat. |
 
 ## Smartschool (Providers/Smartschool)
