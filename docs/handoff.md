@@ -1,4 +1,4 @@
-# Handoff — volgende feature: te kiezen (zie Open punten)
+# Handoff — volgende feature: klasmapping + doorschuiven (jaarovergang)
 
 Lees eerst `CLAUDE.md`. Daarna enkel wat hieronder nodig is (`docs/functions.md` voor signaturen).
 
@@ -24,7 +24,9 @@ Get-SyncReport -Database $db
 ```
 
 ## Volgende taak
-MVP (voorstel punt 1–10) is gebouwd. Kandidaten: extra's uit `docs/voorstel.md` (stop-vlag/goedkeuringsmodus, wachtwoordbeleid per integratie, MCP-toolset, UI), of labtests AD/Graph (zie Open punten). Eerst met gebruiker kiezen.
+**Klasmapping + doorschuiven** (MVP-punt 7 en 8 uit `docs/voorstel.md`, nog niet gebouwd): nu werkt de jaarovergang enkel met een volledige nieuwe klasindeling als CSV. Het voorstel vraagt een klasmapping met volgorde in de schoolconfig (bv. `1AA` -> `2AA`, laatste jaar = uitschrijven) en `Invoke-JaarOvergang` die zelf doorschuift op basis van de state, met blijvers (`-Repeater`, al gebouwd), preview en rollback-bestand (`Export-StateSnapshot`, al gebouwd). Verhouding tot de bestaande CSV-route (`Sync-Students.ps1 -JaarOvergang`) bepalen en in `decisions.md` vastleggen. Eerst voorstel.
+
+Ook nog open in de MVP: punt 4 (minstens één test tegen de echte Smartschool tijdens de stage, vastleggen) en punt 10 (helpfiles: enkel comment-based help, geen `about_Leerlingenbeheer`; nagaan of dat volstaat).
 
 ## Valkuilen
 - Graph: extensiemethodes (`GetRSAPrivateKey`) werken niet in PS; gebruik `[RSACertificateExtensions]::GetRSAPrivateKey($cert)`.
