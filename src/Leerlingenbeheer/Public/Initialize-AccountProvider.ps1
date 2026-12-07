@@ -4,6 +4,8 @@ function Initialize-AccountProvider {
         Maakt een provider per ingeschakeld providerblok in de config (New-<Naam>Provider). Zie docs/functions.md.
     .PARAMETER Config
         Resultaat van Import-SchoolConfig.
+    .EXAMPLE
+        $providers = Initialize-AccountProvider -Config (Import-SchoolConfig ./config/school.psd1)
     #>
     [CmdletBinding()]
     [OutputType('Leerlingenbeheer.Provider')]

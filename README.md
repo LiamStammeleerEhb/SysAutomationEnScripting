@@ -140,6 +140,7 @@ docs/                   functions.md, decisions.md, smartschool-api.md
 ```
 
 ## Documentatie
+- In PowerShell: `Get-Help about_Leerlingenbeheer` (overzicht en flow) en `Get-Help <functie> -Examples`
 - [`docs/functions.md`](docs/functions.md): functiereferentie, objecten en het providercontract
 - [`docs/decisions.md`](docs/decisions.md): designkeuzes en alternatieven die afvielen
 - [`docs/smartschool-api.md`](docs/smartschool-api.md): gebruikte Smartschool-methodes en mapping

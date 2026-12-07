@@ -2,6 +2,16 @@ function Get-StatePromotion {
     <#
     .SYNOPSIS
         Leest de doorschuifstatus per leerling (tabel promotions). Zie docs/functions.md.
+    .PARAMETER Database
+        Pad naar de state-database.
+    .PARAMETER SchoolYear
+        Enkel dit schooljaar (yyyy-yyyy).
+    .PARAMETER Status
+        Enkel deze status (Pending = wacht op een klaskeuze).
+    .PARAMETER RunId
+        Enkel rijen die laatst door deze run gezet zijn.
+    .EXAMPLE
+        Get-StatePromotion -Database $db -SchoolYear 2027-2028 -Status Pending | Format-Table InternalNumber, FromClass
     #>
     [CmdletBinding()]
     [OutputType('Leerlingenbeheer.StatePromotion')]

@@ -18,6 +18,8 @@ function Invoke-JaarOvergang {
         Rollback-bestand (Export-StateSnapshot), geschreven vóór de uitvoering. Verplicht buiten -WhatIf.
     .PARAMETER PasswordExportPath
         CSV voor startwachtwoorden van nieuwe/geheractiveerde accounts.
+    .EXAMPLE
+        Invoke-JaarOvergang -Database $db -Provider $providers -Config $config -EffectiveDate 2027-09-01 -Choice $keuzes -WhatIf
     #>
     [CmdletBinding(SupportsShouldProcess)]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingPlainTextForPassword', 'PasswordExportPath',

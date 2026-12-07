@@ -1,0 +1,150 @@
+TOPIC
+    about_Leerlingenbeheer
+
+SHORT DESCRIPTION
+    Leerlingaccounts synchroniseren naar Active Directory, Smartschool en
+    Microsoft 365 vanuit één leerlingenlijst, met preview (plan) en
+    uitvoering (apply).
+
+LONG DESCRIPTION
+    De module vergelijkt een leerlingenlijst met wat ze zelf bijhoudt (de
+    state, een SQLite-database) en maakt een plan: welke accounts aangemaakt,
+    verplaatst of uitgeschakeld moeten worden, per provider. Pas na
+    bevestiging voert ze het plan uit. Elke actie komt in een audit.
+
+    Providers volgen één contract (GetState, NewAccount, DisableAccount,
+    MoveClass en optioneel EnsureClass). De kern kent enkel dat contract.
+    Meegeleverd: AD (New-ADProvider), Smartschool (New-SmartschoolProvider)
+    en Microsoft 365 via Graph (New-GraphProvider).
+
+    De koppeling tussen systemen is altijd het internnummer van de leerling.
+    Accounts worden nooit verwijderd, enkel uitgeschakeld; wie terugkomt,
+    krijgt hetzelfde account terug.
+
+CONFIGURATIE
+    Kopieer config/school.example.psd1 naar config/school.psd1. Belangrijkste
+    sleutels:
+
+        SchoolName         verplicht
+        Username           Format ({first} {last} {f} {id}) en MaxLength
+        ColumnMap          extra kolomnamen per veld van de leerlingenlijst
+        ClassProgression   klasmapping voor de jaarovergang (zie verder)
+        Providers.<Naam>   per provider een blok met Enabled = $true/$false
+
+    Secrets staan nooit in de config: de Smartschool-accesscode komt uit
+    $env:SMARTSCHOOL_ACCESSCODE, Graph meldt aan met een certificaat buiten
+    de repo.
+
+WERKWIJZE
+    1. Import-SchoolConfig            config lezen en valideren
+    2. Initialize-StateDatabase       state openen (of aanmaken)
+    3. Initialize-AccountProvider     ingeschakelde providers laden
+    4. Import-StudentList             lijst lezen (.csv of .xlsx)
+    5. New-SyncPlan                   plan maken; wijzigt niets
+    6. Invoke-SyncPlan -WhatIf        preview (staat in de audit)
+    7. Invoke-SyncPlan                uitvoeren
+    8. Get-SyncReport                 resultaat per provider
+
+    Wie niet meer in de lijst staat, wordt uitgeschakeld. Het plan waarschuwt
+    als meer dan 30% van de actieve leerlingen zou vertrekken: de lijst is
+    dan waarschijnlijk onvolledig.
+
+    Het script scripts/Sync-Students.ps1 doet dit alles in één keer: plan
+    tonen, bevestigen ("Doorvoeren? (j/n)", of -Force), uitvoeren, rapport,
+    transcript in logs/.
+
+JAAROVERGANG
+    Via de klasmapping (Invoke-JaarOvergang of het script met -JaarOvergang
+    zonder -InputPath). ClassProgression geeft per klas:
+
+        '2AA' = '3AA'                één doel: automatisch
+        '4HA' = @('5HA', '5AD')      meerdere doelen: keuze per leerling
+        '6AD' = $null                laatste jaar: uitschrijven
+
+    Keuzes komen uit een ingevulde CSV (Internnummer;Klas) via
+    Import-ClassChoiceList. Wie nog geen keuze heeft, blijft voorlopig in
+    zijn klas en actief (status Pending). Draai later opnieuw met de
+    aangevulde lijst: wie al doorgeschoven is, schuift niet opnieuw door.
+    Wie nog wacht: Get-StatePromotion -Status Pending.
+
+    Blijvers (-Repeater of Import-RepeaterList) houden hun klas.
+
+    Via een volledige lijst: Sync-Students.ps1 -JaarOvergang -InputPath met
+    de klasindeling van volgend schooljaar. Voor uitzonderingen zoals een
+    herindeling.
+
+    De ingangsdatum (-EffectiveDate, standaard 1 september) bepaalt het
+    schooljaar. AD kent geen ingangsdatum: draai de jaarovergang pas eind
+    augustus.
+
+    Rollback: vóór de uitvoering wordt de state weggeschreven als
+    leerlingenlijst (Export-StateSnapshot). Terugdraaien = dat bestand als
+    gewone import draaien en daarna Undo-Promotion -RunId <run> (alleen bij
+    de klasmapping).
+
+WACHTWOORDEN, LOGS EN EXITCODES
+    Startwachtwoorden bestaan enkel in het geheugen en komen eenmalig in de
+    CSV van -PasswordExportPath. Ze staan nooit in de state, de audit of het
+    log.
+
+    Exitcodes van Sync-Students.ps1:
+        0   ok, afgebroken of niets te doen
+        1   run (deels) mislukt
+        2   config- of invoerfout
+
+EXAMPLES
+    Preview en uitvoering van een gewone import:
+
+        $config    = Import-SchoolConfig ./config/school.psd1
+        $db        = Initialize-StateDatabase -Path ./data/state.sqlite
+        $providers = Initialize-AccountProvider -Config $config
+        $plan = New-SyncPlan -Student (Import-StudentList ./in/lijst.csv) `
+            -Database $db -Provider $providers -Config $config
+        $plan | Invoke-SyncPlan -Database $db -Provider $providers -WhatIf
+        $plan | Invoke-SyncPlan -Database $db -Provider $providers `
+            -PasswordExportPath ./out/wachtwoorden.csv
+
+    Jaarovergang via de klasmapping:
+
+        $keuzes = Import-ClassChoiceList ./in/keuzes.csv
+        Invoke-JaarOvergang -Database $db -Provider $providers -Config $config `
+            -EffectiveDate 2027-09-01 -Choice $keuzes -WhatIf
+
+    Hetzelfde via het script:
+
+        ./scripts/Sync-Students.ps1 -JaarOvergang -ChoicePath ./in/keuzes.csv -WhatIf
+
+TROUBLESHOOTING NOTE
+    "ongeldige rij(en)"         De lijst bevat een rij zonder verplicht
+                                veld. Corrigeer de lijst; de run stopt bewust,
+                                anders zou die leerling uitgeschreven worden.
+    "Klassen niet in            Voeg de klas toe aan ClassProgression in de
+     ClassProgression"          config.
+    "Keuze ... ongeldig"        De gekozen klas is geen doel van de huidige
+                                klas. Pas de keuzelijst aan.
+    "wachten op een klaskeuze"  Geen fout: die leerlingen blijven voorlopig in
+                                hun klas. Vul de keuzelijst aan en draai
+                                opnieuw.
+    Drift-waarschuwingen        Met -CompareLive: state en provider verschillen
+                                (bv. manueel gewijzigd). Controleer in de
+                                provider.
+    Klas-OU ontbreekt (AD)      Bij een gewone import wordt geen OU
+                                aangemaakt; enkel de jaarovergang doet dat.
+
+SEE ALSO
+    Import-SchoolConfig
+    Import-StudentList
+    New-SyncPlan
+    Invoke-SyncPlan
+    Get-SyncReport
+    Invoke-JaarOvergang
+    Get-PromotedStudent
+    Import-ClassChoiceList
+    Import-RepeaterList
+    Export-StateSnapshot
+    Undo-Promotion
+    Get-StatePromotion
+    docs/functions.md in de repository
+
+KEYWORDS
+    Smartschool, ActiveDirectory, Graph, M365, leerlingen, jaarovergang

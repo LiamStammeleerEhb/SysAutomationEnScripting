@@ -6,6 +6,8 @@ function Import-RepeaterList {
         CSV met een kolom Internnummer (zelfde aliassen als Import-StudentList); ; of , als scheidingsteken.
     .PARAMETER ColumnMap
         Kolommap uit de schoolconfig; enkel InternalNumber wordt gebruikt.
+    .EXAMPLE
+        $blijvers = Import-RepeaterList -Path ./in/blijvers.csv -ColumnMap $config.ColumnMap
     #>
     [CmdletBinding()]
     [OutputType([string])]

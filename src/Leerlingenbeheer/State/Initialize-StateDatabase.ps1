@@ -2,6 +2,10 @@ function Initialize-StateDatabase {
     <#
     .SYNOPSIS
         Maakt de state-database aan of migreert ze naar de laatste versie. Idempotent. Zie docs/functions.md.
+    .PARAMETER Path
+        Pad naar het SQLite-bestand; map en bestand worden aangemaakt indien nodig.
+    .EXAMPLE
+        $db = Initialize-StateDatabase -Path ./data/state.sqlite
     #>
     [CmdletBinding()]
     [OutputType([string])]

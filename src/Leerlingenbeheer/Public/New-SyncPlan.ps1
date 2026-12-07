@@ -20,6 +20,10 @@ function New-SyncPlan {
         Internnummers van blijvers (enkel JaarOvergang): ze houden hun klas uit de state en worden niet uitgeschreven.
     .PARAMETER Promotion
         Resultaat van Get-PromotedStudent (enkel JaarOvergang); komt op het plan en wordt bij de apply in de state gezet.
+    .PARAMETER Database
+        Pad naar de state-database (bron van het plan).
+    .EXAMPLE
+        $plan = New-SyncPlan -Student (Import-StudentList ./in/lijst.csv) -Database $db -Provider $providers -Config $config
     #>
     [CmdletBinding()]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',

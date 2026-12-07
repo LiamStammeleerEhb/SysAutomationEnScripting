@@ -12,6 +12,9 @@ function Get-PromotedStudent {
         Keuzes per leerling (Import-ClassChoiceList) voor klassen met meerdere doelen.
     .PARAMETER Repeater
         Internnummers van blijvers: ze houden hun huidige klas.
+    .EXAMPLE
+        Get-PromotedStudent -Database $db -Config $config -SchoolYear 2027-2028 -Choice (Import-ClassChoiceList ./in/keuzes.csv) |
+            Group-Object Status
     #>
     [CmdletBinding()]
     [OutputType('Leerlingenbeheer.Promotion')]

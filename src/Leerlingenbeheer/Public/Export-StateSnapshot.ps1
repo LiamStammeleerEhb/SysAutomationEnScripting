@@ -8,6 +8,8 @@ function Export-StateSnapshot {
         Doel-CSV (;-gescheiden, UTF-8). Mag nog niet bestaan.
     .PARAMETER ColumnMap
         Kolommap uit de schoolconfig; de eerste naam per veld wordt de kolomkop, zodat Import-StudentList het terugleest.
+    .EXAMPLE
+        Export-StateSnapshot -Database ./data/state.sqlite -Path ./out/rollback.csv -ColumnMap $config.ColumnMap
     #>
     [CmdletBinding(SupportsShouldProcess)]
     [OutputType([IO.FileInfo])]

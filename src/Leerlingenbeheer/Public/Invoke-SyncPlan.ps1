@@ -9,6 +9,10 @@ function Invoke-SyncPlan {
         Providers uit Initialize-AccountProvider; gekoppeld op naam.
     .PARAMETER PasswordExportPath
         CSV voor startwachtwoorden van nieuwe accounts. Zonder pad worden geen wachtwoorden gezet.
+    .PARAMETER Database
+        Pad naar de state-database.
+    .EXAMPLE
+        $plan | Invoke-SyncPlan -Database $db -Provider $providers -PasswordExportPath ./out/wachtwoorden.csv
     #>
     [CmdletBinding(SupportsShouldProcess)]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingPlainTextForPassword', 'PasswordExportPath',

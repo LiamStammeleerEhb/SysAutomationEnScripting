@@ -2,6 +2,8 @@ function New-ADProvider {
     <#
     .SYNOPSIS
         Active Directory-provider volgens het providercontract. Zie docs/functions.md.
+    .EXAMPLE
+        $ad = New-ADProvider -Settings $config.Providers.AD
     #>
     [CmdletBinding()]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',

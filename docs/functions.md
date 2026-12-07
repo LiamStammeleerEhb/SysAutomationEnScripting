@@ -2,6 +2,8 @@
 
 Per functie: doel, parameters, output, voorbeeld. Bijwerken bij elke nieuwe/gewijzigde functie.
 
+In PowerShell: `Get-Help about_Leerlingenbeheer` (flow, `src/Leerlingenbeheer/en-US/`) en comment-based help per functie (Synopsis, elke parameter, minstens één `.EXAMPLE`; afgedwongen door `tests/Unit/Help.Tests.ps1`).
+
 ## Objecten
 
 **`Leerlingenbeheer.Student`**: `InternalNumber` (sleutel), `FirstName`, `LastName`, `ClassCode` (uppercase, geen spaties), `GroupCode`, `BirthDate` (datum of `$null`).
@@ -358,5 +360,7 @@ Lab-test: `tests/Integration/GraphProvider.Tests.ps1`, overgeslagen zonder `$env
 `tests/Unit/Fakes/New-FakeProvider.ps1`: in-memory provider. `-FailOn NewAccount,...` laat operaties falen. Aanroepen staan in `$p.Context.Calls`.
 
 `tests/Unit/Fakes/New-FakeGraph.ps1`: in-memory Graph (users, groepen, `$ref`-lidmaatschap) achter een mock van `Invoke-GraphRequest`. Geeft kopieën terug zoals echte JSON. Aanroepen in `$g.Calls`.
+
+`tests/Unit/Help.Tests.ps1`: per geëxporteerde functie synopsis, beschrijving per parameter (ook inline `#`-commentaar in `param()` telt) en een voorbeeld; `about_Leerlingenbeheer` vindbaar.
 
 `tests/Unit/ADProvider.Tests.ps1`: stubs voor de AD-cmdlets (globale functies, enkel als de module ontbreekt) zodat Pester ze kan mocken.

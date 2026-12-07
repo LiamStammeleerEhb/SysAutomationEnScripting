@@ -6,6 +6,8 @@ function Import-ClassChoiceList {
         CSV met kolommen Internnummer en Klas (zelfde aliassen als Import-StudentList); ; of , als scheidingsteken.
     .PARAMETER ColumnMap
         Kolommap uit de schoolconfig; enkel InternalNumber en ClassCode worden gebruikt.
+    .EXAMPLE
+        $keuzes = Import-ClassChoiceList -Path ./in/keuzes.csv -ColumnMap $config.ColumnMap
     #>
     [CmdletBinding()]
     [OutputType('Leerlingenbeheer.ClassChoice')]

@@ -2,6 +2,8 @@ function New-SmartschoolProvider {
     <#
     .SYNOPSIS
         Smartschool-provider (SOAP) volgens het providercontract. Zie docs/functions.md.
+    .EXAMPLE
+        $ss = New-SmartschoolProvider -Settings $config.Providers.Smartschool
     #>
     [CmdletBinding()]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',

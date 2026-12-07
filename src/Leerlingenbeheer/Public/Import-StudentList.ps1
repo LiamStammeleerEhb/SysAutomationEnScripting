@@ -2,6 +2,10 @@ function Import-StudentList {
     <#
     .SYNOPSIS
         Leest een CSV- of Excel-lijst in en geeft genormaliseerde leerlingobjecten terug. Zie docs/functions.md.
+    .PARAMETER Path
+        Leerlingenlijst (.csv of .xlsx).
+    .EXAMPLE
+        Import-StudentList -Path ./in/lijst.csv -ColumnMap $config.ColumnMap -ErrorVariable fouten
     #>
     [CmdletBinding()]
     [OutputType('Leerlingenbeheer.Student')]

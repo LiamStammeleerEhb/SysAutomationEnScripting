@@ -1,14 +1,15 @@
-# Handoff — volgende feature: MVP afronden (Smartschool-test, helpfiles)
+# Handoff — volgende feature: Smartschool-test voorbereiden (MVP punt 4)
 
 Lees eerst `CLAUDE.md`. Daarna enkel wat hieronder nodig is (`docs/functions.md` voor signaturen).
 
-## Status (2026-12-06, na klasmapping + doorschuiven)
+## Status (2026-12-07, na helpfiles)
 Klaar en getest: config, leerlingimport + normalisatie, gebruikersnamen, providercontract + fake provider, SQLite-state, Smartschool SOAP-laag + mock + provider, plan/apply-kern, entry-script `scripts/Sync-Students.ps1` (plan tonen → bevestigen/`-Force` → apply → rapport, transcript in `logs/`, exitcodes 0/1/2), AD-provider `Providers/AD/` (koppeling `employeeID`, klas = OU, optionele klasgroep, idempotente `NewAccount`), jaarovergang (`New-SyncPlan -Kind JaarOvergang -EffectiveDate`, optionele contractoperatie `EnsureClass` (AD: klas-OU + klasgroep), script `-JaarOvergang`, waarschuwingen toekomstige datum en > 30% uitschrijvingen; zie functions.md).
 **Graph-provider** `Providers/Graph/` (REST, certificaat-auth via JWT-assertion, koppeling `employeeId`, afbakening `employeeType`, klas = `department` + optionele klasgroep, uitschrijven = `accountEnabled=false` + sessies intrekken; zie functions.md en decisions.md).
 **Blijvers + rollback**: `New-SyncPlan -Repeater` (klas uit state gaat voor, blijver niet in lijst blijft actief, `plan.Repeaters`), `Import-RepeaterList`, `Export-StateSnapshot` (rollback-bestand = state als leerlingenlijst; terugdraaien = gewone import), script `-Repeater`/`-RepeaterPath`/`-RollbackPath` (snapshot na bevestiging, vóór apply). Voorbeeld `examples/blijvers.csv`.
 **Klasmapping + doorschuiven**: `ClassProgression` in de config (klas → doel / lijst van doelen / `$null` = laatste jaar), `Import-ClassChoiceList` (keuze per leerling bij splitsende klassen), `Get-PromotedStudent` (state → lijst volgend jaar; `Pending` blijft in oude klas), tabel `promotions` (migratie 002; voorkomt dubbel doorschuiven, toont wie wacht: `Get-StatePromotion -Status Pending`), `New-SyncPlan -Promotion`, `Invoke-JaarOvergang`, `Undo-Promotion`, `Get-SchoolYear`. Script: `-JaarOvergang` zonder `-InputPath` = mapping (+ `-ChoicePath`); met `-InputPath` = CSV-route (uitzonderingen). Beslissingen in decisions.md.
+**Helpfiles**: `about_Leerlingenbeheer` (`src/Leerlingenbeheer/en-US/`, Nederlandse tekst) + per geëxporteerde functie Synopsis, parameters en `.EXAMPLE`, afgedwongen door `tests/Unit/Help.Tests.ps1`.
 README afgewerkt (installatie, config, gebruik, jaarovergang, tests, beperkingen); fictieve voorbeeldlijsten in `examples/`.
-Tests: 185 unit, 10 integratie (mock) + lab-tests AD en Graph (overgeslagen zonder AD/tenant), lint clean. CI: `.github/workflows/ci.yml` (unit + integratie tegen mock, via `docker compose` met `.env.example`).
+Tests: 258 unit (waarvan 73 helptests), 10 integratie (mock) + lab-tests AD en Graph (overgeslagen zonder AD/tenant), lint clean. CI: `.github/workflows/ci.yml` (unit + integratie tegen mock, via `docker compose` met `.env.example`).
 
 Demo: `docker compose run --rm pwsh -File ./scripts/Sync-Students.ps1 -InputPath ./examples/leerlingen.csv -WhatIf`
 Jaarovergang (mapping): `... -JaarOvergang -EffectiveDate 2027-09-01 -ChoicePath ./examples/keuzes.csv -RepeaterPath ./examples/blijvers.csv -WhatIf`
@@ -27,7 +28,7 @@ Invoke-JaarOvergang -Database $db -Provider $providers -Config $config -Effectiv
 ```
 
 ## Volgende taak
-MVP afronden: punt 4 uit `docs/voorstel.md` (minstens één test tegen de echte Smartschool tijdens de stage, vastleggen) en punt 10 (helpfiles: enkel comment-based help, geen `about_Leerlingenbeheer`; nagaan of dat volstaat, eventueel `about_Leerlingenbeheer.help.txt` met de jaarovergang-flow). Eerst voorstel.
+**Smartschool-test voorbereiden** (MVP punt 4 uit `docs/voorstel.md`; uitvoeren kan pas tijdens de stage): smoke-test die enkel leest (verbinding, accesscode, één `GetState` op een testklas) + kort testprotocol in `docs/` (stappen, welke aannames uit `docs/smartschool-api.md` gecontroleerd worden, waar het resultaat genoteerd wordt). Eerst voorstel.
 
 ## Valkuilen
 - Graph: extensiemethodes (`GetRSAPrivateKey`) werken niet in PS; gebruik `[RSACertificateExtensions]::GetRSAPrivateKey($cert)`.
@@ -48,6 +49,7 @@ MVP afronden: punt 4 uit `docs/voorstel.md` (minstens één test tegen de echte 
 - `Invoke-SyncPlan` heeft geen `-Kind`/`-EffectiveDate` meer: die staan op het plan.
 - Scripttests: altijd `-RollbackPath` in `$TestDrive` meegeven, anders schrijft een jaarovergangstest naar `out/`.
 - `ForEach-Object Eigenschap` (member-naam) respecteert `-WhatIf` ("Retrieve the value for property ...") en geeft dan niets terug: in module/script `Select-Object -ExpandProperty` gebruiken.
+- Nieuwe geëxporteerde functie: help met Synopsis, elke parameter en `.EXAMPLE`, anders faalt `Help.Tests.ps1`.
 - Nieuwe migratie = schemaversietest in `tests/Unit/State.Tests.ps1` ophogen.
 - Providerscriptblocks: parameters die je niet gebruikt (bv. `EffectiveDate` in AD) weglaten, anders lint-warning; extra argumenten vallen in `$args`.
 

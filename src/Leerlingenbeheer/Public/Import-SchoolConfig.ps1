@@ -2,6 +2,10 @@ function Import-SchoolConfig {
     <#
     .SYNOPSIS
         Leest en valideert een schoolconfiguratie (.psd1). Zie docs/functions.md.
+    .PARAMETER Path
+        Pad naar de schoolconfig (.psd1), bv. config/school.psd1.
+    .EXAMPLE
+        $config = Import-SchoolConfig -Path ./config/school.psd1
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]

@@ -2,6 +2,14 @@ function Get-StateAccount {
     <#
     .SYNOPSIS
         Leest geregistreerde accounts. Zelfde vorm als provider-GetState (+ Provider, UpdatedAt). Zie docs/functions.md.
+    .PARAMETER Database
+        Pad naar de state-database.
+    .PARAMETER Provider
+        Enkel accounts van deze provider.
+    .PARAMETER InternalNumber
+        Enkel accounts van deze leerling.
+    .EXAMPLE
+        Get-StateAccount -Database $db -Provider Smartschool | Where-Object -Not Enabled
     #>
     [CmdletBinding()]
     [OutputType('Leerlingenbeheer.Account')]

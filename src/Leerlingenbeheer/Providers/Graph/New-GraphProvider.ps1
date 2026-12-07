@@ -2,6 +2,8 @@ function New-GraphProvider {
     <#
     .SYNOPSIS
         Microsoft 365-provider (Microsoft Graph, REST) volgens het providercontract. Zie docs/functions.md.
+    .EXAMPLE
+        $m365 = New-GraphProvider -Settings $config.Providers.Graph
     #>
     [CmdletBinding()]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',

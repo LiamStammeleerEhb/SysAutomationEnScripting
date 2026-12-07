@@ -7,7 +7,7 @@ Voorstel: `docs/voorstel.md` (enkel lezen als scope-vraag; niet standaard laden)
 - Eén chat per feature (tokens). Start: lees `docs/handoff.md`. Einde feature: commit + push, handoff bijwerken.
 - Adviseur/collega, geen assistent. Kort antwoorden.
 - Codeertaken: voorstel → wachten op expliciete "ok" → pas dan code schrijven.
-- Functiedocumentatie in `docs/functions.md`, niet in lange comments. Comment-based help kort houden (Synopsis + params).
+- Functiedocumentatie in `docs/functions.md`, niet in lange comments. Comment-based help kort houden (Synopsis + params + één `.EXAMPLE`; getest). Flow-uitleg in `about_Leerlingenbeheer`.
 - Beslissingen/afgevallen alternatieven in `docs/decisions.md` (voedt rubric "Design").
 
 ## Structuur

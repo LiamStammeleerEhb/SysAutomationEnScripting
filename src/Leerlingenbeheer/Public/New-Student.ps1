@@ -2,6 +2,20 @@ function New-Student {
     <#
     .SYNOPSIS
         Maakt één genormaliseerd leerlingobject. Zie docs/functions.md.
+    .PARAMETER InternalNumber
+        Internnummer (sleutel over alle providers), zonder spaties.
+    .PARAMETER FirstName
+        Voornaam.
+    .PARAMETER LastName
+        Achternaam.
+    .PARAMETER ClassCode
+        Klascode (wordt uppercase, zonder spaties).
+    .PARAMETER GroupCode
+        Optionele groepcode (bv. 1A).
+    .PARAMETER BirthDate
+        Optionele geboortedatum.
+    .EXAMPLE
+        New-Student -InternalNumber 1001 -FirstName 'Émile' -LastName 'Dubois' -ClassCode '1aa'
     #>
     [CmdletBinding()]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',

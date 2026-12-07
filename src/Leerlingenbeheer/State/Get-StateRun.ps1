@@ -2,6 +2,16 @@ function Get-StateRun {
     <#
     .SYNOPSIS
         Leest runs met tellingen per status. Met -IncludeAudit ook de auditregels. Zie docs/functions.md.
+    .PARAMETER Database
+        Pad naar de state-database.
+    .PARAMETER RunId
+        Eén run; zonder: de laatste runs.
+    .PARAMETER Last
+        Aantal runs (nieuwste eerst), standaard 20.
+    .PARAMETER IncludeAudit
+        Voegt de auditregels toe (eigenschap Audit).
+    .EXAMPLE
+        Get-StateRun -Database $db -Last 1 -IncludeAudit | Select-Object -ExpandProperty Audit
     #>
     [CmdletBinding()]
     [OutputType('Leerlingenbeheer.Run')]

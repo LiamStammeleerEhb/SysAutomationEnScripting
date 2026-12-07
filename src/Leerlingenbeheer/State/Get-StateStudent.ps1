@@ -2,6 +2,14 @@ function Get-StateStudent {
     <#
     .SYNOPSIS
         Leest leerlingen uit de state-database als Student-objecten (+ Status, UpdatedAt). Zie docs/functions.md.
+    .PARAMETER Database
+        Pad naar de state-database.
+    .PARAMETER InternalNumber
+        Enkel deze leerling.
+    .PARAMETER Status
+        Enkel Active of Left.
+    .EXAMPLE
+        Get-StateStudent -Database $db -Status Active | Group-Object ClassCode
     #>
     [CmdletBinding()]
     [OutputType('Leerlingenbeheer.Student')]

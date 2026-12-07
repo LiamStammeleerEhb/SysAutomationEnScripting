@@ -4,6 +4,10 @@ function Get-SyncReport {
         Samenvatting van een run per provider: geslaagd, mislukt, overgeslagen + foutregels. Zie docs/functions.md.
     .PARAMETER RunId
         Leeg = laatste run.
+    .PARAMETER Database
+        Pad naar de state-database.
+    .EXAMPLE
+        Get-SyncReport -Database $db | Format-Table Provider, Succeeded, Failed, Skipped
     #>
     [CmdletBinding()]
     [OutputType('Leerlingenbeheer.SyncReport')]

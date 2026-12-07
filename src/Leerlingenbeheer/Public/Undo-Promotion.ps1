@@ -7,6 +7,8 @@ function Undo-Promotion {
         Pad naar de state-database.
     .PARAMETER RunId
         Run-ID van de jaarovergang (staat in het rapport en in Get-StateRun).
+    .EXAMPLE
+        Undo-Promotion -Database ./data/state.sqlite -RunId 3f2c1a9e-0000-0000-0000-000000000000
     #>
     [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
     [OutputType([int])]

@@ -2,6 +2,11 @@ function New-AccountProvider {
     <#
     .SYNOPSIS
         Maakt een providerobject dat het vaste contract implementeert. Zie docs/functions.md.
+    .PARAMETER Name
+        Naam van de provider (zoals in Config.Providers), komt in plan en audit.
+    .EXAMPLE
+        New-AccountProvider -Name Test -Context @{} -GetState { param($c) } -NewAccount { param($c, $s, $u, $pw) } `
+            -DisableAccount { param($c, $id) } -MoveClass { param($c, $id, $klas) }
     #>
     [CmdletBinding()]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',

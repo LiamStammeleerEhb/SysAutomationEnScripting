@@ -2,6 +2,12 @@ function Invoke-ProviderOperation {
     <#
     .SYNOPSIS
         Voert één contractoperatie uit op een provider, geïsoleerd: fouten worden een resultaatobject. Zie docs/functions.md.
+    .PARAMETER Provider
+        Provider uit New-AccountProvider of Initialize-AccountProvider.
+    .PARAMETER Operation
+        Contractoperatie: GetState, NewAccount, DisableAccount, MoveClass of EnsureClass.
+    .EXAMPLE
+        Invoke-ProviderOperation -Provider $p -Operation MoveClass -ArgumentList '1001', '2AA' -Target '1001' -WhatIf
     #>
     [CmdletBinding(SupportsShouldProcess)]
     [OutputType('Leerlingenbeheer.OperationResult')]
