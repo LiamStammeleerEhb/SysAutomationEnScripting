@@ -7,10 +7,23 @@ PowerShell 7-module die leerlingaccounts synchroniseert vanuit de leerlingenlijs
 Werkwijze **plan → apply**: eerst wordt een plan berekend (aanmaken, klas wijzigen, uitschrijven) en getoond. Pas na bevestiging wordt het uitgevoerd. Elke run komt met audit in een SQLite-statedatabase. Elk platform is een *provider* achter hetzelfde contract (`GetState`, `NewAccount`, `DisableAccount`, `MoveClass`, optioneel `EnsureClass`). Een fout bij één provider stopt de andere niet.
 
 ## Vereisten
-- Docker + Docker Compose. PowerShell, Pester, PSScriptAnalyzer, ImportExcel, PSSQLite en Pode zitten in de container.
-- Voor AD: een Windows-machine of lab-VM met RSAT (`ActiveDirectory`-module). In de container bestaat die module niet. Zet daar `AD.Enabled = $false`.
+- Voor gebruik met AD: een Windows-server of beheer-pc met PowerShell 7.2+ en de `ActiveDirectory`-module (op een domeincontroller al aanwezig, anders RSAT).
+- Voor ontwikkeling en demo zonder AD: Docker + Docker Compose. PowerShell, Pester, PSScriptAnalyzer, ImportExcel, PSSQLite en Pode zitten in de container.
+  In de container bestaat de AD-module niet. Zet daar `AD.Enabled = $false`.
 
 ## Installatie
+### Windows Server met AD
+Eén script, in **PowerShell 7** als administrator. Het toont eerst wat er ontbreekt en vraagt dan bevestiging:
+```powershell
+./scripts/Install-Leerlingenbeheer.ps1
+```
+Het installeert de modules, maakt `config/school.psd1` met de gegevens van je domein (enkel AD aan), maakt de OU's `Leerlingen` en `Uitgeschreven`, de klassen uit `ClassProgression`, en een snelkoppeling naar de webinterface.
+
+- **Voorbeeldklassen:** een nieuwe config bevat een voorbeeld van een klasmapping. Het script vraagt apart of die klassen in AD mogen komen. Antwoord op een echte school **n**, vul eerst je eigen `ClassProgression` in en draai het script opnieuw.
+- **Opnieuw draaien mag altijd:** wat al bestaat blijft ongemoeid, ook de config.
+- Enkel kijken: `-WhatIf`. Lab of demo zonder vragen: `-Force -ExampleClasses`.
+
+### Docker (ontwikkeling, demo zonder AD)
 ```bash
 cp .env.example .env
 cp config/school.example.psd1 config/school.psd1
@@ -96,22 +109,18 @@ Voor beide routes:
 ### Webinterface
 Dezelfde import en jaarovergang in de browser: lijst opladen, plan met waarschuwingen nakijken, goedkeuren, rapport. Toont ook de runs (ook die van het script) en wie nog op een klaskeuze wacht.
 
-**Windows Server** (PowerShell 7, met de AD-module als `AD` aanstaat). Eenmalig de modules:
+**Windows Server:** dubbelklik op de snelkoppeling **Leerlingenbeheer** (zie Installatie), of in de map van het project, in PowerShell 7:
 ```powershell
-Install-PSResource PSSQLite, ImportExcel, Pode -TrustRepository
+./web/server.ps1 -Browse
 ```
-Daarna starten in de map van het project. De accesscode is enkel nodig als Smartschool aanstaat:
-```powershell
-$env:SMARTSCHOOL_ACCESSCODE = Read-Host 'Accesscode' -MaskInput
-./web/server.ps1
-```
+Staat Smartschool aan, zet dan eerst in datzelfde venster de accesscode: `$env:SMARTSCHOOL_ACCESSCODE = Read-Host 'Accesscode' -MaskInput`.
 **Linux (Docker):**
 ```bash
 docker compose run --rm web
 ```
 Open http://127.0.0.1:8090. Stoppen met Ctrl+C, niet tijdens een uitvoering.
 
-- Opties: `-Port`, `-ConfigPath`, `-DatabasePath`, `-OutputPath`. Standaard dezelfde config, database en `out/`-map als het script.
+- Opties: `-Browse` (opent de browser), `-Port`, `-ConfigPath`, `-DatabasePath`, `-OutputPath`. Standaard dezelfde config, database en `out/`-map als het script.
 - Het script en de interface gebruiken de rechten van wie ze start. Start de server dus met een account dat de wijzigingen in AD mag doen.
 - Een goedgekeurd plan wordt één keer uitgevoerd, precies zoals getoond. Was er intussen een andere run, of is de config gewijzigd, dan weigert de server en maak je een nieuw plan. Een plan vervalt na een uur.
 - Startwachtwoorden en rollback-bestand komen in `out/`. De interface toont enkel het pad.
@@ -179,7 +188,7 @@ De ketentest stuurt één lijst naar AD én de testapp, met een storing, een kla
 ## Structuur
 ```
 src/Leerlingenbeheer/   module: Public/ (geëxporteerd), Private/, Providers/<Naam>/
-scripts/                Sync-Students.ps1 (entry), test.ps1
+scripts/                Install-Leerlingenbeheer.ps1, Sync-Students.ps1 (entry), test.ps1
 .github/workflows/      ci.yml (unit + integratie tegen mock)
 config/                 *.example.psd1 (template)
 mock/smartschool/       testapp: Smartschool-webservice nagebootst, met database en webpagina

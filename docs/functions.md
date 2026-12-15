@@ -201,6 +201,9 @@ Get-SyncReport -Database $db | Format-Table Provider, Succeeded, Failed, Skipped
 
 ## Scripts
 
+### scripts/Install-Leerlingenbeheer.ps1
+`[-ConfigPath] [-ShortcutPath] [-Force] [-ExampleClasses] [-WhatIf]`. Gaat na wat ontbreekt (modules, config, OU's, klassen via `EnsureClass`, snelkoppeling), toont dat, vraagt bevestiging en voert uit. Idempotent. Exitcodes: 0 ok of afgebroken, 1 stap mislukt, 2 voorwaarde ontbreekt (PowerShell-versie, AD-module, AD onbereikbaar). Moet ASCII en 5.1-compatibel blijven: start ook in Windows PowerShell om uit te leggen dat PowerShell 7 nodig is (test bewaakt dat).
+
 ### scripts/Sync-Students.ps1
 `[-InputPath] [-ConfigPath] [-DatabasePath] [-PasswordExportPath] [-LogPath] [-CompareLive] [-Force] [-JaarOvergang] [-EffectiveDate] [-Repeater[]] [-RepeaterPath] [-ChoicePath] [-RollbackPath] [-WhatIf]`. Volledige flow: config → lijst → providers → plan → (bevestigen) → apply → rapport.
 - Standaardpaden: `config/school.psd1`, `data/state.sqlite`, `out/wachtwoorden-<tijd>.csv`, `logs/import-<tijd>.log` of `logs/jaarovergang-<tijd>.log` (transcript).

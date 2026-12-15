@@ -12,15 +12,18 @@
     SQLite-state (standaard data/state.sqlite), dezelfde als het script.
 .PARAMETER OutputPath
     Map voor wachtwoord- en rollback-bestanden (standaard out/).
+.PARAMETER Browse
+    Opent de webinterface meteen in de browser.
 .EXAMPLE
-    ./web/server.ps1 -Port 8090
+    ./web/server.ps1 -Browse
 #>
 [CmdletBinding()]
 param(
     [ValidateRange(1, 65535)] [int]$Port = 8090,
     [string]$ConfigPath = "$PSScriptRoot/../config/school.psd1",
     [string]$DatabasePath = "$PSScriptRoot/../data/state.sqlite",
-    [string]$OutputPath = "$PSScriptRoot/../out"
+    [string]$OutputPath = "$PSScriptRoot/../out",
+    [switch]$Browse
 )
 
 $ErrorActionPreference = 'Stop'
@@ -37,7 +40,7 @@ $context = Initialize-WebContext @contextArgs
 $style = Get-Content -LiteralPath "$PSScriptRoot/style.css" -Raw
 Write-Information "Webinterface: http://127.0.0.1:$Port (stoppen met Ctrl+C)" -InformationAction Continue
 
-Start-PodeServer -Threads 1 {
+Start-PodeServer -Threads 1 -Browse:$Browse {
     Add-PodeEndpoint -Address 127.0.0.1 -Port $Port -Protocol Http
     New-PodeLoggingMethod -Terminal | Enable-PodeErrorLogging
     foreach ($path in $module, "$PSScriptRoot/WebLogic.psm1", "$PSScriptRoot/WebPage.psm1") { Import-PodeModule -Path $path }
