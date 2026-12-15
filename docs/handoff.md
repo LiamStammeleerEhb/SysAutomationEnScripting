@@ -1,4 +1,4 @@
-# Handoff — volgende feature: webinterface
+# Handoff — webinterface v1 klaar op branch `claude/web-ui-345e51`
 
 Lees eerst `CLAUDE.md`. Daarna enkel wat hieronder nodig is (`docs/functions.md` voor signaturen).
 
@@ -10,7 +10,8 @@ Klaar en getest: config, leerlingimport + normalisatie, gebruikersnamen, provide
 **Helpfiles**: `about_Leerlingenbeheer` (`src/Leerlingenbeheer/en-US/`, Nederlandse tekst) + per geëxporteerde functie Synopsis, parameters en `.EXAMPLE`, afgedwongen door `tests/Unit/Help.Tests.ps1`.
 README afgewerkt (installatie, config, gebruik, jaarovergang, tests, beperkingen); fictieve voorbeeldlijsten in `examples/`.
 **Smartschool-testapp** (2026-12-15): mock uitgebreid met SQLite, webpagina, logboek en storingen; zie README. De stage valt na de deadline, dus geen test op de echte Smartschool vóór het indienen.
-Tests: 273 unit (waarvan 73 helptests), 15 integratie (mock) + lab-tests AD en Graph (overgeslagen zonder AD/tenant), lint clean. CI: `.github/workflows/ci.yml` (unit + integratie tegen mock, via `docker compose` met `.env.example`).
+**Webinterface v1** (2026-12-15) `web/`: overzicht, import, jaarovergang via `ClassProgression`, runs; zie README en functions.md. Nieuw in de module: `Import-SyncInput` (invoerlogica uit het script), `Get-NextEffectiveDate`, `Get-StateFingerprint`, `Invoke-SyncPlan -ExpectedState` en een slot tegen gelijktijdige uitvoeringen. Getest in de container tegen de testapp; nog niet op Windows en niet met AD aan.
+Tests: 317 unit, 20 integratie (mock) + lab-tests AD en Graph (overgeslagen zonder AD/tenant), lint clean. CI: `.github/workflows/ci.yml` (unit + integratie tegen mock, via `docker compose` met `.env.example`).
 
 Demo: `docker compose run --rm pwsh -File ./scripts/Sync-Students.ps1 -InputPath ./examples/leerlingen.csv -WhatIf`
 Jaarovergang (mapping): `... -JaarOvergang -EffectiveDate 2027-09-01 -ChoicePath ./examples/keuzes.csv -RepeaterPath ./examples/blijvers.csv -WhatIf`
@@ -30,10 +31,16 @@ Invoke-JaarOvergang -Database $db -Provider $providers -Config $config -Effectiv
 
 ## Volgende taak
 1. Op de lab-VM: ketentest en volledig script (door gebruiker).
-2. **Webinterface** (extra 4) bovenop dezelfde cmdlets, Pode: lijst opladen, plan bekijken, goedkeuren, rapport. Eerst voorstel, met wie mag inloggen.
+2. Webinterface nakijken en mergen; daarna starten op de lab-VM met AD aan (`./web/server.ps1`, zie README).
+   Bewust niet in v1: config aanpassen, rollback via een knop, toegang vanaf andere computers, jaarovergang via een volledige lijst.
 Na de deadline: test op de echte Smartschool (begin met enkel lezen), aannames uit `docs/smartschool-api.md` afvinken.
 
 ## Valkuilen
+- Pode: elke route en taak draait in een eigen runspace. Geef plannen (gegevens) door via `PodeState`, nooit providers: hun scriptblocks horen bij de runspace die ze maakte.
+- Pode bewaart uploads per bestandsnaam en geeft 400 bij twee gelijke of lege namen. De POST-routes met uploads staan daarom op `-ContentType application/octet-stream` en de middleware leest het formulier zelf.
+- `-ErrorVariable` bevat ook fouten die binnenin opgevangen zijn; gebruik `2>&1` om enkel echte fouten te zien.
+- Nieuwe module in `Dockerfile` (Pode): eerst `docker compose build pwsh web`.
+- `Should -Match` op een lijst eist dat élk element klopt; eerst `-join`.
 - Graph: extensiemethodes (`GetRSAPrivateKey`) werken niet in PS; gebruik `[RSACertificateExtensions]::GetRSAPrivateKey($cert)`.
 - Fakes moeten kopieën teruggeven (`PSObject.Copy()`), anders wijzigt een PATCH het object dat de provider nog vasthoudt.
 - Graph-fouten: `$_.Exception.Data['StatusCode']` (gezet door `Invoke-GraphRequest`).

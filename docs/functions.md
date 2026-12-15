@@ -30,6 +30,8 @@ In PowerShell: `Get-Help about_Leerlingenbeheer` (flow, `src/Leerlingenbeheer/en
 
 **`Leerlingenbeheer.OperationResult`**: `Provider`, `Operation`, `Target`, `Status` (`Succeeded`/`Failed`/`Skipped`), `Output`, `Error`, `Timestamp` (UTC).
 
+**`Leerlingenbeheer.SyncInput`**: `Students`, `Promotions` (leeg bij een lijst), `PlanArguments` (hashtable om te splatten op `New-SyncPlan`).
+
 ## Public
 
 ### Import-SchoolConfig
@@ -111,7 +113,7 @@ $plan.Items | Format-Table Provider, Operation, InternalNumber, Username, ClassC
 ```
 
 ### Invoke-SyncPlan
-`-Plan (pipeline) -Database -Provider[] [-PasswordExportPath] [-WhatIf]`. Run-soort en ingangsdatum komen uit het plan. Geeft de `Run` terug (met audit).
+`-Plan (pipeline) -Database -Provider[] [-PasswordExportPath] [-ExpectedState] [-WhatIf]`. Run-soort en ingangsdatum komen uit het plan. Geeft de `Run` terug (met audit).
 1. `Start-StateRun` (preview bij `-WhatIf`).
 2. Leerlingen uit het plan opslaan (`Active`).
 3. Items in volgorde `EnsureClass` → `Create` → `MoveClass` → `Disable`; `EnsureClass` krijgt de klascode als target en schrijft geen state; per item `Invoke-ProviderOperation` + auditregel. Bij succes: `Set-StateAccount`. Fout = waarschuwing, volgende item gaat door. Provider niet meegegeven = `Failed` in audit.
@@ -120,11 +122,25 @@ $plan.Items | Format-Table Provider, Operation, InternalNumber, Username, ClassC
 
 - `-WhatIf`: enkel run + `Skipped`-audit, geen provider- of state-wijzigingen.
 - `-PasswordExportPath`: één startwachtwoord per leerling (alle providers), enkel in geheugen als `SecureString`; na de run (ook bij exception) CSV met `InternalNumber;Username;ClassCode;Password` voor geslaagde `Create`s. Bestaand bestand = exception vóór de run. Zonder pad: geen wachtwoord meegegeven.
+- Uitvoeringen nemen een exclusief slot (`<database>.lock`): een tweede, ook uit een ander proces, stopt met een exception vóór er een run geregistreerd is. Previews hebben geen slot nodig.
+- `-ExpectedState`: vingerafdruk (`Get-StateFingerprint`) van vóór het plan; verschilt de state, dan exception en geen run. Beide weigeringen hebben `Exception.Data['Refused']`.
 - `Plan.EffectiveDate`: doorgegeven als laatste argument aan `NewAccount`/`MoveClass`/`DisableAccount` (jaarovergang: 1 september).
 ```powershell
 $plan | Invoke-SyncPlan -Database $db -Provider $providers -WhatIf          # preview
 $plan | Invoke-SyncPlan -Database $db -Provider $providers -PasswordExportPath ./out/wachtwoorden-2026-12-03.csv
 ```
+
+### Import-SyncInput
+`-Config -Database [-Kind Import|JaarOvergang] [-InputPath] [-EffectiveDate] [-Repeater[]] [-RepeaterPath] [-ChoicePath]`. Leest en controleert alle invoer van een run; gedeeld door `Sync-Students.ps1` en de webinterface. Geeft een `SyncInput`. Maakt of migreert de state-database indien nodig.
+- Met `-InputPath`: leerlingenlijst. Zonder (enkel `JaarOvergang`): doorschuiven via `ClassProgression`.
+- Ongeldige rijen = exception, met de rijen in `Exception.Data['RowErrors']` (anders zouden die leerlingen uitgeschreven worden). Ook exception bij een lege lijst of een ongeldige combinatie van parameters.
+```powershell
+$planArgs = (Import-SyncInput -Config $config -Database $db -InputPath ./in/lijst.csv).PlanArguments
+$plan = New-SyncPlan -Database $db -Provider $providers -Config $config @planArgs
+```
+
+### Get-NextEffectiveDate
+`[-Date]`. Eerstvolgende 1 september (vandaag telt mee): standaard ingangsdatum van een jaarovergang.
 
 ### Import-RepeaterList
 `-Path [-ColumnMap]`. Leest een blijverslijst (CSV, `;` of `,`) en geeft unieke internnummers (strings). Kolom = `ColumnMap.InternalNumber` of de standaardaliassen (`Internnummer`, `Stamboeknummer`, …); andere kolommen worden genegeerd. Geen internnummerkolom = exception.
@@ -206,6 +222,32 @@ Get-SyncReport -Database $db | Format-Table Provider, Succeeded, Failed, Skipped
 ./scripts/Sync-Students.ps1 -InputPath ./out/rollback-20270831-090000.csv   # jaarovergang terugdraaien
 ```
 
+## Webinterface (web/)
+
+`web/server.ps1 [-Port 8090] [-ConfigPath] [-DatabasePath] [-OutputPath]`: Pode-server op `127.0.0.1`, enkel transport. `WebLogic.psm1` (logica) en `WebPage.psm1` (HTML) kennen geen Pode. Geen JavaScript. Pode-limieten staan in `web/server.psd1`.
+
+| Route | Doel |
+|---|---|
+| `GET /` | actieve leerlingen per klas, providers, laatste 5 runs |
+| `GET/POST /import` | lijst opladen (.csv/.xlsx) → plan |
+| `GET/POST /jaarovergang` | ingangsdatum, keuze- en blijverslijst (.csv) → plan; wie op een klaskeuze wacht |
+| `GET /plan/<id>` | plan, voortgang of rapport, naargelang de status |
+| `POST /plan/<id>` | goedkeuren; uitvoering in een Pode-taak op de achtergrond |
+| `GET /runs`, `GET /runs/<run-id>` | laatste 100 runs; rapport, fouten en alle acties |
+
+Een plan staat enkel in het geheugen van de server: `Open` → `Running` → `Done`/`Failed`, of `Open`/`Running` → `Refused` (niets uitgevoerd).
+
+| Functie (WebLogic) | Doel |
+|---|---|
+| `Initialize-WebContext` | gedeelde toestand: paden, CSRF-token (nieuw per start), plannen |
+| `Test-WebHost`, `Test-WebToken` | Host-header = `127.0.0.1`/`localhost` met de juiste poort; token op elke POST |
+| `Save-WebUpload` | type (extensie + inhoud) en grootte (5 MB) controleren, wegschrijven onder een eigen tijdelijke naam |
+| `Add-WebPlan` | uploads → `Import-SyncInput` → `New-SyncPlan`; verwijdert de uploads altijd; geeft het plan-ID |
+| `Get-WebPlanProblem` | waarom een open plan niet meer mag: andere uitvoering bezig, ouder dan een uur, config of state gewijzigd |
+| `Approve-WebPlan` | zet `Open` op `Running` onder een slot; `$true` voor precies één oproep |
+| `Invoke-WebPlan` | rollback-bestand (jaarovergang), dan `Invoke-SyncPlan -ExpectedState`; zet run-ID en bestandspaden op het plan |
+| `Get-WebCurrentRun`, `Get-WebOverview` | voortgang; gegevens voor overzicht en jaarovergang |
+
 ## State (SQLite)
 
 Schema: `src/Leerlingenbeheer/State/Sql/NNN-*.sql`. Versie in `PRAGMA user_version`. Wijziging = nieuw bestand, nooit een bestaand aanpassen. Tabellen: `students`, `accounts` (PK internnummer+provider, unieke gebruikersnaam per provider), `runs`, `audit` (geen wachtwoorden, enkel internnummer), `promotions` (v2; PK internnummer+schooljaar, status `Pending`/`Promoted`/`Repeated`/`Graduated`, laatste run).
@@ -216,6 +258,8 @@ Schema: `src/Leerlingenbeheer/State/Sql/NNN-*.sql`. Versie in `PRAGMA user_versi
 | `Get-StateStudent -Database [-InternalNumber] [-Status Active\|Left]` | ja | Student-objecten + `Status`, `UpdatedAt`. |
 | `Get-StateAccount -Database [-Provider] [-InternalNumber]` | ja | Account-objecten, zelfde vorm als provider-`GetState`. |
 | `Get-StateRun -Database [-RunId] [-Last 20] [-IncludeAudit]` | ja | Runs met tellingen, nieuwste eerst. |
+| `Get-StateFingerprint -Database` | ja | SHA-256 over state en uitgevoerde runs; verandert bij elke wijziging, niet door previews. Voor `Invoke-SyncPlan -ExpectedState`. |
+| `Lock-StateDatabase -Database` | nee | Exclusief slot op `<database>.lock`; `Dispose()` geeft vrij, het besturingssysteem ook bij een crash. |
 | `Get-StatePromotion -Database [-SchoolYear] [-Status] [-RunId]` | ja | Doorschuifregistratie; bv. wie nog op een keuze wacht (`-Status Pending`). |
 | `Set-StatePromotion -Database -RunId -Promotion` | nee | Upsert per leerling+schooljaar (pipeline); `AlreadyDone` overgeslagen. |
 | `Set-StateStudent -Database -Student [-Status]` | nee | Upsert op internnummer. `-WhatIf` ondersteund. |
@@ -362,6 +406,8 @@ Lab-test: `tests/Integration/GraphProvider.Tests.ps1`, overgeslagen zonder `$env
 `tests/Unit/Fakes/New-FakeGraph.ps1`: in-memory Graph (users, groepen, `$ref`-lidmaatschap) achter een mock van `Invoke-GraphRequest`. Geeft kopieën terug zoals echte JSON. Aanroepen in `$g.Calls`.
 
 Smartschool-testapp (`mock/smartschool/`): storingen via `POST /_mock/fault`; gebruik in README, endpoints in `smartschool-api.md`.
+
+Webinterface: `tests/Unit/WebInterface.Tests.ps1` (logica en pagina's met fake provider), `tests/Integration/WebInterface.Tests.ps1` (echte server op poort 18091 tegen de testapp).
 
 `tests/Unit/Help.Tests.ps1`: per geëxporteerde functie synopsis, beschrijving per parameter (ook inline `#`-commentaar in `param()` telt) en een voorbeeld; `about_Leerlingenbeheer` vindbaar.
 

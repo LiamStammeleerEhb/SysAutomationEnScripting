@@ -7,7 +7,7 @@ PowerShell 7-module die leerlingaccounts synchroniseert vanuit de leerlingenlijs
 Werkwijze **plan → apply**: eerst wordt een plan berekend (aanmaken, klas wijzigen, uitschrijven) en getoond. Pas na bevestiging wordt het uitgevoerd. Elke run komt met audit in een SQLite-statedatabase. Elk platform is een *provider* achter hetzelfde contract (`GetState`, `NewAccount`, `DisableAccount`, `MoveClass`, optioneel `EnsureClass`). Een fout bij één provider stopt de andere niet.
 
 ## Vereisten
-- Docker + Docker Compose. PowerShell, Pester, PSScriptAnalyzer, ImportExcel en PSSQLite zitten in de container.
+- Docker + Docker Compose. PowerShell, Pester, PSScriptAnalyzer, ImportExcel, PSSQLite en Pode zitten in de container.
 - Voor AD: een Windows-machine of lab-VM met RSAT (`ActiveDirectory`-module). In de container bestaat die module niet. Zet daar `AD.Enabled = $false`.
 
 ## Installatie
@@ -93,6 +93,30 @@ Voor beide routes:
   Klassen gaan terug en uitgeschreven leerlingen worden geheractiveerd (met een nieuw startwachtwoord). Accounts die tijdens de jaarovergang nieuw aangemaakt zijn, worden uitgeschakeld. Het bestand bevat persoonsgegevens: bewaar het veilig en verwijder het na de schoolstart.
   Bij de klasmapping daarna ook de doorschuifregistratie terugzetten (het script toont de regel): `Undo-Promotion -Database ./data/state.sqlite -RunId <run>`.
 
+### Webinterface
+Dezelfde import en jaarovergang in de browser: lijst opladen, plan met waarschuwingen nakijken, goedkeuren, rapport. Toont ook de runs (ook die van het script) en wie nog op een klaskeuze wacht.
+
+**Windows Server** (PowerShell 7, met de AD-module als `AD` aanstaat). Eenmalig de modules:
+```powershell
+Install-PSResource PSSQLite, ImportExcel, Pode -TrustRepository
+```
+Daarna starten in de map van het project. De accesscode is enkel nodig als Smartschool aanstaat:
+```powershell
+$env:SMARTSCHOOL_ACCESSCODE = Read-Host 'Accesscode' -MaskInput
+./web/server.ps1
+```
+**Linux (Docker):**
+```bash
+docker compose run --rm web
+```
+Open http://127.0.0.1:8090. Stoppen met Ctrl+C, niet tijdens een uitvoering.
+
+- Opties: `-Port`, `-ConfigPath`, `-DatabasePath`, `-OutputPath`. Standaard dezelfde config, database en `out/`-map als het script.
+- Het script en de interface gebruiken de rechten van wie ze start. Start de server dus met een account dat de wijzigingen in AD mag doen.
+- Een goedgekeurd plan wordt één keer uitgevoerd, precies zoals getoond. Was er intussen een andere run, of is de config gewijzigd, dan weigert de server en maak je een nieuw plan. Een plan vervalt na een uur.
+- Startwachtwoorden en rollback-bestand komen in `out/`. De interface toont enkel het pad.
+- **Geen login.** De server luistert enkel op `127.0.0.1`. Iedereen die op die computer kan aanmelden terwijl de server draait, kan de interface gebruiken met de rechten van wie ze startte. Draai ze op een beheerserver en stop ze na gebruik.
+
 ### Vanuit PowerShell
 ```powershell
 Import-Module ./src/Leerlingenbeheer
@@ -159,6 +183,7 @@ scripts/                Sync-Students.ps1 (entry), test.ps1
 .github/workflows/      ci.yml (unit + integratie tegen mock)
 config/                 *.example.psd1 (template)
 mock/smartschool/       testapp: Smartschool-webservice nagebootst, met database en webpagina
+web/                    webinterface: server.ps1 (Pode), WebLogic.psm1, WebPage.psm1
 tests/Unit, tests/Integration
 docs/                   functions.md, decisions.md, smartschool-api.md
 ```
@@ -170,6 +195,7 @@ docs/                   functions.md, decisions.md, smartschool-api.md
 - [`docs/smartschool-api.md`](docs/smartschool-api.md): gebruikte Smartschool-methodes en mapping
 
 ## Beperkingen
+- Webinterface: geen login, enkel bruikbaar op de computer waar ze draait. Config aanpassen, terugdraaien met één knop en een jaarovergang via een volledige lijst zitten er niet in (dat laatste kan met het script).
 - Naam- of geboortedatumwijzigingen worden in de state bijgewerkt, maar niet naar de providers gestuurd. De gebruikersnaam blijft bewust gelijk.
 - Bij doorschuiven via de klasmapping wordt de groep (`GroupCode`) leeg; een volgende import vult ze aan.
 - Lege klas-OU's van vorig jaar worden niet opgeruimd. Een rollback verwijdert ook geen klassen die de jaarovergang aangemaakt heeft.

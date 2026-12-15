@@ -51,7 +51,11 @@ WERKWIJZE
 
     Het script scripts/Sync-Students.ps1 doet dit alles in één keer: plan
     tonen, bevestigen ("Doorvoeren? (j/n)", of -Force), uitvoeren, rapport,
-    transcript in logs/.
+    transcript in logs/. De webinterface (web/server.ps1) biedt dezelfde
+    stappen in de browser op deze computer.
+
+    Er loopt nooit meer dan één uitvoering tegelijk per database; een tweede
+    stopt met een foutmelding.
 
 JAAROVERGANG
     Via de klasmapping (Invoke-JaarOvergang of het script met -JaarOvergang

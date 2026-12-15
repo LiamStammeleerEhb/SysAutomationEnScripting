@@ -24,7 +24,7 @@
     Internnummers van blijvers (enkel met -JaarOvergang): ze houden hun huidige klas.
 .PARAMETER RepeaterPath
     CSV met blijvers (kolom Internnummer); wordt samengevoegd met -Repeater.
-.PARAMETER RollbackPath
+.PARAMETER ChoicePath
     CSV met klaskeuzes (Internnummer;Klas) voor klassen met meerdere doelen (enkel -JaarOvergang zonder -InputPath).
 .PARAMETER RollbackPath
     Rollback-bestand bij -JaarOvergang (standaard out/rollback-<tijdstip>.csv): state vóór de run, terug te zetten als gewone import.
@@ -53,16 +53,13 @@ $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 if (-not $PasswordExportPath) { $PasswordExportPath = "$PSScriptRoot/../out/wachtwoorden-$stamp.csv" }
 if (-not $RollbackPath) { $RollbackPath = "$PSScriptRoot/../out/rollback-$stamp.csv" }
 $kind = if ($JaarOvergang) { 'JaarOvergang' } else { 'Import' }
-if ($JaarOvergang -and -not $EffectiveDate) {
-    $EffectiveDate = [datetime]::new((Get-Date).Year, 9, 1)
-    if ($EffectiveDate -lt [datetime]::Today) { $EffectiveDate = $EffectiveDate.AddYears(1) }
-}
 if (-not $LogPath) { $LogPath = "$PSScriptRoot/../logs/$($kind.ToLower())-$stamp.log" }
 $preview = [bool]$WhatIfPreference
 
 if (-not (Get-Module Leerlingenbeheer)) {
     Import-Module "$PSScriptRoot/../src/Leerlingenbeheer/Leerlingenbeheer.psd1"
 }
+if ($JaarOvergang -and -not $EffectiveDate) { $EffectiveDate = Get-NextEffectiveDate }
 
 $logDir = Split-Path $LogPath -Parent
 if ($logDir -and -not (Test-Path $logDir)) { New-Item -ItemType Directory -Path $logDir -WhatIf:$false | Out-Null }
@@ -72,49 +69,27 @@ function Invoke-Sync {
     # Geeft de exitcode terug: 0 ok, 1 run (deels) mislukt, 2 invoer-/configfout.
     param($InputPath, $ConfigPath, $DatabasePath, $PasswordExportPath, [bool]$CompareLive, [bool]$Force, [bool]$Preview,
         $Kind, $EffectiveDate, [string[]]$Repeater, $RepeaterPath, $ChoicePath, $RollbackPath)
-    $promotions = @()
     try {
-        if (-not $InputPath -and $Kind -ne 'JaarOvergang') { throw '-InputPath is verplicht (behalve bij -JaarOvergang).' }
-        if ($ChoicePath -and ($InputPath -or $Kind -ne 'JaarOvergang')) { throw '-ChoicePath enkel bij -JaarOvergang zonder -InputPath.' }
         $config = Import-SchoolConfig -Path $ConfigPath
-        if ($RepeaterPath) { $Repeater = @($Repeater) + @(Import-RepeaterList -Path $RepeaterPath -ColumnMap $config.ColumnMap) }
-        $Repeater = @($Repeater | Where-Object { $_ })
-        if ($Repeater -and $Kind -ne 'JaarOvergang') { throw 'Blijvers enkel bij -JaarOvergang.' }
-        $db = Initialize-StateDatabase -Path $DatabasePath
-        if ($InputPath) {
-            $students = @(Import-StudentList -Path $InputPath -ColumnMap $config.ColumnMap -ErrorAction SilentlyContinue -ErrorVariable rowErrors)
-            if ($rowErrors) {
-                # Ongeldige rijen zouden als uitschrijving gepland worden: liever stoppen.
-                $rowErrors | ForEach-Object { Write-Host "  $_" -ForegroundColor Red }
-                throw "$(@($rowErrors).Count) ongeldige rij(en) in '$InputPath'; corrigeer de lijst."
-            }
-            if (-not $students) { throw "Geen leerlingen in '$InputPath'." }
-        }
-        else {
-            # Doorschuiven via de klasmapping; blijvers zitten in de promoties, niet meer via -Repeater op het plan.
-            $choices = if ($ChoicePath) { @(Import-ClassChoiceList -Path $ChoicePath -ColumnMap $config.ColumnMap) } else { @() }
-            $promotions = @(Get-PromotedStudent -Database $db -Config $config -SchoolYear (Get-SchoolYear $EffectiveDate) -Choice $choices -Repeater $Repeater)
-            if (-not $promotions) { throw 'Geen actieve leerlingen in de state.' }
-            $students = @($promotions | Where-Object Student | Select-Object -ExpandProperty Student)
-            $Repeater = @()
-        }
+        $db = $DatabasePath
+        $syncInput = Import-SyncInput -Config $config -Database $db -Kind $Kind -InputPath $InputPath -EffectiveDate $EffectiveDate `
+            -Repeater $Repeater -RepeaterPath $RepeaterPath -ChoicePath $ChoicePath
+        $promotions = $syncInput.Promotions
+        $planArgs = $syncInput.PlanArguments
         $providers = @(Initialize-AccountProvider -Config $config)
         if (-not $providers) { throw 'Geen ingeschakelde providers.' }
     }
     catch {
+        foreach ($rowError in $_.Exception.Data['RowErrors']) { Write-Host "  $rowError" -ForegroundColor Red }
         Write-Host "FOUT (invoer): $($_.Exception.Message)" -ForegroundColor Red
         return 2
     }
-    Write-Host "$($students.Count) leerling(en), providers: $($providers.Name -join ', ')"
+    Write-Host "$($syncInput.Students.Count) leerling(en), providers: $($providers.Name -join ', ')"
     if ($Kind -ne 'Import' -or $EffectiveDate) {
         Write-Host "Soort: $Kind$(if ($EffectiveDate) { ", ingangsdatum $($EffectiveDate.ToString('yyyy-MM-dd'))" })" -ForegroundColor Cyan
     }
 
-    $planArgs = @{ Kind = $Kind }
-    if ($EffectiveDate) { $planArgs.EffectiveDate = $EffectiveDate }
-    if ($Repeater) { $planArgs.Repeater = $Repeater }
-    if ($promotions) { $planArgs.Promotion = $promotions }
-    $plan = New-SyncPlan -Student $students -Database $db -Provider $providers -Config $config -CompareLive:$CompareLive @planArgs
+    $plan = New-SyncPlan -Database $db -Provider $providers -Config $config -CompareLive:$CompareLive @planArgs
     foreach ($warning in $plan.Warnings) { Write-Host "  ! $warning" -ForegroundColor Yellow }
     if ($plan.Repeaters) {
         Write-Host 'Blijvers:' -ForegroundColor Cyan

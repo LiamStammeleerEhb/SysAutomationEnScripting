@@ -11,6 +11,8 @@ function Invoke-SyncPlan {
         CSV voor startwachtwoorden van nieuwe accounts. Zonder pad worden geen wachtwoorden gezet.
     .PARAMETER Database
         Pad naar de state-database.
+    .PARAMETER ExpectedState
+        Vingerafdruk (Get-StateFingerprint) van vóór het plan. Is de state intussen gewijzigd, dan start de run niet.
     .EXAMPLE
         $plan | Invoke-SyncPlan -Database $db -Provider $providers -PasswordExportPath ./out/wachtwoorden.csv
     #>
@@ -30,7 +32,9 @@ function Invoke-SyncPlan {
         [PSTypeName('Leerlingenbeheer.Provider')]
         [object[]]$Provider,
 
-        [string]$PasswordExportPath
+        [string]$PasswordExportPath,
+
+        [string]$ExpectedState
     )
 
     process {
@@ -46,99 +50,112 @@ function Invoke-SyncPlan {
         $order = @{ EnsureClass = 0; Create = 1; MoveClass = 2; Disable = 3 }
         $operationOf = @{ EnsureClass = 'EnsureClass'; Create = 'NewAccount'; MoveClass = 'MoveClass'; Disable = 'DisableAccount' }
 
-        $runId = Start-StateRun -Database $Database -Kind $Plan.Kind -Preview:$preview
-        $passwords = @{}      # internnummer -> SecureString (enkel in geheugen)
-        $exported = [ordered]@{}  # internnummer -> exportregel, enkel na geslaagde Create
-        $runStatus = $null
+        # Nooit twee uitvoeringen tegelijk (script en webinterface); controle op de state gebeurt binnen het slot.
+        $lock = if (-not $preview) { Lock-StateDatabase -Database $Database }
         try {
-            if (-not $preview) {
-                # Eerst leerlingen opslaan: accounts verwijzen ernaar (FK).
-                $Plan.Students | Set-StateStudent -Database $Database -WhatIf:$false -Confirm:$false
+            if ($ExpectedState -and (Get-StateFingerprint -Database $Database) -ne $ExpectedState) {
+                $exception = [InvalidOperationException]::new('De state is gewijzigd sinds het plan gemaakt werd; maak een nieuw plan.')
+                $exception.Data['Refused'] = $true
+                throw $exception
             }
 
-            $items = $Plan.Items | Where-Object Operation -In $order.Keys | Sort-Object { $order[$_.Operation] }, InternalNumber, ClassCode
-            foreach ($item in $items) {
-                $operation = $operationOf[$item.Operation]
-                $isClass = $item.Operation -eq 'EnsureClass'
-                $id = if ($isClass) { $item.ClassCode } else { $item.InternalNumber }
-                $p = $providers[$item.Provider]
-
-                $result = [pscustomobject]@{
-                    PSTypeName = 'Leerlingenbeheer.OperationResult'
-                    Provider   = $item.Provider
-                    Operation  = $operation
-                    Target     = $id
-                    Status     = 'Skipped'
-                    Output     = $null
-                    Error      = $null
-                    Timestamp  = [datetime]::UtcNow
+            $runId = Start-StateRun -Database $Database -Kind $Plan.Kind -Preview:$preview
+            $passwords = @{}      # internnummer -> SecureString (enkel in geheugen)
+            $exported = [ordered]@{}  # internnummer -> exportregel, enkel na geslaagde Create
+            $runStatus = $null
+            try {
+                if (-not $preview) {
+                    # Eerst leerlingen opslaan: accounts verwijzen ernaar (FK).
+                    $Plan.Students | Set-StateStudent -Database $Database -WhatIf:$false -Confirm:$false
                 }
 
-                if (-not $p) {
-                    $result.Status = 'Failed'
-                    $result.Error = "Provider '$($item.Provider)' is niet geladen."
-                }
-                elseif ($PSCmdlet.ShouldProcess("$($item.Provider): $id ($($item.Reason))", $item.Operation)) {
-                    switch ($item.Operation) {
-                        'Create' {
-                            if ($PasswordExportPath -and -not $passwords.ContainsKey($id)) { $passwords[$id] = New-StudentPassword }
-                            $arguments = @($item.Student, $item.Username, $passwords[$id]) + $dateArg
+                $items = $Plan.Items | Where-Object Operation -In $order.Keys | Sort-Object { $order[$_.Operation] }, InternalNumber, ClassCode
+                foreach ($item in $items) {
+                    $operation = $operationOf[$item.Operation]
+                    $isClass = $item.Operation -eq 'EnsureClass'
+                    $id = if ($isClass) { $item.ClassCode } else { $item.InternalNumber }
+                    $p = $providers[$item.Provider]
+
+                    $result = [pscustomobject]@{
+                        PSTypeName = 'Leerlingenbeheer.OperationResult'
+                        Provider   = $item.Provider
+                        Operation  = $operation
+                        Target     = $id
+                        Status     = 'Skipped'
+                        Output     = $null
+                        Error      = $null
+                        Timestamp  = [datetime]::UtcNow
+                    }
+
+                    if (-not $p) {
+                        $result.Status = 'Failed'
+                        $result.Error = "Provider '$($item.Provider)' is niet geladen."
+                    }
+                    elseif ($PSCmdlet.ShouldProcess("$($item.Provider): $id ($($item.Reason))", $item.Operation)) {
+                        switch ($item.Operation) {
+                            'Create' {
+                                if ($PasswordExportPath -and -not $passwords.ContainsKey($id)) { $passwords[$id] = New-StudentPassword }
+                                $arguments = @($item.Student, $item.Username, $passwords[$id]) + $dateArg
+                            }
+                            'MoveClass' { $arguments = @($id, $item.ClassCode) + $dateArg }
+                            'Disable' { $arguments = @($id) + $dateArg }
+                            'EnsureClass' { $arguments = @($id) }
                         }
-                        'MoveClass' { $arguments = @($id, $item.ClassCode) + $dateArg }
-                        'Disable' { $arguments = @($id) + $dateArg }
-                        'EnsureClass' { $arguments = @($id) }
+                        $result = Invoke-ProviderOperation -Provider $p -Operation $operation -ArgumentList $arguments -Target $id -WhatIf:$false -Confirm:$false
                     }
-                    $result = Invoke-ProviderOperation -Provider $p -Operation $operation -ArgumentList $arguments -Target $id -WhatIf:$false -Confirm:$false
-                }
 
-                $result | Add-StateAuditEntry -Database $Database -RunId $runId
-                if ($result.Status -ne 'Succeeded') {
-                    if ($result.Status -eq 'Failed') { Write-Warning "[$($item.Provider)] $($item.Operation) '$id' mislukt: $($result.Error)" }
-                    continue
-                }
-                if ($isClass) { continue }   # klassen zitten niet in de state
+                    $result | Add-StateAuditEntry -Database $Database -RunId $runId
+                    if ($result.Status -ne 'Succeeded') {
+                        if ($result.Status -eq 'Failed') { Write-Warning "[$($item.Provider)] $($item.Operation) '$id' mislukt: $($result.Error)" }
+                        continue
+                    }
+                    if ($isClass) { continue }   # klassen zitten niet in de state
 
-                try {
-                    $enabled = $item.Operation -ne 'Disable'
-                    Set-StateAccount -Database $Database -Provider $item.Provider -InternalNumber $id -Username $item.Username `
-                        -ClassCode $item.ClassCode -Enabled $enabled -WhatIf:$false -Confirm:$false
-                }
-                catch {
-                    Write-Error "[$($item.Provider)] '$id' uitgevoerd maar state niet bijgewerkt: $($_.Exception.Message)"
-                }
+                    try {
+                        $enabled = $item.Operation -ne 'Disable'
+                        Set-StateAccount -Database $Database -Provider $item.Provider -InternalNumber $id -Username $item.Username `
+                            -ClassCode $item.ClassCode -Enabled $enabled -WhatIf:$false -Confirm:$false
+                    }
+                    catch {
+                        Write-Error "[$($item.Provider)] '$id' uitgevoerd maar state niet bijgewerkt: $($_.Exception.Message)"
+                    }
 
-                if ($item.Operation -eq 'Create' -and $passwords.ContainsKey($id) -and -not $exported.Contains($id)) {
-                    $exported[$id] = [pscustomobject]@{
-                        InternalNumber = $id
-                        Username       = $item.Username
-                        ClassCode      = $item.ClassCode
-                        Password       = $passwords[$id]
+                    if ($item.Operation -eq 'Create' -and $passwords.ContainsKey($id) -and -not $exported.Contains($id)) {
+                        $exported[$id] = [pscustomobject]@{
+                            InternalNumber = $id
+                            Username       = $item.Username
+                            ClassCode      = $item.ClassCode
+                            Password       = $passwords[$id]
+                        }
                     }
                 }
+
+                if (-not $preview -and $Plan.Leavers) {
+                    $Plan.Leavers | Set-StateStudent -Database $Database -Status Left -WhatIf:$false -Confirm:$false
+                }
+                if (-not $preview -and $Plan.PSObject.Properties['Promotions'] -and $Plan.Promotions) {
+                    $Plan.Promotions | Set-StatePromotion -Database $Database -RunId $runId -WhatIf:$false -Confirm:$false
+                }
+            }
+            catch {
+                $runStatus = 'Failed'
+                throw
+            }
+            finally {
+                # Ook bij een fout: wachtwoorden van al aangemaakte accounts mogen niet verloren gaan.
+                if ($PasswordExportPath -and $exported.Count) {
+                    Export-StudentPassword -Path $PasswordExportPath -Entry @($exported.Values) -WhatIf:$false -Confirm:$false
+                }
+                $passwords.Clear()
+                $completeArgs = @{ Database = $Database; RunId = $runId }
+                if ($runStatus) { $completeArgs.Status = $runStatus }
+                Complete-StateRun @completeArgs | Out-Null
             }
 
-            if (-not $preview -and $Plan.Leavers) {
-                $Plan.Leavers | Set-StateStudent -Database $Database -Status Left -WhatIf:$false -Confirm:$false
-            }
-            if (-not $preview -and $Plan.PSObject.Properties['Promotions'] -and $Plan.Promotions) {
-                $Plan.Promotions | Set-StatePromotion -Database $Database -RunId $runId -WhatIf:$false -Confirm:$false
-            }
-        }
-        catch {
-            $runStatus = 'Failed'
-            throw
+            Get-StateRun -Database $Database -RunId $runId -IncludeAudit
         }
         finally {
-            # Ook bij een fout: wachtwoorden van al aangemaakte accounts mogen niet verloren gaan.
-            if ($PasswordExportPath -and $exported.Count) {
-                Export-StudentPassword -Path $PasswordExportPath -Entry @($exported.Values) -WhatIf:$false -Confirm:$false
-            }
-            $passwords.Clear()
-            $completeArgs = @{ Database = $Database; RunId = $runId }
-            if ($runStatus) { $completeArgs.Status = $runStatus }
-            Complete-StateRun @completeArgs | Out-Null
+            if ($lock) { $lock.Dispose() }
         }
-
-        Get-StateRun -Database $Database -RunId $runId -IncludeAudit
     }
 }
