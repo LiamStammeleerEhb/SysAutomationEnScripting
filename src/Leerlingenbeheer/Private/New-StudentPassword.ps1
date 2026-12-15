@@ -25,6 +25,11 @@ function New-StudentPassword {
         $j = $rng::GetInt32($i + 1)
         $chars[$i], $chars[$j] = $chars[$j], $chars[$i]
     }
+    # Nooit een leesteken vooraan: Excel leest '+' en '-' in de wachtwoordexport als formule.
+    while ($sets[3].Contains($chars[0])) {
+        $j = $rng::GetInt32($chars.Count)
+        $chars[0], $chars[$j] = $chars[$j], $chars[0]
+    }
 
     $secure = [securestring]::new()
     foreach ($c in $chars) { $secure.AppendChar($c) }

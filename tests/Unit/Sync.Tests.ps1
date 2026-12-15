@@ -408,6 +408,17 @@ Describe 'Sync-kern' {
 }
 
 Describe 'New-StudentPassword' {
+    It 'begint nooit met een leesteken (Excel leest + en - als formule)' {
+        InModuleScope Leerlingenbeheer {
+            foreach ($n in 1..300) {
+                $plain = ConvertFrom-SecureString (New-StudentPassword) -AsPlainText
+                $plain[0] | Should -Match '[A-Za-z0-9]'
+                $plain | Should -Match '[!?#%+-]'
+                $plain.Length | Should -Be 12
+            }
+        }
+    }
+
     It 'heeft de gevraagde lengte, elke tekenklasse en geen verwarrende tekens' {
         InModuleScope Leerlingenbeheer {
             1..20 | ForEach-Object {

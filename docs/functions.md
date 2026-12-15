@@ -327,7 +327,7 @@ Get-StateRun -Database $db -Last 1 -IncludeAudit | Select-Object -ExpandProperty
 | `ConvertTo-NormalizedText` | Trim + spaties reduceren. `-AsciiOnly`: accenten weg, lowercase, enkel `[a-z0-9]`. |
 | `Get-DefaultColumnMap` | Standaard kolomnamen per veld. |
 | `Get-StudentUsername` | Gebruikersnaam uit `-Format` (`{first}` `{last}` `{f}` `{id}`), `-MaxLength` (standaard 20), uniek t.o.v. `-Existing` via suffix 2, 3, ... |
-| `New-StudentPassword` | `-Length` (standaard 12) → `SecureString` via `RandomNumberGenerator`. Minstens één hoofdletter, kleine letter, cijfer, teken; geen `0 O 1 l I`. |
+| `New-StudentPassword` | `-Length` (standaard 12) → `SecureString` via `RandomNumberGenerator`. Minstens één hoofdletter, kleine letter, cijfer, teken; geen `0 O 1 l I`. Begint met een letter of cijfer (Excel leest `+`/`-` als formule). |
 | `Read-CsvFile` | `-Path [-Delimiter]` → rijen. Enige CSV-lezer: UTF-8 (met/zonder BOM), anders Windows-1252 met waarschuwing; `;` of `,` automatisch. |
 | `Get-Today` | Vandaag; in tests te mocken. |
 | `Get-ClassTarget` | Doelklassen van een klas uit `ClassProgression`. |
