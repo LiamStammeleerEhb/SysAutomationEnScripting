@@ -83,7 +83,7 @@ function New-ADProvider {
                 }
                 if (-not $user.Enabled) { Enable-ADAccount @ad -Identity $user }
                 if ((Get-ADParentPath $user.DistinguishedName) -ne $classOU) {
-                    $user = Move-ADObject @ad -Identity $user -TargetPath $classOU -PassThru
+                    Move-ADObject @ad -Identity $user -TargetPath $classOU   # geen -PassThru: geeft een ADObject zonder SamAccountName
                 }
                 Set-ADStudentClassGroup -Context $Context -User $user -OldClassCode $oldClass -NewClassCode $Student.ClassCode
                 return $user.SamAccountName
@@ -109,7 +109,7 @@ function New-ADProvider {
             $user = Find-ADStudentUser -Context $Context -InternalNumber $InternalNumber -Required
             $oldClass = Get-ADStudentClass -Context $Context -DistinguishedName $user.DistinguishedName
             if ((Get-ADParentPath $user.DistinguishedName) -ne $classOU) {
-                $user = Move-ADObject @ad -Identity $user -TargetPath $classOU -PassThru
+                Move-ADObject @ad -Identity $user -TargetPath $classOU   # geen -PassThru: geeft een ADObject zonder SamAccountName
             }
             Set-ADStudentClassGroup -Context $Context -User $user -OldClassCode $oldClass -NewClassCode $ClassCode
         } `

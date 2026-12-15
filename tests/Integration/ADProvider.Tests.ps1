@@ -1,5 +1,6 @@
 # Enkel op de lab-VM (echte AD). Overgeslagen zonder ActiveDirectory-module of LB_AD_STUDENTSOU.
 # Vereist: OU's 'OU=1AA' en 'OU=2AA' onder LB_AD_STUDENTSOU, en LB_AD_DISABLEDOU, LB_AD_UPNSUFFIX.
+# Maakt tijdelijk de groepen LBTEST-1AA en LBTEST-2AA en één fictieve leerling aan, en ruimt die op.
 BeforeDiscovery {
     $skip = -not (Get-Command Get-ADUser -ErrorAction Ignore) -or -not $env:LB_AD_STUDENTSOU
 }
@@ -9,31 +10,55 @@ Describe 'AD-provider tegen lab-AD' -Skip:$skip {
         Import-Module "$PSScriptRoot/../../src/Leerlingenbeheer/Leerlingenbeheer.psd1" -Force
         $p = New-ADProvider -Settings @{
             StudentsOU = $env:LB_AD_STUDENTSOU; DisabledOU = $env:LB_AD_DISABLEDOU; UpnSuffix = $env:LB_AD_UPNSUFFIX
+            ClassGroupFormat = 'LBTEST-{0}'
         }
         $id = '990001'   # fictieve leerling
         $student = New-Student -InternalNumber $id -FirstName 'Test' -LastName 'Labo' -ClassCode '1AA'
         $pw = & (Get-Module Leerlingenbeheer) { New-StudentPassword }   # private functie
-        Get-ADUser -Filter "employeeID -eq '$id'" | Remove-ADUser -Confirm:$false
+
+        function Remove-LabData {
+            Get-ADUser -Filter "employeeID -eq '$id'" | Remove-ADUser -Confirm:$false
+            foreach ($name in 'LBTEST-1AA', 'LBTEST-2AA') {
+                Get-ADGroup -Filter "Name -eq '$name'" | Remove-ADGroup -Confirm:$false
+            }
+        }
+        function Invoke-Step([string]$Operation, [object[]]$ArgumentList = @()) {
+            $r = Invoke-ProviderOperation $p $Operation -ArgumentList $ArgumentList
+            $r.Status | Should -Be 'Succeeded' -Because "$Operation gaf: $($r.Error)"
+            $r.Output
+        }
+        function Get-LabRow { Invoke-Step GetState | Where-Object InternalNumber -EQ $id }
+        function Get-LabGroup {
+            @(Get-ADUser -Filter "employeeID -eq '$id'" | Get-ADPrincipalGroupMembership |
+                Where-Object Name -Like 'LBTEST-*' | Select-Object -ExpandProperty Name) -join ','
+        }
+
+        Remove-LabData
     }
 
     AfterAll {
-        Get-ADUser -Filter "employeeID -eq '$id'" | Remove-ADUser -Confirm:$false
+        Remove-LabData
     }
 
     It 'doorloopt aanmaken, klaswissel, uitschrijven en heractiveren' {
-        (Invoke-ProviderOperation $p NewAccount -ArgumentList $student, 'test.labo', $pw).Status | Should -Be 'Succeeded'
-        (Invoke-ProviderOperation $p MoveClass -ArgumentList $id, '2AA').Status | Should -Be 'Succeeded'
-        $row = (Invoke-ProviderOperation $p GetState).Output | Where-Object InternalNumber -EQ $id
-        $row.ClassCode | Should -Be '2AA'
+        Invoke-Step EnsureClass '1AA' | Out-Null
+        Invoke-Step EnsureClass '2AA' | Out-Null
 
-        (Invoke-ProviderOperation $p DisableAccount -ArgumentList $id).Status | Should -Be 'Succeeded'
-        $row = (Invoke-ProviderOperation $p GetState).Output | Where-Object InternalNumber -EQ $id
-        $row.Enabled | Should -BeFalse
+        Invoke-Step NewAccount $student, 'test.labo', $pw | Should -Be 'test.labo'
+        Get-LabGroup | Should -Be 'LBTEST-1AA'
 
-        $r = Invoke-ProviderOperation $p NewAccount -ArgumentList $student, 'ander.naam', $pw
-        $r.Output | Should -Be 'test.labo'
-        $row = (Invoke-ProviderOperation $p GetState).Output | Where-Object InternalNumber -EQ $id
+        Invoke-Step MoveClass $id, '2AA'
+        (Get-LabRow).ClassCode | Should -Be '2AA'
+        Get-LabGroup | Should -Be 'LBTEST-2AA'
+
+        Invoke-Step DisableAccount $id
+        (Get-LabRow).Enabled | Should -BeFalse
+        Get-LabGroup | Should -BeNullOrEmpty
+
+        Invoke-Step NewAccount $student, 'ander.naam', $pw | Should -Be 'test.labo'
+        $row = Get-LabRow
         $row.Enabled | Should -BeTrue
         $row.ClassCode | Should -Be '1AA'
+        Get-LabGroup | Should -Be 'LBTEST-1AA'
     }
 }

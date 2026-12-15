@@ -61,7 +61,8 @@ Describe 'New-ADProvider' {
             Mock -ModuleName Leerlingenbeheer Get-ADUser { }
             Mock -ModuleName Leerlingenbeheer Get-ADOrganizationalUnit { [pscustomobject]@{ DistinguishedName = $Identity } }
             Mock -ModuleName Leerlingenbeheer New-ADUser { [pscustomobject]@{ SamAccountName = $SamAccountName; DistinguishedName = "CN=$Name,$Path" } }
-            Mock -ModuleName Leerlingenbeheer Move-ADObject { [pscustomobject]@{ SamAccountName = 'emile.dubois'; DistinguishedName = "CN=emile.dubois,$TargetPath" } }
+            # Zoals echte AD: een ADObject zonder SamAccountName, en enkel met -PassThru.
+            Mock -ModuleName Leerlingenbeheer Move-ADObject { if ($PassThru) { [pscustomobject]@{ Name = 'emile.dubois'; DistinguishedName = "CN=emile.dubois,$TargetPath" } } }
             foreach ($c in 'New-ADOrganizationalUnit', 'Get-ADGroup', 'New-ADGroup', 'Set-ADUser', 'Set-ADAccountPassword', 'Enable-ADAccount', 'Disable-ADAccount', 'Add-ADGroupMember', 'Remove-ADGroupMember') {
                 Mock -ModuleName Leerlingenbeheer $c { }
             }
@@ -94,7 +95,7 @@ Describe 'New-ADProvider' {
                 $Path -eq "OU=1AA,$base" -and $EmployeeID -eq '1001' -and $UserPrincipalName -eq 'emile.dubois@school.lan' -and
                 $DisplayName -eq 'Émile Dubois' -and $Enabled -and $ChangePasswordAtLogon -and $AccountPassword
             }
-            Should -Invoke -ModuleName Leerlingenbeheer Add-ADGroupMember -Times 1 -ParameterFilter { $Identity -eq 'LL-1AA' }
+            Should -Invoke -ModuleName Leerlingenbeheer Add-ADGroupMember -Times 1 -ParameterFilter { $Identity -eq 'LL-1AA' -and $Members -eq 'emile.dubois' }
         }
 
         It 'NewAccount zonder wachtwoord maakt een uitgeschakeld account' {
@@ -119,7 +120,7 @@ Describe 'New-ADProvider' {
             Should -Invoke -ModuleName Leerlingenbeheer Set-ADUser -Times 1 -ParameterFilter { $ChangePasswordAtLogon }
             Should -Invoke -ModuleName Leerlingenbeheer Enable-ADAccount -Times 1
             Should -Invoke -ModuleName Leerlingenbeheer Move-ADObject -Times 1 -ParameterFilter { $TargetPath -eq "OU=1AA,$base" }
-            Should -Invoke -ModuleName Leerlingenbeheer Add-ADGroupMember -Times 1 -ParameterFilter { $Identity -eq 'LL-1AA' }
+            Should -Invoke -ModuleName Leerlingenbeheer Add-ADGroupMember -Times 1 -ParameterFilter { $Identity -eq 'LL-1AA' -and $Members -eq 'emile.dubois' }
         }
 
         It 'NewAccount op een actief account in de juiste klas wijzigt niets' {
@@ -149,7 +150,7 @@ Describe 'New-ADProvider' {
             Invoke-ProviderOperation $p MoveClass -ArgumentList '1001', '2AA' | Out-Null
             Should -Invoke -ModuleName Leerlingenbeheer Move-ADObject -Times 1 -ParameterFilter { $TargetPath -eq "OU=2AA,$base" }
             Should -Invoke -ModuleName Leerlingenbeheer Remove-ADGroupMember -Times 1 -ParameterFilter { $Identity -eq 'LL-1AA' }
-            Should -Invoke -ModuleName Leerlingenbeheer Add-ADGroupMember -Times 1 -ParameterFilter { $Identity -eq 'LL-2AA' }
+            Should -Invoke -ModuleName Leerlingenbeheer Add-ADGroupMember -Times 1 -ParameterFilter { $Identity -eq 'LL-2AA' -and $Members -eq 'emile.dubois' }
         }
 
         It 'zonder ClassGroupFormat geen groepen; Server wordt doorgegeven' {

@@ -45,6 +45,7 @@ Invoke-JaarOvergang -Database $db -Provider $providers -Config $config -Effectiv
 - Functies met pipeline-input hebben een `process {}`-blok nodig (lint).
 - Mocks die een script (`& ./scripts/...`) aanroept: in de mockbody geen `$script:`-variabelen (wijst dan naar de scriptscope van het aangeroepen script).
 - `Start-/Stop-Transcript` respecteren `-WhatIf`: in scripts `-WhatIf:$false` meegeven.
+- `Move-ADObject -PassThru` geeft een ADObject zonder `SamAccountName`: het oorspronkelijke gebruikersobject blijven gebruiken. Mocks moeten teruggeven wat echte AD teruggeeft.
 - AD-cmdlets bestaan niet in de container: unit-tests definiëren globale stubs (zie `tests/Unit/ADProvider.Tests.ps1`), anders kan Pester niet mocken.
 - `Invoke-SyncPlan` heeft geen `-Kind`/`-EffectiveDate` meer: die staan op het plan.
 - Scripttests: altijd `-RollbackPath` in `$TestDrive` meegeven, anders schrijft een jaarovergangstest naar `out/`.
@@ -60,4 +61,4 @@ Invoke-JaarOvergang -Database $db -Provider $providers -Config $config -Effectiv
 - Wijziging van naam/geboortedatum wordt in state bijgewerkt maar niet naar providers gepusht (geen contractoperatie). Gebruikersnaam blijft bewust gelijk.
 - Klasmapping: `GroupCode` wordt leeg na doorschuiven. Rollback = snapshot importeren + `Undo-Promotion -RunId` (twee stappen). Een run zonder plan-items (bv. enkel `Pending`/blijvers) schrijft geen `promotions`.
 - Jaarovergang in AD verplaatst meteen (geen ingangsdatum): pas eind augustus draaien. Lege klas-OU's van vorig jaar worden niet opgeruimd.
-- AD-provider nog niet tegen echte AD gedraaid: op lab-VM `LB_AD_STUDENTSOU`/`LB_AD_DISABLEDOU`/`LB_AD_UPNSUFFIX` zetten, OU's `1AA`/`2AA` aanmaken, `Invoke-Pester ./tests/Integration/ADProvider.Tests.ps1`.
+- AD-provider: eerste run op de lab-VM (`school.lab`, 2026-12-15): aanmaken, klaswissel en uitschrijven ok; heractiveren gaf geen gebruikersnaam terug (gefixt). Labtest met klasgroepen nog opnieuw te draaien op de VM, in PowerShell 7: `LB_AD_STUDENTSOU`/`LB_AD_DISABLEDOU`/`LB_AD_UPNSUFFIX` zetten, OU's `1AA`/`2AA` aanmaken, `Invoke-Pester ./tests/Integration/ADProvider.Tests.ps1`.
