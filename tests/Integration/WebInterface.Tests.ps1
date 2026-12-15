@@ -92,6 +92,62 @@ Describe 'Webinterface' -Tag 'Mock' {
         (Invoke-WebRequest "$base/jaarovergang").Content | Should -Match 'Bram Janssens'
     }
 
+    It 'weigert de nieuwe formulieren zonder token' {
+        foreach ($path in '/leerling', '/leerlingen/toevoegen', '/jaarovergang/keuzes') {
+            (Invoke-WebRequest "$base$path" -Method Post -Body @{ nummer = '9001'; actie = 'uitschrijven' } -SkipHttpErrorCheck).StatusCode | Should -Be 403
+        }
+    }
+
+    It 'leerlingen: zoeken met accent, filter, detail en onbekend nummer' {
+        $page = (Invoke-WebRequest "$base/leerlingen?zoek=$([uri]::EscapeDataString('CHLOÉ'))").Content
+        $page | Should -Match '1 leerling\(en\) gevonden'
+        $page | Should -Match '/leerling\?nummer=9003'
+        (Invoke-WebRequest "$base/leerlingen?status=afwijkend").Content | Should -Match '0 leerling\(en\) gevonden'
+        (Invoke-WebRequest "$base/leerling?nummer=9001").Content | Should -Match 'Klas wijzigen: 1AA naar 2AB'
+        (Invoke-WebRequest "$base/leerling?nummer=0000" -SkipHttpErrorCheck).StatusCode | Should -Be 404
+    }
+
+    It 'bulkkeuze verwerkt enkel de wachtende leerling' {
+        $token = Get-Token
+        (Invoke-WebRequest "$base/jaarovergang").Content | Should -Match 'type="date"[^>]*value="2027-09-01"'
+        $response = Invoke-WebRequest "$base/jaarovergang/keuzes" -Method Post -Body @{ token = $token; 'keuze:9001' = '2AA' } -SkipHttpErrorCheck
+        $response.StatusCode | Should -Be 400
+        $response.Content | Should -Match 'wacht niet'
+        $response = Invoke-WebRequest "$base/jaarovergang/keuzes" -Method Post -Body @{ token = $token; 'keuze:9002' = '2AA' }
+        $path = Get-PlanPath $response
+        Invoke-WebRequest "$base$path" -Method Post -Body @{ token = $token } | Out-Null
+        Wait-Plan $path | Should -Match 'Plan uitgevoerd'
+        (Get-MockUser 9002).Class | Should -Be '2AA'
+        (Get-MockUser 9002).ClassHistory[-1].officialDate | Should -Be '2027-09-01'
+        (Get-StateRun -Database $db -Last 1 -IncludeAudit).Audit.target | Should -Be '9002'
+    }
+
+    It 'toevoegen, klas wijzigen en uitschrijven van één leerling, ook na een storing' {
+        $token = Get-Token
+        function Invoke-Form([string]$Path, [hashtable]$Body) {
+            $plan = Get-PlanPath (Invoke-WebRequest "$base$Path" -Method Post -Body ($Body + @{ token = $token }))
+            Invoke-WebRequest "$base$plan" -Method Post -Body @{ token = $token } | Out-Null
+            Wait-Plan $plan
+        }
+        function Set-Fault([hashtable]$Fault) { Invoke-WebRequest "$mock/_mock/fault" -Method Post -ContentType 'application/json' -Body ($Fault | ConvertTo-Json) | Out-Null }
+
+        Invoke-Form '/leerlingen/toevoegen' @{ InternalNumber = '9100'; FirstName = 'Zoë'; LastName = "D'Hondt"; ClassCode = '1AA'; BirthDate = '' } | Should -Match 'Plan uitgevoerd'
+        (Get-MockUser 9100).Class | Should -Be '1AA'
+        (Get-StateStudent -Database $db -InternalNumber 9100).FirstName | Should -Be 'Zoë'
+
+        Set-Fault @{ mode = 'Error' }
+        try { Invoke-Form '/leerling' @{ nummer = '9100'; actie = 'klas'; klas = '1AB' } | Should -Match "Klas wijzigen 9100 \(Zo&#235;|Klas wijzigen 9100 \(Zoë" }
+        finally { Set-Fault @{ mode = 'None' } }
+        (Invoke-WebRequest "$base/").Content | Should -Match 'Smartschool: 1 andere klas'
+
+        # Uitschrijven van een ander raakt 9100 niet, al staat daar nog een klaswissel open.
+        Invoke-Form '/leerling' @{ nummer = '9004'; actie = 'uitschrijven' } | Should -Match 'Plan uitgevoerd'
+        (Get-MockUser 9004).Status | Should -Not -Be 'active'
+        (Get-MockUser 9100).Class | Should -Be '1AA'
+        Invoke-Form '/leerling' @{ nummer = '9100'; actie = 'klas'; klas = '1AB' } | Should -Match 'Plan uitgevoerd'
+        (Get-MockUser 9100).Class | Should -Be '1AB'
+    }
+
     It 'toont runs met rapport, zonder accesscode of wachtwoorden' {
         $runs = (Invoke-WebRequest "$base/runs").Content
         $run = Get-StateRun -Database $db -Last 1

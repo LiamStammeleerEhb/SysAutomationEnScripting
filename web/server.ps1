@@ -124,6 +124,83 @@ Start-PodeServer -Threads 1 -Browse:$Browse {
         catch { Write-PodeHtmlResponse -StatusCode 400 -Value (ConvertTo-WebPromotionPage -Token $web.Token -Overview (Get-WebOverview -Context $web) -Exception $_.Exception) }
     }
 
+    Add-PodeRoute -Method Post -Path '/jaarovergang/keuzes' -ScriptBlock {
+        $web = Get-PodeState -Name 'web'
+        $choice = @{}
+        foreach ($key in @($WebEvent.Data.Keys)) { if ("$key".StartsWith('keuze:')) { $choice["$key".Substring(6)] = "$($WebEvent.Data[$key])" } }
+        try {
+            $id = Add-WebStudentPlan -Context $web -Action Choice -Choice $choice -ReturnUrl '/jaarovergang'
+            Move-PodeResponseUrl -Url "/plan/$id"
+        }
+        catch { Write-PodeHtmlResponse -StatusCode 400 -Value (ConvertTo-WebPromotionPage -Token $web.Token -Overview (Get-WebOverview -Context $web) -Exception $_.Exception -Choice $choice) }
+    }
+
+    Add-PodeRoute -Method Get -Path '/leerlingen' -ScriptBlock {
+        $query = $WebEvent.Query
+        $list = Get-WebStudentList -Context (Get-PodeState -Name 'web') -Search "$($query['zoek'])" -ClassCode "$($query['klas'])" -Status "$($query['status'])" -Page "$($query['pagina'])"
+        Write-PodeHtmlResponse -Value (ConvertTo-WebStudentListPage -List $list)
+    }
+
+    Add-PodeRoute -Method Get -Path '/leerlingen/toevoegen' -ScriptBlock {
+        $web = Get-PodeState -Name 'web'
+        $students = @(Get-StateStudent -Database $web.DatabasePath)
+        $form = @{}
+        $known = $students | Where-Object InternalNumber -EQ "$($WebEvent.Query['nummer'])"
+        if ($known) {
+            foreach ($field in 'InternalNumber', 'FirstName', 'LastName', 'ClassCode') { $form[$field] = $known.$field }
+            if ($known.BirthDate) { $form.BirthDate = $known.BirthDate.ToString('yyyy-MM-dd') }
+        }
+        $classes = @(Get-WebClass -Config (Get-WebConfig -Context $web).Config -Student $students)
+        Write-PodeHtmlResponse -Value (ConvertTo-WebStudentAddPage -Token $web.Token -Class $classes -Form $form)
+    }
+
+    Add-PodeRoute -Method Post -Path '/leerlingen/toevoegen' -ScriptBlock {
+        $web = Get-PodeState -Name 'web'
+        $form = @{}
+        foreach ($field in 'InternalNumber', 'FirstName', 'LastName', 'ClassCode', 'BirthDate') { $form[$field] = "$($WebEvent.Data[$field])" }
+        try {
+            $id = Add-WebStudentPlan -Context $web -Action Add -Form $form -ReturnUrl '/leerlingen'
+            Move-PodeResponseUrl -Url "/plan/$id"
+        }
+        catch {
+            $exception = $_.Exception
+            $classes = @(Get-WebClass -Config (Get-WebConfig -Context $web).Config -Student (Get-StateStudent -Database $web.DatabasePath))
+            Write-PodeHtmlResponse -StatusCode 400 -Value (ConvertTo-WebStudentAddPage -Token $web.Token -Class $classes -Form $form -Exception $exception)
+        }
+    }
+
+    # Internnummer in de query: het mag elk teken behalve een spatie bevatten, dus ook een '/'.
+    Add-PodeRoute -Method Get -Path '/leerling' -ScriptBlock {
+        $web = Get-PodeState -Name 'web'
+        $detail = Get-WebStudent -Context $web -InternalNumber "$($WebEvent.Query['nummer'])"
+        if (-not $detail) {
+            Write-PodeHtmlResponse -StatusCode 404 -Value (ConvertTo-WebMessagePage -Title 'Leerling niet gevonden' -Message 'Dit internnummer staat niet in de database.')
+            return
+        }
+        Write-PodeHtmlResponse -Value (ConvertTo-WebStudentPage -Detail $detail -Token $web.Token)
+    }
+
+    Add-PodeRoute -Method Post -Path '/leerling' -ScriptBlock {
+        $web = Get-PodeState -Name 'web'
+        $number = "$($WebEvent.Data['nummer'])"
+        $detail = Get-WebStudent -Context $web -InternalNumber $number
+        if (-not $detail) {
+            Write-PodeHtmlResponse -StatusCode 404 -Value (ConvertTo-WebMessagePage -Title 'Leerling niet gevonden' -Message 'Dit internnummer staat niet in de database.')
+            return
+        }
+        try {
+            $planArgs = @{ Context = $web; InternalNumber = $number; ReturnUrl = "/leerling?nummer=$([uri]::EscapeDataString($number))" }
+            $id = switch ("$($WebEvent.Data['actie'])") {
+                'klas' { Add-WebStudentPlan @planArgs -Action Move -ClassCode "$($WebEvent.Data['klas'])" }
+                'uitschrijven' { Add-WebStudentPlan @planArgs -Action Leave }
+                'keuze' { Add-WebStudentPlan @planArgs -Action Choice -Choice @{ $number = "$($WebEvent.Data["keuze:$number"])" } }
+                default { throw 'Onbekende actie.' }
+            }
+            Move-PodeResponseUrl -Url "/plan/$id"
+        }
+        catch { Write-PodeHtmlResponse -StatusCode 400 -Value (ConvertTo-WebStudentPage -Detail $detail -Token $web.Token -Exception $_.Exception) }
+    }
+
     Add-PodeRoute -Method Get -Path '/plan/:id' -ScriptBlock {
         $web = Get-PodeState -Name 'web'
         $entry = $web.Plans[$WebEvent.Parameters['id']]
@@ -137,7 +214,8 @@ Start-PodeServer -Threads 1 -Browse:$Browse {
             'Open' { $pageArgs.Problem = Get-WebPlanProblem -Context $web -Entry $entry }
             'Running' { $pageArgs.Entry = $entry.Clone(); $pageArgs.Entry.Status = 'Running'; $pageArgs.Run = Get-WebCurrentRun -Context $web -Entry $entry }
             { $_ -in 'Done', 'Failed' -and $entry.RunId } {
-                $pageArgs.Run = Get-StateRun -Database $web.DatabasePath -RunId $entry.RunId
+                $pageArgs.Run = Get-StateRun -Database $web.DatabasePath -RunId $entry.RunId -IncludeAudit
+                $pageArgs.Name = Get-WebStudentName -Context $web
                 $pageArgs.Report = @(Get-SyncReport -Database $web.DatabasePath -RunId $entry.RunId)
             }
         }
@@ -163,12 +241,13 @@ Start-PodeServer -Threads 1 -Browse:$Browse {
     }
 
     Add-PodeRoute -Method Get -Path '/runs/:id' -ScriptBlock {
-        $db = (Get-PodeState -Name 'web').DatabasePath
+        $web = Get-PodeState -Name 'web'
+        $db = $web.DatabasePath
         $run = Get-StateRun -Database $db -RunId $WebEvent.Parameters['id'] -IncludeAudit
         if (-not $run) {
             Write-PodeHtmlResponse -StatusCode 404 -Value (ConvertTo-WebMessagePage -Title 'Run niet gevonden' -Message 'Deze run staat niet in de database.')
             return
         }
-        Write-PodeHtmlResponse -Value (ConvertTo-WebRunPage -Run $run -Report @(Get-SyncReport -Database $db -RunId $run.RunId))
+        Write-PodeHtmlResponse -Value (ConvertTo-WebRunPage -Run $run -Report @(Get-SyncReport -Database $db -RunId $run.RunId) -Name (Get-WebStudentName -Context $web))
     }
 }
