@@ -4,6 +4,8 @@ function New-AccountProvider {
         Maakt een providerobject dat het vaste contract implementeert. Zie docs/functions.md.
     .PARAMETER Name
         Naam van de provider (zoals in Config.Providers), komt in plan en audit.
+    .PARAMETER NoEffectiveDate
+        Het platform kent geen ingangsdatum en voert alles meteen uit; het plan waarschuwt dan bij een datum in de toekomst.
     .EXAMPLE
         New-AccountProvider -Name Test -Context @{} -GetState { param($c) } -NewAccount { param($c, $s, $u, $pw) } `
             -DisableAccount { param($c, $id) } -MoveClass { param($c, $id, $klas) }
@@ -28,18 +30,21 @@ function New-AccountProvider {
         # Optioneel. param($Context, $ClassCode): klas aanmaken als ze ontbreekt (jaarovergang). Idempotent.
         [scriptblock]$EnsureClass,
 
+        [switch]$NoEffectiveDate,
+
         # Provider-specifieke instellingen (URL, OU, ...). Wordt als eerste argument doorgegeven.
         [hashtable]$Context = @{}
     )
 
     [pscustomobject]@{
-        PSTypeName     = 'Leerlingenbeheer.Provider'
-        Name           = $Name
-        Context        = $Context
-        GetState       = $GetState
-        NewAccount     = $NewAccount
-        DisableAccount = $DisableAccount
-        MoveClass      = $MoveClass
-        EnsureClass    = $EnsureClass
+        PSTypeName      = 'Leerlingenbeheer.Provider'
+        Name            = $Name
+        Context         = $Context
+        GetState        = $GetState
+        NewAccount      = $NewAccount
+        DisableAccount  = $DisableAccount
+        MoveClass       = $MoveClass
+        EnsureClass     = $EnsureClass
+        NoEffectiveDate = [bool]$NoEffectiveDate
     }
 }

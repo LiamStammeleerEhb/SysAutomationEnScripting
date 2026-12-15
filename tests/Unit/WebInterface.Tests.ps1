@@ -243,7 +243,7 @@ Describe 'Webinterface: pagina''s' {
 
     It 'resultaat toont het pad van het exportbestand, nooit een wachtwoord' {
         $entry = Invoke-Approved (Add-ImportPlan)
-        $password = (Import-Csv $entry.PasswordPath -Delimiter ';').Password
+        $password = (Import-Csv $entry.PasswordPath -Delimiter ';').Startwachtwoord
         $run = Get-StateRun -Database $db -RunId $entry.RunId -IncludeAudit
         $report = @(Get-SyncReport -Database $db -RunId $entry.RunId)
         $page = ConvertTo-WebPlanPage -Entry $entry -Token $web.Token -Run $run -Report $report

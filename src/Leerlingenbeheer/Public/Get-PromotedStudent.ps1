@@ -12,6 +12,8 @@ function Get-PromotedStudent {
         Keuzes per leerling (Import-ClassChoiceList) voor klassen met meerdere doelen.
     .PARAMETER Repeater
         Internnummers van blijvers: ze houden hun huidige klas.
+    .PARAMETER InternalNumber
+        Enkel deze leerlingen; fouten en waarschuwingen over anderen blijven weg. Leeg = alle actieve leerlingen.
     .EXAMPLE
         Get-PromotedStudent -Database $db -Config $config -SchoolYear 2027-2028 -Choice (Import-ClassChoiceList ./in/keuzes.csv) |
             Group-Object Status
@@ -32,11 +34,18 @@ function Get-PromotedStudent {
         [PSTypeName('Leerlingenbeheer.ClassChoice')]
         [object[]]$Choice = @(),
 
-        [string[]]$Repeater = @()
+        [string[]]$Repeater = @(),
+
+        [string[]]$InternalNumber = @()
     )
 
     $progression = $Config['ClassProgression']
     if ($progression -isnot [hashtable] -or -not $progression.Count) { throw 'Config mist ClassProgression (klasmapping voor de jaarovergang).' }
+
+    $latest = Get-LatestSchoolYear -Database $Database
+    if ($latest -and $SchoolYear -lt $latest) {
+        throw "Schooljaar $SchoolYear kan niet: leerlingen zijn al verwerkt voor $latest. Controleer de ingangsdatum. Was $latest een vergissing, zet die run dan eerst terug met Undo-Promotion."
+    }
 
     $done = @{}
     foreach ($p in Get-StatePromotion -Database $Database -SchoolYear $SchoolYear) { $done[$p.InternalNumber] = $p }
@@ -45,7 +54,7 @@ function Get-PromotedStudent {
     $repeaters = [Collections.Generic.HashSet[string]]::new()
     foreach ($r in $Repeater) { if ("$r".Trim()) { [void]$repeaters.Add("$r".Trim()) } }
 
-    $students = @(Get-StateStudent -Database $Database -Status Active)
+    $students = @(Get-StateStudent -Database $Database -Status Active | Where-Object { -not $InternalNumber -or $_.InternalNumber -in $InternalNumber })
     $activeIds = [Collections.Generic.HashSet[string]]::new([string[]]@($students | Select-Object -ExpandProperty InternalNumber))
     foreach ($id in $choiceOf.Keys | Where-Object { -not $activeIds.Contains($_) }) { Write-Warning "Keuze voor '$id' genegeerd: geen actieve leerling." }
     foreach ($id in $repeaters | Where-Object { -not $activeIds.Contains($_) }) { Write-Warning "Blijver '$id' genegeerd: geen actieve leerling." }
@@ -90,12 +99,24 @@ function Get-PromotedStudent {
             Add-Promotion $s $s.ClassCode $s.ClassCode 'Repeated' $s.ClassCode
             continue
         }
+        # Klas gewijzigd terwijl de leerling wachtte: al in een doelklas = klaar, anders nooit vanzelf doorschuiven.
+        if ($previous -and $s.ClassCode -ne $previous.FromClass) {
+            if ($s.ClassCode -in @(Get-ClassTarget -Config $Config -ClassCode $previous.FromClass)) {
+                if ($chosen -and $chosen -ne $s.ClassCode) { Write-Warning "Keuze $chosen voor '$id' genegeerd: zit al in $($s.ClassCode)." }
+                Add-Promotion $s $previous.FromClass $s.ClassCode 'AlreadyDone' $s.ClassCode
+                continue
+            }
+            if (-not $chosen) {
+                Add-Promotion $s $previous.FromClass $null 'Pending' $s.ClassCode
+                continue
+            }
+        }
         if (-not $progression.ContainsKey($s.ClassCode)) {
             $unmapped[$s.ClassCode] = 1 + [int]$unmapped[$s.ClassCode]
             continue
         }
 
-        $targets = @($progression[$s.ClassCode] | Where-Object { $null -ne $_ } | ForEach-Object { $_.Trim().ToUpperInvariant() })
+        $targets = @(Get-ClassTarget -Config $Config -ClassCode $s.ClassCode)
         if (-not $targets) {
             if ($chosen) { $errors.Add("Keuze $chosen voor '$id': $($s.ClassCode) is een laatste jaar.") }
             Add-Promotion $s $s.ClassCode $null 'Graduated' $null
@@ -118,6 +139,17 @@ function Get-PromotedStudent {
         $errors.Insert(0, "Klassen niet in ClassProgression: $list.")
     }
     if ($errors.Count) { throw ($errors -join [Environment]::NewLine) }
+
+    # Vóór 1 juni loopt het laatst verwerkte schooljaar nog: dan is een later schooljaar meestal een verkeerde datum.
+    if ($latest -and $SchoolYear -gt $latest -and (Get-Today) -lt [datetime]::new([int]$latest.Substring(5), 6, 1)) {
+        $earlier = @{}
+        foreach ($p in Get-StatePromotion -Database $Database -SchoolYear $latest) { $earlier[$p.InternalNumber] = $p.Status }
+        $again = @($result | Where-Object { $_.Status -eq 'Promoted' -and $earlier[$_.InternalNumber] -in 'Promoted', 'Repeated' }).Count
+        $leaving = @($result | Where-Object Status -EQ 'Graduated').Count
+        $waiting = @(Get-PendingPromotion -Database $Database -Config $Config).Count
+        Write-Warning ("Schooljaar $latest loopt nog en is al verwerkt. Deze jaarovergang naar $SchoolYear schuift $again leerling(en) opnieuw door; $leaving leerling(en) worden uitgeschreven." +
+            $(if ($waiting) { " $waiting leerling(en) wachten nog op een klaskeuze voor $latest." }) + ' Klopt de ingangsdatum?')
+    }
 
     $result.ToArray()
 }

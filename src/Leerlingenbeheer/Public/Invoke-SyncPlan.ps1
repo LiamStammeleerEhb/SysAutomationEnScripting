@@ -123,6 +123,8 @@ function Invoke-SyncPlan {
                     if ($item.Operation -eq 'Create' -and $passwords.ContainsKey($id) -and -not $exported.Contains($id)) {
                         $exported[$id] = [pscustomobject]@{
                             InternalNumber = $id
+                            FirstName      = $item.Student.FirstName
+                            LastName       = $item.Student.LastName
                             Username       = $item.Username
                             ClassCode      = $item.ClassCode
                             Password       = $passwords[$id]

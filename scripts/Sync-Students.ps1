@@ -19,7 +19,7 @@
 .PARAMETER JaarOvergang
     Jaarovergang: zonder -InputPath doorschuiven via de klasmapping, met -InputPath is de lijst de klasindeling van volgend schooljaar.
 .PARAMETER EffectiveDate
-    Officiële ingangsdatum. Bij -JaarOvergang standaard de eerstvolgende 1 september.
+    Officiële ingangsdatum. Bij -JaarOvergang standaard de eerstvolgende 1 september, of die van leerlingen die nog op een klaskeuze wachten.
 .PARAMETER Repeater
     Internnummers van blijvers (enkel met -JaarOvergang): ze houden hun huidige klas.
 .PARAMETER RepeaterPath
@@ -59,7 +59,6 @@ $preview = [bool]$WhatIfPreference
 if (-not (Get-Module Leerlingenbeheer)) {
     Import-Module "$PSScriptRoot/../src/Leerlingenbeheer/Leerlingenbeheer.psd1"
 }
-if ($JaarOvergang -and -not $EffectiveDate) { $EffectiveDate = Get-NextEffectiveDate }
 
 $logDir = Split-Path $LogPath -Parent
 if ($logDir -and -not (Test-Path $logDir)) { New-Item -ItemType Directory -Path $logDir -WhatIf:$false | Out-Null }
@@ -72,6 +71,9 @@ function Invoke-Sync {
     try {
         $config = Import-SchoolConfig -Path $ConfigPath
         $db = $DatabasePath
+        if ($Kind -eq 'JaarOvergang' -and -not $EffectiveDate) {
+            $EffectiveDate = Get-NextEffectiveDate -Database (Initialize-StateDatabase -Path $db) -Config $config
+        }
         $syncInput = Import-SyncInput -Config $config -Database $db -Kind $Kind -InputPath $InputPath -EffectiveDate $EffectiveDate `
             -Repeater $Repeater -RepeaterPath $RepeaterPath -ChoicePath $ChoicePath
         $promotions = $syncInput.Promotions
@@ -103,10 +105,11 @@ function Invoke-Sync {
         $promotions | Where-Object Status -In 'Repeated', 'Pending' | Sort-Object Status, FromClass, InternalNumber |
             Format-Table InternalNumber, FromClass, Status -AutoSize | Out-String | Write-Host
     }
-    if (-not $plan.Items) {
+    if (-not $plan.Items -and -not $plan.StateChanges) {
         Write-Host 'Niets te doen.' -ForegroundColor Green
         return 0
     }
+    if (-not $plan.Items) { Write-Host "Geen acties op de platformen; enkel de state wordt bijgewerkt ($($plan.StateChanges) leerling(en))." }
     $plan.Items | Group-Object Provider, Operation | Sort-Object Name |
         Format-Table @{ n = 'Provider, Operatie'; e = 'Name' }, Count -AutoSize | Out-String | Write-Host
     $plan.Items | Sort-Object Provider, Operation, InternalNumber |

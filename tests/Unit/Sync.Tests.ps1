@@ -240,9 +240,11 @@ Describe 'Sync-kern' {
                 ConvertTo-Json | Should -Be ($before | ConvertTo-Json)
         }
 
-        It 'waarschuwt voor een ingangsdatum in de toekomst' {
-            $plan = New-SyncPlan -Student $next -Database $db -Provider $a -Kind JaarOvergang -EffectiveDate ([datetime]::Today.AddDays(30)) -WarningAction SilentlyContinue
-            $plan.Warnings -join "`n" | Should -Match 'toekomst'
+        It 'waarschuwt voor een ingangsdatum in de toekomst, enkel als een platform zonder ingangsdatum meedoet' {
+            $arguments = @{ Student = $next; Database = $db; Kind = 'JaarOvergang'; EffectiveDate = [datetime]::Today.AddDays(30); WarningAction = 'SilentlyContinue' }
+            (New-SyncPlan @arguments -Provider $a).Warnings -join "`n" | Should -Not -Match 'toekomst'
+            $ad = New-AccountProvider -Name 'AD' -NoEffectiveDate -GetState {} -NewAccount {} -DisableAccount {} -MoveClass {}
+            (New-SyncPlan @arguments -Provider $a, $ad).Warnings -join "`n" | Should -Match 'toekomst, maar AD voert'
         }
     }
 
@@ -253,6 +255,56 @@ Describe 'Sync-kern' {
             (New-SyncPlan -Student $many[0..6] -Database $db -Provider $a).Warnings | Should -BeNullOrEmpty
             $plan = New-SyncPlan -Student $many[0..5] -Database $db -Provider $a -WarningAction SilentlyContinue
             $plan.Warnings -join "`n" | Should -Match '4 van 10 .*40%'
+        }
+    }
+
+    Context 'Waarschuwing ontbrekende klas of te korte lijst' {
+        BeforeEach {
+            $school = @(
+                1..20 | ForEach-Object { New-TestStudent (3000 + $_) 'Leerling' "Groot$_" '2AA' }
+                1..3 | ForEach-Object { New-TestStudent (3100 + $_) 'Leerling' "Klein$_" '1AA' }
+                New-TestStudent 3200 'Leerling' 'Alleen' '1AB'
+                1..2 | ForEach-Object { New-TestStudent (3300 + $_) 'Leerling' "Laatste$_" '6HA' }
+            )
+            New-SyncPlan -Student $school -Database $db -Provider $a | Invoke-SyncPlan -Database $db -Provider $a | Out-Null
+            function Get-PlanWarning([hashtable]$Arguments) { (New-SyncPlan -Database $db -Provider $a @Arguments -WarningAction SilentlyContinue).Warnings -join "`n" }
+        }
+
+        It 'waarschuwt als een klas volledig uit de lijst verdwijnt' {
+            $text = Get-PlanWarning @{ Student = @($school | Where-Object ClassCode -NotIn '1AA', '1AB') }
+            $text | Should -Match '1AA \(3\)'
+            $text | Should -Not -Match '1AB'   # één leerling: kan een gewone vertrekker zijn
+        }
+
+        It 'waarschuwt niet als er iemand van de klas overblijft' {
+            Get-PlanWarning @{ Student = @($school | Where-Object InternalNumber -NotIn '3101', '3102') } | Should -BeNullOrEmpty
+        }
+
+        It 'jaarovergang: geen waarschuwing voor laatstejaars, wel voor een andere klas' {
+            $config = @{ ClassProgression = @{ '6HA' = $null; '1AA' = '2AA'; '1AB' = '2AA'; '2AA' = '3AA' } }
+            $arguments = @{ Kind = 'JaarOvergang'; EffectiveDate = [datetime]'2026-09-01'; Config = $config }
+            Get-PlanWarning ($arguments + @{ Student = @($school | Where-Object ClassCode -NE '6HA') }) | Should -BeNullOrEmpty
+            Get-PlanWarning ($arguments + @{ Student = @($school | Where-Object ClassCode -NotIn '6HA', '1AA') }) | Should -Match '1AA \(3\)'
+            Get-PlanWarning @{ Student = @($school | Where-Object ClassCode -NE '6HA'); Config = $config } | Should -Match '6HA \(2\)'
+        }
+
+        It 'waarschuwt ook bij minder dan 10 leerlingen als de meesten vertrekken' {
+            $db = Initialize-StateDatabase -Path (Join-Path $TestDrive "state-$([guid]::NewGuid()).sqlite")
+            New-SyncPlan -Student $students -Database $db -Provider $a | Invoke-SyncPlan -Database $db -Provider $a | Out-Null
+            Get-PlanWarning @{ Student = $students[0] } | Should -Match '2 van 3 actieve'
+            Get-PlanWarning @{ Student = $students[0, 1] } | Should -BeNullOrEmpty
+        }
+    }
+
+    Context 'Waarschuwing onbekende klas' {
+        It 'meldt klassen buiten ClassProgression en state, enkel met een mapping' {
+            New-SyncPlan -Student $students[0] -Database $db -Provider $a | Invoke-SyncPlan -Database $db -Provider $a | Out-Null
+            $list = $students[0], (New-TestStudent 5 'A' 'B' '1AAA'), (New-TestStudent 6 'A' 'C' '2AA')
+            $config = @{ ClassProgression = @{ '1AB' = @('2AA', '2AB') } }
+            $plan = New-SyncPlan -Student $list -Database $db -Provider $a -Config $config -WarningAction SilentlyContinue
+            $plan.Warnings | Should -HaveCount 1
+            $plan.Warnings[0] | Should -Match '1AAA \(1\)'
+            (New-SyncPlan -Student $list -Database $db -Provider $a).Warnings | Should -BeNullOrEmpty
         }
     }
 
@@ -318,12 +370,15 @@ Describe 'Sync-kern' {
             $run = Invoke-SyncPlan -Plan $plan -Database $db -Provider $a, $b -PasswordExportPath $export
             $rows = @(Import-Csv $export -Delimiter ';')
             $rows.Count | Should -Be 3
-            $rows[0].Password.Length | Should -Be 12
+            $rows[0].PSObject.Properties.Name | Should -Be @('Klas', 'Naam', 'Voornaam', 'Internnummer', 'Gebruikersnaam', 'Startwachtwoord')
+            $rows | ForEach-Object { "$($_.Klas) $($_.Naam) $($_.Voornaam)" } | Should -Be @('1AA Dubois Émile', '1AA Peeters Sara', '1AB Dubois Emile')
+            [IO.File]::ReadAllBytes($export)[0..2] | Should -Be @(0xEF, 0xBB, 0xBF)   # BOM voor Excel
+            $rows[0].Startwachtwoord.Length | Should -Be 12
 
             $dbText = [IO.File]::ReadAllText($db)
             foreach ($r in $rows) {
-                $dbText.Contains($r.Password) | Should -BeFalse
-                ($run.Audit.message -join ' ').Contains($r.Password) | Should -BeFalse
+                $dbText.Contains($r.Startwachtwoord) | Should -BeFalse
+                ($run.Audit.message -join ' ').Contains($r.Startwachtwoord) | Should -BeFalse
             }
             { Invoke-SyncPlan -Plan $plan -Database $db -Provider $a -PasswordExportPath $export } | Should -Throw '*bestaat al*'
         }

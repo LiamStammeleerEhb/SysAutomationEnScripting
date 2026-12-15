@@ -101,7 +101,7 @@ Describe 'Webinterface' -Tag 'Mock' {
         $text = $runs + $page + (Get-Content $log -Raw)
         if ($env:SMARTSCHOOL_ACCESSCODE) { $text | Should -Not -Match ([regex]::Escape($env:SMARTSCHOOL_ACCESSCODE)) }
         foreach ($row in Get-ChildItem (Join-Path $TestDrive 'out') -Filter 'wachtwoorden-*' | Import-Csv -Delimiter ';') {
-            $text | Should -Not -Match ([regex]::Escape([Net.WebUtility]::HtmlEncode($row.Password)))
+            $text | Should -Not -Match ([regex]::Escape([Net.WebUtility]::HtmlEncode($row.Startwachtwoord)))
         }
     }
 }

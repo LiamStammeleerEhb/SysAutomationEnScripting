@@ -46,7 +46,7 @@ Describe 'Sync-Students.ps1' {
         $fake.Context.Calls | Should -Be @('NewAccount:1001', 'NewAccount:1002')
         (Import-Csv $pw -Delimiter ';').Count | Should -Be 2
         Get-Content $log -Raw | Should -Match 'Succeeded'
-        Get-Content $log -Raw | Should -Not -Match ([regex]::Escape((Import-Csv $pw -Delimiter ';')[0].Password))
+        Get-Content $log -Raw | Should -Not -Match ([regex]::Escape((Import-Csv $pw -Delimiter ';')[0].Startwachtwoord))
     }
 
     It '-JaarOvergang voorziet klassen en registreert de run-soort' {
@@ -86,6 +86,19 @@ Describe 'Sync-Students.ps1' {
         $script:RollbackPath = Join-Path $TestDrive "rollback-$([guid]::NewGuid()).csv"
         Invoke-SyncScript @{ Force = $true; InputPath = $null; JaarOvergang = $true; EffectiveDate = '2026-09-01'; ChoicePath = $keuze } | Should -Be 0
         (Get-StateStudent -Database $db).ClassCode | Should -Be @('2AA', '2AC')
+    }
+
+    It '-JaarOvergang zonder datum neemt het schooljaar van wie nog wacht' {
+        Invoke-SyncScript @{ Force = $true } | Should -Be 0
+        "@{ SchoolName = 'Test'; Providers = @{ Fake = @{ Enabled = `$true } }; ClassProgression = @{ '1AA' = '2AA'; '2AA' = '3AA'; '1AB' = @('2AB','2AC') } }" |
+            Set-Content $script:ConfigPath
+        Invoke-SyncScript @{ Force = $true; InputPath = $null; JaarOvergang = $true; EffectiveDate = '2030-09-01' } | Should -Be 0
+        $keuze = Join-Path $TestDrive 'keuze-later.csv'
+        "Internnummer;Klas`n1002;2AC" | Set-Content $keuze
+        $script:RollbackPath = Join-Path $TestDrive "rollback-$([guid]::NewGuid()).csv"
+        Invoke-SyncScript @{ Force = $true; InputPath = $null; JaarOvergang = $true; ChoicePath = $keuze } | Should -Be 0
+        $script:HostOutput | Should -Match 'ingangsdatum 2030-09-01'
+        (Get-StateStudent -Database $script:DatabasePath).ClassCode | Should -Be @('2AA', '2AC')
     }
 
     It 'geeft 2 bij een klas zonder mapping of zonder -InputPath buiten jaarovergang' {

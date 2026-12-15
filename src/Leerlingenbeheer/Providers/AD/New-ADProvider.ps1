@@ -35,7 +35,7 @@ function New-ADProvider {
     }
 
     # Geen GetNewClosure(): dat koppelt de scriptblocks los van de module (private functies onzichtbaar).
-    New-AccountProvider -Name 'AD' -Context $context `
+    New-AccountProvider -Name 'AD' -Context $context -NoEffectiveDate `
         -GetState {
             param($Context)
             $ad = $Context.AdParams
