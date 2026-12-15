@@ -23,8 +23,9 @@ Niet gebruiken: `delUser` (definitief verwijderen).
 
 ## Mock (`mock/smartschool/`)
 
-Pode-server, SOAP op `POST /Webservices/V3`, poort 8080. Logica in `MockHandlers.psm1` (zonder Pode, los getest).
-Extra endpoints: `GET /_mock/health`, `POST /_mock/reset` (terug naar `seed.json`), `GET /_mock/state`.
+Pode-server, SOAP op `POST /Webservices/V3`, poort 8080. Zonder Pode, los getest: `MockHandlers.psm1` (methodes), `MockStore.psm1` (SQLite, logboek, storingen), `MockPage.psm1` (webpagina). `server.ps1` is enkel transport.
+Extra endpoints: `GET /` (webpagina), `GET /_mock/health`, `POST /_mock/reset` (terug naar `seed.json`), `GET /_mock/state`, `POST /_mock/fault` (storing: `mode`, `method?`, `errorCode?`, `delaySeconds?`).
+Het logboek bewaart enkel methode, doel en resultaat, nooit parameters.
 Accesscode = `$env:SMARTSCHOOL_ACCESSCODE`. Onbekende methode → SOAP-fault. Wachtwoorden worden nooit bewaard (enkel `HasPassword`, `MustChangePassword`).
 
 **Aannames, te verifiëren tegen de echte API:**
@@ -39,6 +40,7 @@ Accesscode = `$env:SMARTSCHOOL_ACCESSCODE`. Onbekende methode → SOAP-fault. Wa
 | `saveUserToClass` | enkel klassen (type K), niet groepen | gedrag bij groep |
 | `setAccountStatus` | `active/inactive/administrative` (+ NL-varianten) | toegelaten waarden |
 | `unregisterStudent` | status `unregistered`, klas blijft | effect op klas en account |
+| Heractiveren | `saveUser`/`saveUserToClass` laten de status ongemoeid: een uitgeschreven of inactieve leerling blijft dat | zet de echte API de leerling opnieuw actief? |
 | Wachtwoordbeleid | min. 8 tekens | echt beleid |
 
 ## Volledige lijst (signatuur zonder accesscode)

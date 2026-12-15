@@ -361,6 +361,8 @@ Lab-test: `tests/Integration/GraphProvider.Tests.ps1`, overgeslagen zonder `$env
 
 `tests/Unit/Fakes/New-FakeGraph.ps1`: in-memory Graph (users, groepen, `$ref`-lidmaatschap) achter een mock van `Invoke-GraphRequest`. Geeft kopieën terug zoals echte JSON. Aanroepen in `$g.Calls`.
 
+Smartschool-testapp (`mock/smartschool/`): storingen via `POST /_mock/fault`; gebruik in README, endpoints in `smartschool-api.md`.
+
 `tests/Unit/Help.Tests.ps1`: per geëxporteerde functie synopsis, beschrijving per parameter (ook inline `#`-commentaar in `param()` telt) en een voorbeeld; `about_Leerlingenbeheer` vindbaar.
 
 `tests/Unit/ADProvider.Tests.ps1`: stubs voor de AD-cmdlets (globale functies, enkel als de module ontbreekt) zodat Pester ze kan mocken.

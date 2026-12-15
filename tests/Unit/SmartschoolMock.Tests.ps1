@@ -84,9 +84,9 @@ Describe 'Smartschool-mock: methodes' {
     }
 
     It 'saveClass: nieuwe klas onder bestaande ouder' {
-        Invoke-Mock saveClass @{ name = '3AA'; desc = ''; code = '3AA'; parent = 'Nope' } | Should -Be '7'
-        Invoke-Mock saveClass @{ name = '3AA'; desc = ''; code = '3AA'; parent = 'Leerlingen' } | Should -Be '0'
-        $state.Classes['3AA'].type | Should -Be 'K'
+        Invoke-Mock saveClass @{ name = '7ZZ'; desc = ''; code = '7ZZ'; parent = 'Nope' } | Should -Be '7'
+        Invoke-Mock saveClass @{ name = '7ZZ'; desc = ''; code = '7ZZ'; parent = 'Leerlingen' } | Should -Be '0'
+        $state.Classes['7ZZ'].type | Should -Be 'K'
     }
 
     It 'onbekende methode gooit (wordt SOAP-fault)' {

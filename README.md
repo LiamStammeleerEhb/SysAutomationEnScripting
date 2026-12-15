@@ -128,13 +128,37 @@ De AD-integratietest wordt overgeslagen zonder AD. Op de lab-VM zet je `LB_AD_ST
 
 De Graph-integratietest wordt overgeslagen zonder `LB_GRAPH_TENANTID`. Gebruik een test-tenant (bv. M365 developer tenant) en zet `LB_GRAPH_TENANTID`, `LB_GRAPH_CLIENTID`, `LB_GRAPH_UPNSUFFIX`, `LB_GRAPH_CERTPATH` en `LB_GRAPH_CERTPASSWORD`.
 
+### Smartschool-testapp
+`mock/smartschool/` bootst de Smartschool-webservice na, met een eigen SQLite-database. Ze test onze code en de keten, niet of de aannames over de echte Smartschool kloppen (lijst in `docs/smartschool-api.md`).
+```bash
+SMARTSCHOOL_ACCESSCODE=mock-accesscode docker compose up -d --build --wait smartschool-mock
+```
+- **Webpagina:** http://127.0.0.1:8080 toont klassen, leerlingen en de laatste oproepen. Enkel lezen, ververst elke 5 seconden.
+- **Gegevens** blijven bewaard na een herstart (volume `smartschool-data`). `POST /_mock/reset` wist alles. **De integratietests doen dat ook.**
+- **Storing nabootsen:** `mode` is `Error` (serverfout), `ErrorCode` (met `errorCode`), `Slow` (met `delaySeconds`, max. 60) of `None`. Optioneel `method` voor één methode.
+  ```bash
+  curl -X POST -H 'Content-Type: application/json' -d '{"mode":"Error"}' http://127.0.0.1:8080/_mock/fault
+  ```
+
+**Vanaf de lab-VM.** De testapp luistert standaard enkel op je eigen machine. Geef het adres van de VM-brug mee (libvirt: meestal `192.168.122.1`). De pagina staat dan ook op je laptop op dat adres:
+```bash
+SMARTSCHOOL_MOCK_BIND=192.168.122.1 SMARTSCHOOL_ACCESSCODE=mock-accesscode docker compose up -d --build --wait smartschool-mock
+```
+Op de VM, in PowerShell 7, naast de `LB_AD_...`-variabelen van de AD-test:
+```powershell
+$env:SMARTSCHOOL_URL = 'http://192.168.122.1:8080/Webservices/V3'
+$env:SMARTSCHOOL_ACCESSCODE = 'mock-accesscode'
+Invoke-Pester ./tests/Integration/ChainADSmartschool.Tests.ps1 -Output Detailed
+```
+De ketentest stuurt één lijst naar AD én de testapp, met een storing, een klaswissel en een uitschrijving. Voor het volledige script zet je in `config/school.psd1` bij `Smartschool` dezelfde `Url` en `Enabled = $true`.
+
 ## Structuur
 ```
 src/Leerlingenbeheer/   module: Public/ (geëxporteerd), Private/, Providers/<Naam>/
 scripts/                Sync-Students.ps1 (entry), test.ps1
 .github/workflows/      ci.yml (unit + integratie tegen mock)
 config/                 *.example.psd1 (template)
-mock/smartschool/       Pode-mock van de Smartschool-webservice
+mock/smartschool/       testapp: Smartschool-webservice nagebootst, met database en webpagina
 tests/Unit, tests/Integration
 docs/                   functions.md, decisions.md, smartschool-api.md
 ```

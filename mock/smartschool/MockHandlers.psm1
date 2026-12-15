@@ -232,4 +232,4 @@ function ConvertTo-MockSoapFault {
     '</SOAP-ENV:Fault></SOAP-ENV:Body></SOAP-ENV:Envelope>'
 }
 
-Export-ModuleMember -Function New-MockState, Invoke-MockMethod, ConvertFrom-MockSoapRequest, ConvertTo-MockSoapResponse, ConvertTo-MockSoapFault
+Export-ModuleMember -Function New-MockState, Resolve-MockUser, Invoke-MockMethod, ConvertFrom-MockSoapRequest, ConvertTo-MockSoapResponse, ConvertTo-MockSoapFault

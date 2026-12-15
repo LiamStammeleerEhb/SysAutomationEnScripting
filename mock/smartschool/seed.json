@@ -6,6 +6,18 @@
     { "code": "1AB", "name": "1AB", "desc": "Klas 1AB",      "type": "K", "parent": "1A" },
     { "code": "2A",  "name": "2A",  "desc": "Tweede jaar A", "type": "G", "parent": "Leerlingen" },
     { "code": "2AA", "name": "2AA", "desc": "Klas 2AA",      "type": "K", "parent": "2A" },
-    { "code": "2AB", "name": "2AB", "desc": "Klas 2AB",      "type": "K", "parent": "2A" }
+    { "code": "2AB", "name": "2AB", "desc": "Klas 2AB",      "type": "K", "parent": "2A" },
+    { "code": "3A", "name": "3A", "desc": "Derde jaar", "type": "G", "parent": "Leerlingen" },
+    { "code": "3AA", "name": "3AA", "desc": "Klas 3AA", "type": "K", "parent": "3A" },
+    { "code": "3AB", "name": "3AB", "desc": "Klas 3AB", "type": "K", "parent": "3A" },
+    { "code": "4", "name": "4", "desc": "Vierde jaar", "type": "G", "parent": "Leerlingen" },
+    { "code": "4HA", "name": "4HA", "desc": "Klas 4HA", "type": "K", "parent": "4" },
+    { "code": "4AD", "name": "4AD", "desc": "Klas 4AD", "type": "K", "parent": "4" },
+    { "code": "5", "name": "5", "desc": "Vijfde jaar", "type": "G", "parent": "Leerlingen" },
+    { "code": "5HA", "name": "5HA", "desc": "Klas 5HA", "type": "K", "parent": "5" },
+    { "code": "5AD", "name": "5AD", "desc": "Klas 5AD", "type": "K", "parent": "5" },
+    { "code": "6", "name": "6", "desc": "Zesde jaar", "type": "G", "parent": "Leerlingen" },
+    { "code": "6HA", "name": "6HA", "desc": "Klas 6HA", "type": "K", "parent": "6" },
+    { "code": "6AD", "name": "6AD", "desc": "Klas 6AD", "type": "K", "parent": "6" }
   ]
 }

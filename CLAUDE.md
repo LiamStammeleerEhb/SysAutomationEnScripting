@@ -14,8 +14,8 @@ Voorstel: `docs/voorstel.md` (enkel lezen als scope-vraag; niet standaard laden)
 - `src/Leerlingenbeheer/` module. `Public/` = geëxporteerd, `Private/` = intern, `Providers/<Naam>/` = één provider.
 - Provider-interface: `Get-State`, `New-Account`, `Disable-Account`, `Move-Class`. Kern kent enkel die interface.
 - `config/*.example.psd1` = template; echte config niet committen.
-- `tests/Unit` (fake providers, draait in CI) · `tests/Integration`: tests tegen de mock-container (`SmartschoolMock`, `SmartschoolProvider`, `SyncSmartschool`), AD-tests enkel op lab-VM, nooit in CI.
-- `mock/smartschool/` lokale mock van de Smartschool-webservice. API + mapping: `docs/smartschool-api.md` (bovenste tabel volstaat meestal).
+- `tests/Unit` (fake providers, draait in CI) · `tests/Integration`: tests tegen de mock-container (`SmartschoolMock`, `SmartschoolProvider`, `SyncSmartschool`), AD- en ketentests (`ChainADSmartschool`) enkel op lab-VM, nooit in CI.
+- `mock/smartschool/` lokale testapp (mock) van de Smartschool-webservice, met SQLite en webpagina. API + mapping: `docs/smartschool-api.md` (bovenste tabel volstaat meestal).
 
 ## Conventies
 - `Verb-Noun` met goedgekeurde werkwoorden; `[CmdletBinding(SupportsShouldProcess)]` voor alles wat wijzigt.

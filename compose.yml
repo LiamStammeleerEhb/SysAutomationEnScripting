@@ -13,6 +13,12 @@ services:
   smartschool-mock:
     build: ./mock/smartschool
     ports:
-      - "${SMARTSCHOOL_MOCK_PORT:-8080}:8080"
+      # Standaard enkel bereikbaar vanaf deze machine. Voor de lab-VM: adres van de VM-brug (zie README).
+      - "${SMARTSCHOOL_MOCK_BIND:-127.0.0.1}:${SMARTSCHOOL_MOCK_PORT:-8080}:8080"
+    volumes:
+      - smartschool-data:/mock/data
     environment:
       SMARTSCHOOL_ACCESSCODE: ${SMARTSCHOOL_ACCESSCODE}
+
+volumes:
+  smartschool-data:

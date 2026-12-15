@@ -6,6 +6,9 @@ BeforeAll {
     try { Invoke-WebRequest "$base/_mock/health" -TimeoutSec 3 | Out-Null }
     catch { throw "Mock niet bereikbaar op $base. Start eerst: docker compose up -d smartschool-mock" }
     function Get-MockUser([string]$Id) { (Invoke-RestMethod "$base/_mock/state").users.$Id }
+    function Set-Fault([hashtable]$Fault) {
+        Invoke-WebRequest "$base/_mock/fault" -Method Post -ContentType 'application/json' -Body ($Fault | ConvertTo-Json) | Out-Null
+    }
 }
 
 Describe 'Sync naar Smartschool-mock' -Tag 'Mock' {
@@ -54,5 +57,36 @@ Describe 'Sync naar Smartschool-mock' -Tag 'Mock' {
         $run = Invoke-SyncPlan -Plan $plan -Database $db -Provider $providers
         $run.Kind | Should -Be 'JaarOvergang'
         (Get-MockUser 1001).ClassHistory[-1].officialDate | Should -Be '2026-09-01'
+    }
+
+    It 'storing bij Smartschool stoort de andere provider niet; volgende run maakt af' {
+        . "$PSScriptRoot/../Unit/Fakes/New-FakeProvider.ps1"
+        $both = @(New-FakeProvider -Name 'Ander') + $providers
+        Set-Fault @{ mode = 'Error' }
+        $run = New-SyncPlan -Student $students -Database $db -Provider $both | Invoke-SyncPlan -Database $db -Provider $both -WarningAction SilentlyContinue
+        $run.Status | Should -Not -Be 'Succeeded'
+        $both[0].Context.Accounts.Count | Should -Be 2
+        Get-MockUser 1001 | Should -BeNullOrEmpty
+
+        Set-Fault @{ mode = 'None' }
+        $plan = New-SyncPlan -Student $students -Database $db -Provider $both
+        $plan.Items.Provider | Select-Object -Unique | Should -Be 'Smartschool'
+        (Invoke-SyncPlan -Plan $plan -Database $db -Provider $both).Status | Should -Be 'Succeeded'
+        (Get-MockUser 1001).Class | Should -Be '1AA'
+    }
+
+    It 'trage Smartschool geeft een timeout in plaats van te blijven hangen' {
+        $slow = New-SmartschoolProvider -Settings @{ Enabled = $true; Url = $url; TimeoutSec = 1 }
+        Set-Fault @{ mode = 'Slow'; delaySeconds = 3 }
+        $r = Invoke-ProviderOperation $slow GetState
+        $r.Status | Should -Be 'Failed'
+        $r.Error | Should -Match 'verbinding mislukt'
+    }
+
+    It 'webpagina toont de gesynchroniseerde leerling' {
+        New-SyncPlan -Student $students -Database $db -Provider $providers | Invoke-SyncPlan -Database $db -Provider $providers | Out-Null
+        $page = Invoke-WebRequest "$base/"
+        $page.Headers.'Content-Type' | Should -Match 'text/html'
+        $page.Content | Should -Match 'emile.dubois'
     }
 }
