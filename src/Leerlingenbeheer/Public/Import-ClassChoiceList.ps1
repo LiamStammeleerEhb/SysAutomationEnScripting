@@ -1,7 +1,7 @@
 function Import-ClassChoiceList {
     <#
     .SYNOPSIS
-        Leest een keuzelijst (CSV: internnummer + klas volgend schooljaar) voor klassen met meerdere doelen. Zie docs/functions.md.
+        Leest een keuzelijst (CSV: internnummer + klas volgend schooljaar, of BLIJVER, ONZEKER, UITSCHRIJVEN). Zie docs/functions.md.
     .PARAMETER Path
         CSV met kolommen Internnummer en Klas (zelfde aliassen als Import-StudentList); ; of , als scheidingsteken.
     .PARAMETER ColumnMap

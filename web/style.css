@@ -50,3 +50,10 @@ dl.card { display:flex; flex-wrap:wrap; gap:8px 40px }
 dt { color:var(--muted); font-size:14px }
 dd { margin:0; font-weight:600 }
 main > p { margin:4px 0 14px } .card + p { margin-top:14px } main > form:not(.card) { margin-top:0 }
+.class-title { margin-top:24px }
+.class-row { border-top:1px solid var(--line); padding:12px 0 8px }
+.class-head { display:flex; flex-wrap:wrap; gap:6px 12px; align-items:center }
+.class-head strong { min-width:56px }
+.class-head .muted { min-width:100px }
+.class-head select { margin-top:0 }
+summary { cursor:pointer; padding:6px 0; color:var(--accent) }

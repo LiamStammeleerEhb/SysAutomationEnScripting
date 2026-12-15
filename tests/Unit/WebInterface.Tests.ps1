@@ -335,7 +335,7 @@ Describe 'Webinterface: leerlingen' {
         $overview.Pending.InternalNumber | Should -Be @('1003', '1001')
         $overview.EffectiveDate | Should -Be ([datetime]'2027-09-01')
         $page = ConvertTo-WebPromotionPage -Token $web.Token -Overview $overview
-        $page | Should -Match '<select name="keuze:1001"[^>]*><option value="" selected>Nog niet beslist</option><option value="=blijver">Blijft zitten in 1AA</option><option value="2AA">2AA</option><option value="2AB">2AB</option></select>'
+        $page | Should -Match '<select name="keuze:1001"[^>]*><option value="" selected>Nog niet beslist</option><option value="2AA">Naar 2AA</option><option value="2AB">Naar 2AB</option><option value="BLIJVER">Blijft zitten in 1AA</option></select>'
         $page | Should -Not -Match 'keuze:1002'
 
         { Add-WebStudentPlan -Context $web -Action Choice -Choice @{ '1001' = ''; '1003' = '' } } | Should -Throw '*minstens één*'
@@ -347,7 +347,7 @@ Describe 'Webinterface: leerlingen' {
         $entry.RollbackPath | Should -Not -BeNullOrEmpty
         $script:fake.Context.Calls | Should -Be @('EnsureClass:2AB', 'MoveClass:1001:2AB')
         (Get-WebOverview -Context $web).Pending.InternalNumber | Should -Be '1003'
-        ConvertTo-WebStudentPage -Detail (Get-WebStudent -Context $web -InternalNumber 1003) -Token $web.Token | Should -Match 'Wacht op een klaskeuze voor schooljaar 2027-2028'
+        ConvertTo-WebStudentPage -Detail (Get-WebStudent -Context $web -InternalNumber 1003) -Token $web.Token | Should -Match 'Nog niet beslist voor schooljaar 2027-2028'
         ConvertTo-WebStudentPage -Detail (Get-WebStudent -Context $web -InternalNumber 1002) -Token $web.Token | Should -Match 'Klas wijzigen: 1AC naar 2AB'
     }
 
@@ -355,9 +355,9 @@ Describe 'Webinterface: leerlingen' {
         (Get-Content $configPath -Raw) -replace "'1AB' = '2AB'", "'1AB' = '2AB'; '1AC' = '2AB'" | Set-Content $configPath
         Invoke-Approved (Add-WebPlan -Context $web -Kind JaarOvergang -EffectiveDate '2027-09-01') | Out-Null
         $script:fake.Context.Calls.Clear()
-        { Add-WebStudentPlan -Context $web -Action Choice -Choice @{ '1002' = '=blijver' } } | Should -Throw "*'1002' wacht niet*"
+        { Add-WebStudentPlan -Context $web -Action Choice -Choice @{ '1002' = 'BLIJVER' } } | Should -Throw "*'1002' wacht niet*"
 
-        $entry = Invoke-Approved (Add-WebStudentPlan -Context $web -Action Choice -Choice @{ '1001' = '=blijver'; '1003' = '' } -ReturnUrl '/jaarovergang')
+        $entry = Invoke-Approved (Add-WebStudentPlan -Context $web -Action Choice -Choice @{ '1001' = 'BLIJVER'; '1003' = '' } -ReturnUrl '/jaarovergang')
         $entry.Status | Should -Be 'Done'
         $script:fake.Context.Calls | Should -Not -Match 'MoveClass|DisableAccount'
         (Get-StateStudent -Database $db -InternalNumber 1001).ClassCode | Should -Be '1AA'
@@ -366,6 +366,51 @@ Describe 'Webinterface: leerlingen' {
 
         $again = $web.Plans[(Add-WebPlan -Context $web -Kind JaarOvergang -EffectiveDate '2027-09-01')].Plan
         $again.Items | Where-Object InternalNumber -EQ '1001' | Should -BeNullOrEmpty
+    }
+
+    It 'jaarovergang: beslissing per klas, met uitzonderingen per leerling en lijsten ertussen' {
+        (Get-Content $configPath -Raw) -replace "'1AB' = '2AB'", "'1AB' = '2AB'; '1AC' = `$null" | Set-Content $configPath
+        Invoke-Approved (Add-ImportPlan ($script:List -replace '1AB', '1AC')) | Out-Null   # 1001, 1003, 1004 in 1AA; 1002 in 1AC (laatste jaar)
+        $overview = Get-WebOverview -Context $web
+        $overview.Promotable.ClassCode | Should -Be @('1AA', '1AC')
+        $page = ConvertTo-WebPromotionPage -Token $web.Token -Overview $overview -Choice @{ '1001' = 'BLIJVER' } -ClassDecision @{ '1AA' = '2AB' }
+        $page | Should -Match '<select name="klas:1AA"[^>]*><option value="">Nog niet beslist</option><option value="2AA">Naar 2AA</option><option value="2AB" selected>'
+        $page | Should -Match '<select name="klas:1AC"[^>]*><option value="" selected>Verlaat de school</option>'
+        $page | Should -Match '<select name="keuze:1001"[^>]*>.*?<option value="BLIJVER" selected>'
+        [regex]::Matches($page, '<details open>').Count | Should -Be 1
+
+        $date = @{ Context = $web; Kind = 'JaarOvergang'; EffectiveDate = '2027-09-01' }
+        $upload = @{ ChoicePath = @{ FileName = 'k.csv'; Bytes = [Text.Encoding]::UTF8.GetBytes("Internnummer;Klas`n1001;2AA`n1003;2AA") } }
+        { Add-WebPlan @date -Choice @{ '7777' = 'ONZEKER' } } | Should -Throw '*7777*'
+        { Add-WebPlan @date -ClassDecision @{ '1AA' = '3ZZ' } } | Should -Throw '*ongeldig*'
+        $entry = $web.Plans[(Add-WebPlan @date -Upload $upload -Choice @{ '1001' = 'BLIJVER'; '1002' = 'ONZEKER'; '1004' = '' } -ClassDecision @{ '1AA' = '2AB'; '1AC' = '' })]
+        $of = @{}
+        foreach ($p in $entry.Plan.Promotions) { $of[$p.InternalNumber] = "$($p.Status):$($p.ToClass)" }
+        $of['1001'] | Should -Be 'Repeated:1AA'
+        $of['1002'] | Should -Be 'Pending:'
+        $of['1003'] | Should -Be 'Promoted:2AA'
+        $of['1004'] | Should -Be 'Promoted:2AB'
+        $entry.Plan.Leavers | Should -BeNullOrEmpty
+
+        Invoke-Approved $entry.Id | Out-Null
+        (Get-StateStudent -Database $db -InternalNumber 1002).Status | Should -Be 'Active'
+        $overview = Get-WebOverview -Context $web
+        $overview.Promotable | Should -BeNullOrEmpty
+        $overview.Pending.InternalNumber | Should -Be '1002'
+        $page = ConvertTo-WebPromotionPage -Token $web.Token -Overview $overview
+        $page | Should -Match 'Alle leerlingen zijn al verwerkt voor 2027-2028, behalve wie hierboven staat'
+        $page | Should -Match '<option value="UITSCHRIJVEN">Verlaat de school</option>'
+        Invoke-Approved (Add-WebStudentPlan -Context $web -Action Choice -Choice @{ '1002' = 'UITSCHRIJVEN' }) | Out-Null
+        (Get-StateStudent -Database $db -InternalNumber 1002).Status | Should -Be 'Left'
+    }
+
+    It 'wie er na de jaarovergang bijkomt, staat op de pagina met een waarschuwing' {
+        (Get-Content $configPath -Raw) -replace "'1AB' = '2AB'", "'1AB' = '2AB'; '1AC' = '2AB'" | Set-Content $configPath
+        Invoke-Approved (Add-WebPlan -Context $web -Kind JaarOvergang -EffectiveDate '2027-09-01') | Out-Null
+        Invoke-Approved (Add-WebStudentPlan -Context $web -Action Add -Form @{ InternalNumber = '5005'; FirstName = 'Nieuw'; LastName = 'Kind'; ClassCode = '1AB'; BirthDate = '' }) | Out-Null
+        $overview = Get-WebOverview -Context $web
+        $overview.Promotable.Students.InternalNumber | Should -Be '5005'
+        ConvertTo-WebPromotionPage -Token $web.Token -Overview $overview | Should -Match 'kwamen erbij na de jaarovergang naar 2027-2028'
     }
 
     It 'samenvatting van een jaarovergang telt leerlingen, geen acties' {

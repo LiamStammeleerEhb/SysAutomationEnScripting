@@ -35,6 +35,7 @@ function Get-PendingPromotion {
             LastName       = $s.LastName
             ClassCode      = $s.ClassCode
             SchoolYear     = $p.SchoolYear
+            FinalYear      = Test-FinalYear -Config $Config -ClassCode $s.ClassCode
             Targets        = [string[]]@(Get-ClassTarget -Config $Config -ClassCode $s.ClassCode)
         }
     }

@@ -81,6 +81,7 @@ Describe 'Webinterface' -Tag 'Mock' {
         $response = Send-Form '/jaarovergang' @{
             token = $token; EffectiveDate = '2027-09-01'
             ChoicePath = Get-Item "$root/examples/keuzes.csv"; RepeaterPath = Get-Item "$root/examples/blijvers.csv"
+            'klas:2AA' = 'BLIJVER'; 'keuze:9004' = '3AA'
         }
         $response.Content | Should -Match 'nog niet beslist'
         $path = Get-PlanPath $response
@@ -89,6 +90,8 @@ Describe 'Webinterface' -Tag 'Mock' {
         (Get-MockUser 9001).Class | Should -Be '2AB'
         (Get-MockUser 9001).ClassHistory[-1].officialDate | Should -Be '2027-09-01'
         (Get-MockUser 9003).Class | Should -Be '1AB'
+        (Get-MockUser 9004).Class | Should -Be '3AA'
+        (Get-MockUser 9005).Class | Should -Be '2AA'   # hele klas blijft, 9004 is de uitzondering
         (Invoke-WebRequest "$base/jaarovergang").Content | Should -Match 'Bram Janssens'
     }
 

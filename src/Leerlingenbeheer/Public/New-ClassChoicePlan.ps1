@@ -9,7 +9,7 @@ function New-ClassChoicePlan {
     .PARAMETER Config
         Schoolconfig met ClassProgression.
     .PARAMETER Choice
-        Keuzes (Import-ClassChoiceList). Enkel voor leerlingen uit Get-PendingPromotion; wie ontbreekt, blijft wachten.
+        Beslissingen (Import-ClassChoiceList; ook BLIJVER, en UITSCHRIJVEN voor laatstejaars). Enkel voor leerlingen uit Get-PendingPromotion; wie ontbreekt, blijft wachten.
     .PARAMETER Repeater
         Internnummers van wachtenden die blijven zitten: ze houden hun klas en wachten niet meer.
     .EXAMPLE
@@ -46,7 +46,7 @@ function New-ClassChoicePlan {
 
     $schoolYear = $pending[$ids[0]].SchoolYear   # alle wachtenden horen bij hetzelfde (laatste) schooljaar
     $promotions = @(Get-PromotedStudent -Database $Database -Config $Config -SchoolYear $schoolYear -Choice $Choice -Repeater $Repeater -InternalNumber $ids)
-    $plan = New-SyncPlan -Student @($promotions.Student) -InternalNumber $ids -Database $Database -Provider $Provider -Config $Config `
+    $plan = New-SyncPlan -Student @($promotions | Where-Object Student | ForEach-Object Student) -InternalNumber $ids -Database $Database -Provider $Provider -Config $Config `
         -Kind JaarOvergang -EffectiveDate ([datetime]::new([int]$schoolYear.Substring(0, 4), 9, 1)) -Promotion $promotions -WarningAction SilentlyContinue
     $plan.Warnings = @(Get-ManualChangeWarning) + $plan.Warnings
     foreach ($w in $plan.Warnings) { Write-Warning $w }

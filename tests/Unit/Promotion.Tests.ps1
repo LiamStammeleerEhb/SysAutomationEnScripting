@@ -109,7 +109,32 @@ Describe 'Get-PromotedStudent' {
         (Get-ById $r 1004).Student.ClassCode | Should -Be '6AD'
     }
 
+    It 'ONZEKER blijft actief in de klas en schuift nooit vanzelf door, ook niet bij één doel of een laatste jaar' {
+        function New-Choice($Id, $Class) { [pscustomobject]@{ PSTypeName = 'Leerlingenbeheer.ClassChoice'; InternalNumber = "$Id"; ClassCode = $Class } }
+        $r = Get-PromotedStudent -Database $db -Config $config -SchoolYear 2027-2028 -Choice (New-Choice 1001 'ONZEKER'), (New-Choice 1004 'ONZEKER'), (New-Choice 1005 'BLIJVER')
+        (Get-ById $r 1001).Status | Should -Be 'Pending'
+        (Get-ById $r 1001).Student.ClassCode | Should -Be '1A'
+        (Get-ById $r 1004).Status | Should -Be 'Pending'
+        (Get-ById $r 1004).Student.ClassCode | Should -Be '6AD'
+        (Get-ById $r 1005).Status | Should -Be 'Repeated'
+        Save-TestPromotion $db $r | Out-Null
+
+        $pending = @{}
+        foreach ($p in Get-PendingPromotion -Database $db -Config $config) { $pending[$p.InternalNumber] = $p }
+        $pending.Keys | Sort-Object | Should -Be @('1001', '1002', '1003', '1004')
+        $pending['1004'].FinalYear | Should -BeTrue
+        $pending['1001'].FinalYear | Should -BeFalse
+
+        $again = Get-PromotedStudent -Database $db -Config $config -SchoolYear 2027-2028
+        (Get-ById $again 1001).Status | Should -Be 'Pending'
+        (Get-ById $again 1004).Status | Should -Be 'Pending'
+        $later = Get-PromotedStudent -Database $db -Config $config -SchoolYear 2027-2028 -Choice (New-Choice 1001 '2A'), (New-Choice 1004 'UITSCHRIJVEN')
+        (Get-ById $later 1001).Student.ClassCode | Should -Be '2A'
+        (Get-ById $later 1004).Status | Should -Be 'Graduated'
+    }
+
     It 'faalt bij <Naam>' -ForEach @(
+        @{ Naam = 'uitschrijven buiten een laatste jaar'; Id = '1001'; Klas = 'UITSCHRIJVEN'; Fout = '*enkel in een laatste jaar*' }
         @{ Naam = 'een ongeldige keuze'; Id = '1002'; Klas = '6AD'; Fout = '*ongeldig*5HA of 5AD*' }
         @{ Naam = 'een keuze voor een laatste jaar'; Id = '1004'; Klas = '7AD'; Fout = '*laatste jaar*' }
         @{ Naam = 'een keuze naast het enige doel'; Id = '1001'; Klas = '2B'; Fout = '*ongeldig*' }

@@ -9,7 +9,7 @@ function Get-PromotedStudent {
     .PARAMETER SchoolYear
         Schooljaar waarnaar doorgeschoven wordt (bv. 2027-2028). Wie al doorgeschoven is voor dit jaar, wordt niet opnieuw doorgeschoven.
     .PARAMETER Choice
-        Keuzes per leerling (Import-ClassChoiceList) voor klassen met meerdere doelen.
+        Beslissing per leerling (Import-ClassChoiceList): een klas, BLIJVER, ONZEKER (blijft wachten) of UITSCHRIJVEN (enkel laatstejaars).
     .PARAMETER Repeater
         Internnummers van blijvers: ze houden hun huidige klas.
     .PARAMETER InternalNumber
@@ -50,9 +50,12 @@ function Get-PromotedStudent {
     $done = @{}
     foreach ($p in Get-StatePromotion -Database $Database -SchoolYear $SchoolYear) { $done[$p.InternalNumber] = $p }
     $choiceOf = @{}
-    foreach ($c in $Choice) { $choiceOf[$c.InternalNumber] = $c.ClassCode }
     $repeaters = [Collections.Generic.HashSet[string]]::new()
     foreach ($r in $Repeater) { if ("$r".Trim()) { [void]$repeaters.Add("$r".Trim()) } }
+
+    foreach ($c in $Choice) {
+        if ($c.ClassCode -eq 'BLIJVER') { [void]$repeaters.Add($c.InternalNumber) } else { $choiceOf[$c.InternalNumber] = $c.ClassCode }
+    }
 
     $students = @(Get-StateStudent -Database $Database -Status Active | Where-Object { -not $InternalNumber -or $_.InternalNumber -in $InternalNumber })
     $activeIds = [Collections.Generic.HashSet[string]]::new([string[]]@($students | Select-Object -ExpandProperty InternalNumber))
@@ -99,17 +102,18 @@ function Get-PromotedStudent {
             Add-Promotion $s $s.ClassCode $s.ClassCode 'Repeated' $s.ClassCode
             continue
         }
-        # Klas gewijzigd terwijl de leerling wachtte: al in een doelklas = klaar, anders nooit vanzelf doorschuiven.
-        if ($previous -and $s.ClassCode -ne $previous.FromClass) {
-            if ($s.ClassCode -in @(Get-ClassTarget -Config $Config -ClassCode $previous.FromClass)) {
+        # Wie wachtte, schuift nooit vanzelf door: enkel met een beslissing, of als de klas intussen al een doelklas is.
+        if ($previous) {
+            if ($s.ClassCode -ne $previous.FromClass -and $s.ClassCode -in @(Get-ClassTarget -Config $Config -ClassCode $previous.FromClass)) {
                 if ($chosen -and $chosen -ne $s.ClassCode) { Write-Warning "Keuze $chosen voor '$id' genegeerd: zit al in $($s.ClassCode)." }
                 Add-Promotion $s $previous.FromClass $s.ClassCode 'AlreadyDone' $s.ClassCode
                 continue
             }
-            if (-not $chosen) {
-                Add-Promotion $s $previous.FromClass $null 'Pending' $s.ClassCode
-                continue
-            }
+            if (-not $chosen) { $chosen = 'ONZEKER' }
+        }
+        if ($chosen -eq 'ONZEKER') {
+            Add-Promotion $s $(if ($previous) { $previous.FromClass } else { $s.ClassCode }) $null 'Pending' $s.ClassCode
+            continue
         }
         if (-not $progression.ContainsKey($s.ClassCode)) {
             $unmapped[$s.ClassCode] = 1 + [int]$unmapped[$s.ClassCode]
@@ -118,8 +122,11 @@ function Get-PromotedStudent {
 
         $targets = @(Get-ClassTarget -Config $Config -ClassCode $s.ClassCode)
         if (-not $targets) {
-            if ($chosen) { $errors.Add("Keuze $chosen voor '$id': $($s.ClassCode) is een laatste jaar.") }
+            if ($chosen -and $chosen -ne 'UITSCHRIJVEN') { $errors.Add("Keuze $chosen voor '$id': $($s.ClassCode) is een laatste jaar.") }
             Add-Promotion $s $s.ClassCode $null 'Graduated' $null
+        }
+        elseif ($chosen -eq 'UITSCHRIJVEN') {
+            $errors.Add("Keuze UITSCHRIJVEN voor '$id' kan enkel in een laatste jaar; $($s.ClassCode) gaat naar $($targets -join ' of ').")
         }
         elseif ($chosen) {
             if ($chosen -notin $targets) { $errors.Add("Keuze $chosen voor '$id' ongeldig: $($s.ClassCode) gaat naar $($targets -join ' of ').") }

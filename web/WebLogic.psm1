@@ -127,6 +127,10 @@ function Add-WebPlan {
         Maakt een plan uit de uploads. Geeft het plan-ID terug.
     .PARAMETER Upload
         Hashtable: InputPath, RepeaterPath, ChoicePath (argumenten van Import-SyncInput) -> @{ FileName; Bytes }.
+    .PARAMETER Choice
+        Jaarovergang: internnummer -> beslissing (klas, BLIJVER, ONZEKER, UITSCHRIJVEN); leeg = zoals de klas.
+    .PARAMETER ClassDecision
+        Jaarovergang: klascode -> beslissing voor de hele klas; leeg = volgens de configuratie.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -134,7 +138,9 @@ function Add-WebPlan {
         [Parameter(Mandatory)] [hashtable]$Context,
         [Parameter(Mandatory)] [ValidateSet('Import', 'JaarOvergang')] [string]$Kind,
         [hashtable]$Upload = @{},
-        [Nullable[datetime]]$EffectiveDate
+        [Nullable[datetime]]$EffectiveDate,
+        [hashtable]$Choice = @{},
+        [hashtable]$ClassDecision = @{}
     )
 
     $files = @{}
@@ -151,6 +157,17 @@ function Add-WebPlan {
             $names[$files[$field]] = $file.FileName
             $inputArgs[$field] = $files[$field]
         }
+        $choices = @(ConvertTo-WebChoice -Choice $Choice)
+        if ($choices) {
+            # Nooit stil negeren: een beslissing die niet aankomt, zou iemand toch doorschuiven.
+            $active = @(Get-StateStudent -Database $Context.DatabasePath -Status Active | ForEach-Object InternalNumber)
+            $unknown = @($choices.InternalNumber | Where-Object { $_ -notin $active })
+            if ($unknown) { throw "Geen actieve leerling: $($unknown -join ', '). Open de pagina opnieuw." }
+            $inputArgs.Choice = $choices
+        }
+        $classes = @{}
+        foreach ($class in $ClassDecision.Keys) { if ($ClassDecision[$class]) { $classes[$class] = "$($ClassDecision[$class])" } }
+        if ($classes.Count) { $inputArgs.ClassDecision = $classes }
         if ($Kind -eq 'Import' -and -not $files['InputPath']) { throw 'Kies een leerlingenlijst.' }
 
         $returnUrl = if ($Kind -eq 'Import') { '/import' } else { '/jaarovergang' }
@@ -174,6 +191,45 @@ function Add-WebPlan {
     }
 }
 
+function ConvertTo-WebChoice {
+    <# .SYNOPSIS Ingevulde beslissingen uit een formulier (internnummer -> waarde) als ClassChoice-objecten. #>
+    param([hashtable]$Choice)
+    foreach ($id in $Choice.Keys) {
+        if ($Choice[$id]) { [pscustomobject]@{ PSTypeName = 'Leerlingenbeheer.ClassChoice'; InternalNumber = "$id"; ClassCode = "$($Choice[$id])" } }
+    }
+}
+
+function Get-WebDecision {
+    <# .SYNOPSIS Velden van een formulier die met $Prefix beginnen, zonder dat voorvoegsel. #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param([Parameter(Mandatory)] $Form, [Parameter(Mandatory)] [string]$Prefix)
+    $result = @{}
+    foreach ($key in @($Form.Keys)) { if ("$key".StartsWith($Prefix)) { $result["$key".Substring($Prefix.Length)] = "$($Form[$key])" } }
+    $result
+}
+
+function Get-WebPromotionGroup {
+    <# .SYNOPSIS Per klas wie voor dit schooljaar nog niet verwerkt is en ook niet wacht, met de geldige doelen. #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [hashtable]$Context, [Parameter(Mandatory)] [hashtable]$Config, [Parameter(Mandatory)] [string]$SchoolYear)
+
+    $known = [Collections.Generic.HashSet[string]]::new([string[]]@(Get-StatePromotion -Database $Context.DatabasePath -SchoolYear $SchoolYear | ForEach-Object InternalNumber))
+    $progression = $Config['ClassProgression']
+    foreach ($g in Get-StateStudent -Database $Context.DatabasePath -Status Active | Where-Object { -not $known.Contains($_.InternalNumber) } | Group-Object ClassCode | Sort-Object Name) {
+        $targets = [string[]]@($progression[$g.Name] | Where-Object { $_ } | ForEach-Object { $_.Trim().ToUpperInvariant() })
+        $mapped = $progression.ContainsKey($g.Name)
+        @{
+            ClassCode = $g.Name
+            Targets   = $targets
+            Mapped    = $mapped
+            FinalYear = $mapped -and -not $targets
+            Late      = $known.Count -gt 0
+            Students  = @($g.Group | Sort-Object LastName, FirstName, InternalNumber)
+        }
+    }
+}
+
 function ConvertTo-WebUploadMessage {
     <# .SYNOPSIS Vervangt tijdelijke paden door de bestandsnaam die de gebruiker kent. #>
     [OutputType([string])]
@@ -189,7 +245,7 @@ function Add-WebStudentPlan {
     .PARAMETER Form
         Velden van het formulier bij Add: InternalNumber, FirstName, LastName, ClassCode, BirthDate (yyyy-MM-dd of leeg).
     .PARAMETER Choice
-        Internnummer -> klas bij Choice; '=blijver' = blijft zitten, leeg = nog niet beslist (blijft wachten).
+        Internnummer -> klas, BLIJVER of UITSCHRIJVEN bij Choice; leeg = nog niet beslist (blijft wachten).
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -217,12 +273,9 @@ function Add-WebStudentPlan {
             'Leave' { New-StudentPlan @common -InternalNumber $request.InternalNumber -Leave }
             'Add' { New-StudentPlan @common -Student (ConvertTo-WebStudent -Form $request.Form) }
             'Choice' {
-                $choices = @(foreach ($id in $request.Choice.Keys) {
-                        if ($request.Choice[$id] -and $request.Choice[$id] -ne '=blijver') { [pscustomobject]@{ PSTypeName = 'Leerlingenbeheer.ClassChoice'; InternalNumber = "$id"; ClassCode = "$($request.Choice[$id])" } }
-                    })
-                $repeaters = @($request.Choice.Keys | Where-Object { $request.Choice[$_] -eq '=blijver' })
-                if (-not $choices -and -not $repeaters) { throw 'Beslis voor minstens één leerling: een klas of blijft zitten.' }
-                New-ClassChoicePlan @common -Choice $choices -Repeater $repeaters
+                $choices = @(ConvertTo-WebChoice -Choice $request.Choice)
+                if (-not $choices) { throw 'Beslis voor minstens één leerling.' }
+                New-ClassChoicePlan @common -Choice $choices
             }
         }
         @{ Plan = $plan; Warnings = @() }
@@ -480,6 +533,8 @@ function Get-WebOverview {
     $all = @(Get-StudentOverview -Database $db -Provider $web.Platforms)
     $students = @($all | Where-Object Status -EQ 'Active')
     $deviations = @($all | ForEach-Object { $_.Accounts } | Where-Object { $_ -and $_.Deviation })
+    $date = Get-NextEffectiveDate -Database $db -Config $(if ($config) { $config } else { @{} })
+    $hasMapping = [bool]($config -and $config['ClassProgression'])
 
     @{
         SchoolName     = if ($config) { $config.SchoolName } else { 'Leerlingenbeheer' }
@@ -490,11 +545,13 @@ function Get-WebOverview {
         DeviatingCount = @($all | Where-Object Deviates).Count
         Deviations     = @($deviations | Group-Object Provider, Deviation | Sort-Object Name | ForEach-Object { @{ Provider = $_.Group[0].Provider; Deviation = $_.Group[0].Deviation; Count = $_.Count } })
         Runs           = @(Get-StateRun -Database $db -Last 5)
-        EffectiveDate  = Get-NextEffectiveDate -Database $db -Config $(if ($config) { $config } else { @{} })
-        HasMapping     = [bool]($config -and $config['ClassProgression'])
+        EffectiveDate  = $date
+        HasMapping     = $hasMapping
+        SchoolYear     = Get-SchoolYear $date
+        Promotable     = @(if ($hasMapping) { Get-WebPromotionGroup -Context $Context -Config $config -SchoolYear (Get-SchoolYear $date) })
         Pending        = @(Get-WebPending -Context $Context -Config $config)
     }
 }
 
-Export-ModuleMember -Function Initialize-WebContext, Test-WebHost, Test-WebToken, Save-WebUpload, Add-WebPlan, Add-WebStudentPlan, Get-WebPlanProblem,
+Export-ModuleMember -Function Initialize-WebContext, Get-WebDecision, Test-WebHost, Test-WebToken, Save-WebUpload, Add-WebPlan, Add-WebStudentPlan, Get-WebPlanProblem,
 Approve-WebPlan, Invoke-WebPlan, Get-WebCurrentRun, Get-WebOverview, Get-WebStudentList, Get-WebStudent, Get-WebStudentName, Get-WebConfig, Get-WebClass

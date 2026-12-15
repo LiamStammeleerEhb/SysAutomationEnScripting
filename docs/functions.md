@@ -186,7 +186,7 @@ Export-StateSnapshot -Database $db -Path ./out/rollback.csv -ColumnMap $config.C
 ```
 
 ### Import-ClassChoiceList
-`-Path [-ColumnMap]`. Leest een keuzelijst (CSV, `;` of `,`) met internnummer en klas (standaardaliassen of `ColumnMap`), voor klassen met meerdere doelen. Klascode genormaliseerd zoals `New-Student`. Lege regels genegeerd; regel met enkel internnummer of enkel klas, ontbrekende kolom of internnummer met twee verschillende klassen = exception.
+`-Path [-ColumnMap]`. Leest een keuzelijst (CSV, `;` of `,`) met internnummer en klas (standaardaliassen of `ColumnMap`), voor klassen met meerdere doelen. In de kolom klas mag ook `BLIJVER`, `ONZEKER` of `UITSCHRIJVEN` (laatstejaars) staan. Klascode genormaliseerd zoals `New-Student`. Lege regels genegeerd; regel met enkel internnummer of enkel klas, ontbrekende kolom of internnummer met twee verschillende klassen = exception.
 ```powershell
 $keuzes = Import-ClassChoiceList ./in/keuzes.csv -ColumnMap $config.ColumnMap
 ```
@@ -200,15 +200,16 @@ $keuzes = Import-ClassChoiceList ./in/keuzes.csv -ColumnMap $config.ColumnMap
 | Situatie | `Status` | `Student.ClassCode` |
 |---|---|---|
 | al verwerkt voor dit schooljaar (niet `Pending`) | `AlreadyDone` | huidige klas |
-| blijver | `Repeated` | huidige klas (groep blijft) |
+| blijver (`-Repeater` of keuze `BLIJVER`) | `Repeated` | huidige klas (groep blijft) |
+| keuze `ONZEKER`, of wachtte al en nog geen keuze | `Pending` | huidige klas (blijft actief; schuift nooit vanzelf door) |
 | één doel | `Promoted` | doel |
 | meerdere doelen + geldige keuze (ook bij één doel mag de keuze dat doel zijn) | `Promoted` | keuze |
 | meerdere doelen, geen keuze | `Pending` | huidige klas (blijft actief) |
-| `$null` (laatste jaar) | `Graduated` | — (`Student = $null` → uitgeschreven) |
+| `$null` (laatste jaar; keuze `UITSCHRIJVEN` mag) | `Graduated` | — (`Student = $null` → uitgeschreven) |
 
 - Schooljaar vóór het laatst geregistreerde = exception. Een later schooljaar vóór 1 juni van het eindjaar van het laatst geregistreerde = waarschuwing met aantallen (opnieuw doorgeschoven, uitgeschreven, nog wachtend).
 - Wijzigde de klas van een wachtende intussen: in een doelklas = `AlreadyDone`, in een andere klas = blijft `Pending` tot er een expliciete keuze is.
-- Fouten (samen in één exception): klas niet in de mapping (met aantallen), keuze die geen doel is, keuze voor een laatste jaar. Geen `ClassProgression` = exception.
+- Fouten (samen in één exception): klas niet in de mapping (met aantallen), keuze die geen doel is, klas als keuze voor een laatste jaar, `UITSCHRIJVEN` buiten een laatste jaar. Geen `ClassProgression` = exception.
 - Waarschuwing en genegeerd: keuze of blijver zonder actieve leerling, keuze voor een blijver of al verwerkte leerling.
 - Groep wordt leeg na doorschuiven (mapping is per klas; geen provider gebruikt de groep).
 
@@ -268,9 +269,9 @@ Get-SyncReport -Database $db | Format-Table Provider, Succeeded, Failed, Skipped
 | `GET /leerling?nummer=` | detail: toestand per platform, laatste fout, formulieren, geschiedenis |
 | `POST /leerling` | `actie` = `klas`, `uitschrijven` of `keuze` → plan voor die leerling |
 | `GET/POST /leerlingen/toevoegen` | één leerling toevoegen of opnieuw inschrijven → plan |
-| `POST /jaarovergang/keuzes` | beslissingen (`keuze:<internnummer>`: klas, `=blijver`, of leeg = nog niet beslist) van wachtenden → plan |
+| `POST /jaarovergang/keuzes` | beslissingen (`keuze:<internnummer>`: klas, `BLIJVER`, `UITSCHRIJVEN`, of leeg = nog niet beslist) van wachtenden → plan |
 | `GET/POST /import` | lijst opladen (.csv/.xlsx) → plan |
-| `GET/POST /jaarovergang` | ingangsdatum, keuze- en blijverslijst (.csv) → plan; wie op een klaskeuze wacht |
+| `GET/POST /jaarovergang` | ingangsdatum, beslissing per klas (`klas:<klascode>`) en per leerling (`keuze:<internnummer>`), keuze- en blijverslijst (.csv) → plan; wie nog niet beslist is. Voorrang: leerling, lijst, klas |
 | `GET /plan/<id>` | plan, voortgang of rapport, naargelang de status |
 | `POST /plan/<id>` | goedkeuren; uitvoering in een Pode-taak op de achtergrond |
 | `GET /runs`, `GET /runs/<run-id>` | laatste 100 runs; rapport, fouten en alle acties |

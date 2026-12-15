@@ -18,6 +18,10 @@ function Import-SyncInput {
         CSV met blijvers; wordt samengevoegd met -Repeater.
     .PARAMETER ChoicePath
         CSV met klaskeuzes (enkel JaarOvergang zonder -InputPath).
+    .PARAMETER Choice
+        Beslissingen per leerling als objecten (zoals uit Import-ClassChoiceList); gaan voor op -ChoicePath en -RepeaterPath.
+    .PARAMETER ClassDecision
+        Beslissing per klas (klascode -> klas, BLIJVER, ONZEKER of UITSCHRIJVEN) voor wie in die klas zelf geen beslissing heeft en nog niet verwerkt is.
     .EXAMPLE
         $in = Import-SyncInput -Config $config -Database $db -InputPath ./in/lijst.csv
         $planArgs = $in.PlanArguments
@@ -43,11 +47,17 @@ function Import-SyncInput {
 
         [string]$RepeaterPath,
 
-        [string]$ChoicePath
+        [string]$ChoicePath,
+
+        [PSTypeName('Leerlingenbeheer.ClassChoice')]
+        [object[]]$Choice = @(),
+
+        [hashtable]$ClassDecision = @{}
     )
 
     if (-not $InputPath -and $Kind -ne 'JaarOvergang') { throw '-InputPath is verplicht (behalve bij -JaarOvergang).' }
     if ($ChoicePath -and ($InputPath -or $Kind -ne 'JaarOvergang')) { throw '-ChoicePath enkel bij -JaarOvergang zonder -InputPath.' }
+    if (($Choice -or $ClassDecision.Count) -and ($InputPath -or $Kind -ne 'JaarOvergang')) { throw '-Choice en -ClassDecision enkel bij -JaarOvergang zonder -InputPath.' }
     if ($Kind -eq 'JaarOvergang' -and -not $EffectiveDate) { throw 'Jaarovergang vereist -EffectiveDate.' }
 
     if ($RepeaterPath) { $Repeater = @($Repeater) + @(Import-RepeaterList -Path $RepeaterPath -ColumnMap $Config.ColumnMap) }
@@ -68,8 +78,19 @@ function Import-SyncInput {
     }
     else {
         # Doorschuiven via de klasmapping; blijvers zitten in de promoties, niet meer via -Repeater op het plan.
-        $choices = if ($ChoicePath) { @(Import-ClassChoiceList -Path $ChoicePath -ColumnMap $Config.ColumnMap) } else { @() }
-        $promotions = @(Get-PromotedStudent -Database $Database -Config $Config -SchoolYear (Get-SchoolYear $EffectiveDate) -Choice $choices -Repeater $Repeater)
+        # Voorrang: eigen beslissing, dan de lijsten, dan de beslissing voor de hele klas.
+        $schoolYear = Get-SchoolYear $EffectiveDate
+        $chosenIds = @($Choice | ForEach-Object InternalNumber)
+        $Repeater = @($Repeater | Where-Object { $_ -notin $chosenIds })
+        $choices = @($Choice)
+        if ($ChoicePath) { $choices += @(Import-ClassChoiceList -Path $ChoicePath -ColumnMap $Config.ColumnMap | Where-Object { $_.InternalNumber -notin $chosenIds }) }
+        if ($ClassDecision.Count) {
+            $decided = [Collections.Generic.HashSet[string]]::new([string[]]@(@($choices | ForEach-Object InternalNumber) + $Repeater + @(Get-StatePromotion -Database $Database -SchoolYear $schoolYear | ForEach-Object InternalNumber)))
+            $choices += @(Get-StateStudent -Database $Database -Status Active | Where-Object { $ClassDecision[$_.ClassCode] -and -not $decided.Contains($_.InternalNumber) } | ForEach-Object {
+                    [pscustomobject]@{ PSTypeName = 'Leerlingenbeheer.ClassChoice'; InternalNumber = $_.InternalNumber; ClassCode = $ClassDecision[$_.ClassCode] }
+                })
+        }
+        $promotions = @(Get-PromotedStudent -Database $Database -Config $Config -SchoolYear $schoolYear -Choice $choices -Repeater $Repeater)
         if (-not $promotions) { throw 'Geen actieve leerlingen in de state.' }
         $students = @($promotions | Where-Object Student | Select-Object -ExpandProperty Student)
         $Repeater = @()

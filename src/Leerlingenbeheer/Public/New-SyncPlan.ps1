@@ -167,7 +167,7 @@ function New-SyncPlan {
 
     if ($Kind -eq 'JaarOvergang') {
         # Klassen eerst voorzien (idempotent), enkel bij providers die het ondersteunen.
-        $classes = $Student.ClassCode | Where-Object { $_ } | Sort-Object -Unique
+        $classes = $Student | ForEach-Object ClassCode | Where-Object { $_ } | Sort-Object -Unique
         foreach ($p in $Provider | Where-Object EnsureClass) {
             foreach ($c in $classes) { Add-PlanItem $p.Name 'EnsureClass' $null $null $c 'Klas voorzien' $null }
         }

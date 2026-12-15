@@ -86,6 +86,7 @@ docker compose run --rm pwsh -File ./scripts/Sync-Students.ps1 -JaarOvergang -Ef
 ```
 - Klas met één doel: automatisch. Laatste jaar (`$null`): uitgeschreven.
 - Klas met meerdere doelen (bv. `'4HA' = @('5HA','5AD')`): de keuze per leerling komt uit een ingevulde CSV (`Internnummer;Klas`, `-ChoicePath`). Wie nog geen keuze heeft, blijft voorlopig in zijn klas en actief. De preview meldt hoeveel leerlingen per klas nog wachten.
+- In de kolom `Klas` mag ook `BLIJVER`, `ONZEKER` (blijft actief in de huidige klas tot je beslist, ook bij één vervolgklas of een laatste jaar) of `UITSCHRIJVEN` (enkel laatstejaars) staan.
 - Draai later opnieuw met de aangevulde keuzelijst: wie al doorgeschoven is, schuift niet opnieuw door (tabel `promotions`). Wie nog wacht: `Get-StatePromotion -Database $db -Status Pending`.
 - Een klas zonder mapping of een keuze die geen geldig doel is, stopt de run (exitcode 2).
 
@@ -113,6 +114,7 @@ Dezelfde import en jaarovergang in de browser: lijst opladen, plan met waarschuw
 
 **Leerlingen:** zoeken op naam, nummer of gebruikersnaam, filteren op klas en status. Per leerling: toestand per platform, of die afwijkt van de gewenste toestand, de laatste fout en de geschiedenis. Van daaruit kan je:
 - de klas wijzigen, uitschrijven of een leerling toevoegen (een uitgeschreven leerling wordt geheractiveerd);
+- bij de **Jaarovergang** per klas beslissen en daaronder uitzonderingen per leerling aanduiden (gaat door, blijft zitten, nog niet beslist, verlaat de school);
 - beslissen voor wie wacht, per leerling of in bulk bij **Jaarovergang**: een klas, **Blijft zitten**, of **Nog niet beslist** (blijft wachten, komt niet in het plan).
 
 Elke wijziging gaat via een plan dat je goedkeurt en raakt enkel die leerling(en). **Pas ook de lijst in WISA aan:** de volgende import draait een manuele wijziging anders terug. Het overzicht telt apart hoeveel leerlingen op een platform afwijken, bijvoorbeeld na een mislukte actie. Om die opnieuw te proberen: kies op de detailpagina de huidige klas.

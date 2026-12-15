@@ -168,6 +168,16 @@ Describe 'Leerlingen' {
             { New-ClassChoicePlan @args1 } | Should -Throw '*minstens één*'
         }
 
+        It 'laatstejaars die nog niet beslist was: uitschrijven raakt enkel die leerling' {
+            InModuleScope Leerlingenbeheer -Parameters @{ db = $db } { Set-StateStudent -Database $db -Student (New-Student -InternalNumber 1004 -FirstName Elif -LastName Yilmaz -ClassCode 6HA) }
+            $plan = New-ClassChoicePlan @args1 -Choice (New-Choice 1004 'UITSCHRIJVEN')
+            $plan.Leavers.InternalNumber | Should -Be '1004'
+            ($plan.Items | Where-Object InternalNumber).InternalNumber | Select-Object -Unique | Should -Be '1004'
+            Invoke-TestPlan $plan | Out-Null
+            (Get-StateStudent -Database $db -InternalNumber 1004).Status | Should -Be 'Left'
+            (Get-PendingPromotion -Database $db -Config $config).InternalNumber | Should -Be '1003'
+        }
+
         It 'weigert een tweede keer' {
             Invoke-TestPlan (New-ClassChoicePlan @args1 -Choice (New-Choice 1003 '5AD')) | Out-Null
             { New-ClassChoicePlan @args1 -Choice (New-Choice 1003 '5HA') } | Should -Throw '*wacht niet*'

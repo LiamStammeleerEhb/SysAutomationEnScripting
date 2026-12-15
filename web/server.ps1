@@ -112,22 +112,24 @@ Start-PodeServer -Threads 1 -Browse:$Browse {
 
     Add-PodeRoute -Method Post -Path '/jaarovergang' -ContentType 'application/octet-stream' -ScriptBlock {
         $web = Get-PodeState -Name 'web'
+        $choice = Get-WebDecision -Form $WebEvent.WebForm -Prefix 'keuze:'
+        $class = Get-WebDecision -Form $WebEvent.WebForm -Prefix 'klas:'
+        $effective = "$($WebEvent.WebForm['EffectiveDate'])"
         try {
             $date = [datetime]::MinValue
-            if (-not [datetime]::TryParseExact("$($WebEvent.WebForm['EffectiveDate'])", 'yyyy-MM-dd', [cultureinfo]::InvariantCulture, 'None', [ref]$date)) {
+            if (-not [datetime]::TryParseExact($effective, 'yyyy-MM-dd', [cultureinfo]::InvariantCulture, 'None', [ref]$date)) {
                 throw 'Geef een geldige ingangsdatum.'
             }
             $upload = @{ ChoicePath = $WebEvent.WebUpload['ChoicePath']; RepeaterPath = $WebEvent.WebUpload['RepeaterPath'] }
-            $id = Add-WebPlan -Context $web -Kind JaarOvergang -Upload $upload -EffectiveDate $date
+            $id = Add-WebPlan -Context $web -Kind JaarOvergang -Upload $upload -EffectiveDate $date -Choice $choice -ClassDecision $class
             Move-PodeResponseUrl -Url "/plan/$id"
         }
-        catch { Write-PodeHtmlResponse -StatusCode 400 -Value (ConvertTo-WebPromotionPage -Token $web.Token -Overview (Get-WebOverview -Context $web) -Exception $_.Exception) }
+        catch { Write-PodeHtmlResponse -StatusCode 400 -Value (ConvertTo-WebPromotionPage -Token $web.Token -Overview (Get-WebOverview -Context $web) -Exception $_.Exception -Choice $choice -ClassDecision $class -EffectiveDate $effective) }
     }
 
     Add-PodeRoute -Method Post -Path '/jaarovergang/keuzes' -ScriptBlock {
         $web = Get-PodeState -Name 'web'
-        $choice = @{}
-        foreach ($key in @($WebEvent.Data.Keys)) { if ("$key".StartsWith('keuze:')) { $choice["$key".Substring(6)] = "$($WebEvent.Data[$key])" } }
+        $choice = Get-WebDecision -Form $WebEvent.Data -Prefix 'keuze:'
         try {
             $id = Add-WebStudentPlan -Context $web -Action Choice -Choice $choice -ReturnUrl '/jaarovergang'
             Move-PodeResponseUrl -Url "/plan/$id"

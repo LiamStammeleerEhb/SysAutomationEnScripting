@@ -157,7 +157,7 @@ function ConvertTo-WebOverviewPage {
     ConvertTo-WebLayout -Title 'Overzicht' -Active '/' -Body @(
         "<p class=`"muted`">$(ConvertTo-WebText $Overview.SchoolName)</p>"
         if ($Overview.ConfigError) { "<div class=`"error`" role=`"alert`"><strong class=`"bad`">Configuratie niet bruikbaar.</strong> $(ConvertTo-WebText $Overview.ConfigError)</div>" }
-        if ($Overview.Pending) { "<p class=`"notice`">$($Overview.Pending.Count) leerling(en) wachten nog op een klaskeuze. <a href=`"/jaarovergang`">Bekijk wie</a></p>" }
+        if ($Overview.Pending) { "<p class=`"notice`">$($Overview.Pending.Count) leerling(en) zijn nog niet beslist voor de jaarovergang. <a href=`"/jaarovergang`">Bekijk wie</a></p>" }
         '<p class="muted">Actieve leerlingen is de gewenste toestand (laatste lijst en wijzigingen). Een mislukte actie staat bij de afwijkingen.</p>'
         '<div class="grid"><section><h2>Actieve leerlingen</h2><div class="card">'
         "<p class=`"number`">$($Overview.StudentCount)</p>"
@@ -199,43 +199,87 @@ function ConvertTo-WebImportPage {
 }
 
 function ConvertTo-WebChoiceSelect {
-    <# .SYNOPSIS Beslissing voor een wachtende leerling: nog niet beslist (leeg), blijft zitten, of een geldig doel. #>
+    <# .SYNOPSIS Beslissing voor een wachtende leerling: nog niet beslist (leeg), een geldig doel, blijft zitten of (laatstejaars) uitschrijven. #>
     [OutputType([string])]
     param([Parameter(Mandatory)] $Pending, [AllowNull()] [string]$Selected, [string]$Id)
-    ConvertTo-WebSelect -Name "keuze:$($Pending.InternalNumber)" -Id $Id -Label "Beslissing voor $($Pending.FirstName) $($Pending.LastName)" `
-        -Selected $Selected -Option (@(@('', 'Nog niet beslist'), @('=blijver', "Blijft zitten in $($Pending.ClassCode)")) + @($Pending.Targets | Where-Object { $_ }))
+    $options = @(, @('', 'Nog niet beslist')) + @($Pending.Targets | Where-Object { $_ } | ForEach-Object { , @($_, "Naar $_") }) + @(, @('BLIJVER', "Blijft zitten in $($Pending.ClassCode)"))
+    if ($Pending.FinalYear) { $options += , @('UITSCHRIJVEN', 'Verlaat de school') }
+    ConvertTo-WebSelect -Name "keuze:$($Pending.InternalNumber)" -Id $Id -Label "Beslissing voor $($Pending.FirstName) $($Pending.LastName)" -Selected $Selected -Option $options
+}
+
+function ConvertTo-WebPromotionGroup {
+    <# .SYNOPSIS Eén klas bij de jaarovergang: een beslissing voor de hele klas en daaronder de uitzonderingen per leerling. #>
+    [OutputType([string])]
+    param([Parameter(Mandatory)] [hashtable]$Group, [hashtable]$Choice = @{}, [hashtable]$ClassDecision = @{})
+
+    $class = $Group.ClassCode
+    $targets = @($Group.Targets | Where-Object { $_ } | ForEach-Object { , @($_, "Naar $_") })
+    $stay = @(@('BLIJVER', "Blijft zitten in $class"), @('ONZEKER', 'Nog niet beslist'))
+    # Lege waarde = wat er zonder ingreep gebeurt.
+    if ($Group.FinalYear) { $default = 'Verlaat de school'; $forClass = $stay; $forStudent = @(, @('UITSCHRIJVEN', 'Verlaat de school')) + $stay }
+    elseif (-not $Group.Mapped) { $default = 'Kies (klas staat niet in de configuratie)'; $forClass = $stay; $forStudent = $stay }
+    elseif ($targets.Count -eq 1) { $default = "Naar $($Group.Targets[0])"; $forClass = $stay; $forStudent = $targets + $stay }
+    else { $default = 'Nog niet beslist'; $forClass = $targets + @(, $stay[0]); $forStudent = $targets + $stay }
+
+    $count = @($Group.Students).Count
+    $exceptions = @($Group.Students | Where-Object { $Choice[$_.InternalNumber] }).Count
+    "<div class=`"class-row`"><div class=`"class-head`"><strong>$(ConvertTo-WebText $class)</strong> <span class=`"muted`">$count leerling$(if ($count -ne 1) { 'en' })</span>"
+    ConvertTo-WebSelect -Name "klas:$class" -Label "Hele klas $class" -Selected $ClassDecision[$class] -Option (@(, @('', $default)) + $forClass)
+    "</div><details$(if ($exceptions) { ' open' })><summary>Uitzonderingen per leerling</summary>"
+    ConvertTo-WebTable -Head 'Naam', 'Internnummer', 'Beslissing' -Row @(foreach ($s in $Group.Students) {
+            , @((ConvertTo-WebStudentLink $s.InternalNumber "$($s.FirstName) $($s.LastName)"), $s.InternalNumber, @{ Html = (ConvertTo-WebSelect -Name "keuze:$($s.InternalNumber)" `
+                            -Label "Beslissing voor $($s.FirstName) $($s.LastName)" -Selected $Choice[$s.InternalNumber] -Option (@(, @('', 'Zoals de klas')) + $forStudent)) })
+        })
+    '</details></div>'
 }
 
 function ConvertTo-WebPromotionPage {
-    <# .SYNOPSIS Formulier voor de jaarovergang en wie nog op een klaskeuze wacht. #>
+    <# .SYNOPSIS Formulier voor de jaarovergang met een beslissing per klas en leerling, en wie nog niet beslist is. #>
     [CmdletBinding()]
     [OutputType([string])]
-    param([Parameter(Mandatory)] [string]$Token, [Parameter(Mandatory)] [hashtable]$Overview, [Exception]$Exception, [hashtable]$Choice = @{})
+    param(
+        [Parameter(Mandatory)] [string]$Token,
+        [Parameter(Mandatory)] [hashtable]$Overview,
+        [Exception]$Exception,
+        [hashtable]$Choice = @{},
+        [hashtable]$ClassDecision = @{},
+        [string]$EffectiveDate
+    )
 
+    if (-not $EffectiveDate) { $EffectiveDate = $Overview.EffectiveDate.ToString('yyyy-MM-dd') }
+    $year = ConvertTo-WebText $Overview.SchoolYear
     ConvertTo-WebLayout -Title 'Jaarovergang' -Active '/jaarovergang' -Body @(
-        '<p>Schuift alle actieve leerlingen door volgens de klassen in de configuratie (<code>ClassProgression</code>). Je krijgt eerst een plan te zien.</p>'
+        '<p>Beslis wie doorgaat, blijft zitten of vertrekt. Je krijgt eerst een plan te zien.</p>'
         ConvertTo-WebErrorBox $Exception
         if (-not $Overview.HasMapping) { '<p class="notice">In de configuratie staat nog geen <code>ClassProgression</code>.</p>' }
-        '<form class="card" method="post" action="/jaarovergang" enctype="multipart/form-data">'
-        ConvertTo-WebTokenField $Token
-        "<label for=`"date`">Ingangsdatum</label><input type=`"date`" id=`"date`" name=`"EffectiveDate`" value=`"$($Overview.EffectiveDate.ToString('yyyy-MM-dd'))`" required>"
-        '<p class="muted">Bepaalt ook het schooljaar. AD kent geen ingangsdatum en voert alles meteen uit.</p>'
-        if ($Overview.Pending) { "<p class=`"muted`">Voorgesteld: de start van $(ConvertTo-WebText $Overview.Pending[0].SchoolYear), want voor dat schooljaar wachten nog leerlingen op een klaskeuze.</p>" }
-        '<label for="choices">Keuzelijst (optioneel)</label><input type="file" id="choices" name="ChoicePath" accept=".csv">'
-        '<p class="muted">CSV met Internnummer en Klas, voor klassen die splitsen.</p>'
-        '<label for="repeaters">Blijverslijst (optioneel)</label><input type="file" id="repeaters" name="RepeaterPath" accept=".csv">'
-        '<p class="muted">CSV met Internnummer. Blijvers houden hun klas.</p>'
-        '<button>Plan maken</button></form>'
-        '<h2>Wacht nog op een klaskeuze</h2>'
         if ($Overview.Pending) {
-            "<p>Voor schooljaar $(ConvertTo-WebText $Overview.Pending[0].SchoolYear). Kies per leerling een klas of <strong>Blijft zitten</strong>. Wie op <strong>Nog niet beslist</strong> staat, komt niet in het plan: die blijft actief in de huidige klas en je beslist later.</p>"
+            "<h2>Nog niet beslist ($(@($Overview.Pending).Count))</h2>"
+            "<p>Voor schooljaar $(ConvertTo-WebText $Overview.Pending[0].SchoolYear). Wie op <strong>Nog niet beslist</strong> blijft staan, komt niet in het plan: die blijft actief in de huidige klas en je beslist later.</p>"
             "<form method=`"post`" action=`"/jaarovergang/keuzes`">$(ConvertTo-WebTokenField $Token)"
             ConvertTo-WebTable -Head 'Naam', 'Huidige klas', 'Beslissing', 'Internnummer' -Row @(foreach ($p in $Overview.Pending) {
                     , @((ConvertTo-WebStudentLink $p.InternalNumber "$($p.FirstName) $($p.LastName)"), $p.ClassCode, @{ Html = (ConvertTo-WebChoiceSelect $p $Choice[$p.InternalNumber]) }, $p.InternalNumber)
                 })
             '<button>Plan maken voor wie beslist is</button></form>'
+            '<h2>Jaarovergang voor alle klassen</h2>'
         }
-        else { '<p>Niemand. Na een uitgevoerde jaarovergang staan hier de leerlingen zonder keuze.</p>' }
+        '<form class="card" method="post" action="/jaarovergang" enctype="multipart/form-data">'
+        ConvertTo-WebTokenField $Token
+        "<label for=`"date`">Ingangsdatum</label><input type=`"date`" id=`"date`" name=`"EffectiveDate`" value=`"$(ConvertTo-WebText $EffectiveDate)`" required>"
+        '<p class="muted">Bepaalt ook het schooljaar. AD kent geen ingangsdatum en voert alles meteen uit.</p>'
+        if ($Overview.Pending) { "<p class=`"muted`">Voorgesteld: de start van $(ConvertTo-WebText $Overview.Pending[0].SchoolYear), want voor dat schooljaar zijn nog leerlingen niet beslist.</p>" }
+        if ($Overview.Promotable) {
+            '<h3 class="class-title">Beslissing per klas</h3>'
+            '<p class="muted">Kies voor de hele klas en duid daaronder enkel de uitzonderingen aan. Wie <strong>Nog niet beslist</strong> is, blijft actief in de huidige klas tot je later beslist.</p>'
+            if ($Overview.Promotable[0].Late) { "<p class=`"notice`">Deze leerlingen kwamen erbij na de jaarovergang naar $year. Zitten ze al in hun klas voor $year, kies dan <strong>Blijft zitten</strong>, anders schuiven ze door.</p>" }
+            foreach ($g in $Overview.Promotable) { ConvertTo-WebPromotionGroup -Group $g -Choice $Choice -ClassDecision $ClassDecision }
+        }
+        elseif ($Overview.HasMapping -and $Overview.StudentCount) { "<p>Alle leerlingen zijn al verwerkt voor $year$(if ($Overview.Pending) { ', behalve wie hierboven staat' }).</p>" }
+        '<details class="class-row"><summary>Beslissingen uit een CSV-bestand</summary>'
+        '<label for="choices">Keuzelijst</label><input type="file" id="choices" name="ChoicePath" accept=".csv">'
+        '<p class="muted">Kolommen Internnummer en Klas. In Klas mag ook <code>BLIJVER</code>, <code>ONZEKER</code> of <code>UITSCHRIJVEN</code> (laatstejaars) staan.</p>'
+        '<label for="repeaters">Blijverslijst</label><input type="file" id="repeaters" name="RepeaterPath" accept=".csv">'
+        '<p class="muted">Kolom Internnummer. Wat je hierboven per leerling kiest, gaat voor op de lijsten; de lijsten gaan voor op de keuze per klas.</p></details>'
+        '<button>Plan maken</button></form>'
     )
 }
 
@@ -473,7 +517,7 @@ function ConvertTo-WebStudentPage {
         ConvertTo-WebErrorBox $Exception
         "<dl class=`"card`"><div><dt>Internnummer</dt><dd>$(ConvertTo-WebText $s.InternalNumber)</dd></div><div><dt>$(if ($isActive) { 'Gewenste klas' } else { 'Laatste klas' })</dt><dd>$(ConvertTo-WebText $s.ClassCode)</dd></div><div><dt>Status</dt><dd>$(Get-WebLabel $script:StudentLabel $s.Status)</dd></div><div><dt>Geboortedatum</dt><dd>$(if ($s.BirthDate) { $s.BirthDate.ToString('dd/MM/yyyy', [cultureinfo]::InvariantCulture) } else { 'Onbekend' })</dd></div></dl>"
         ConvertTo-WebList -Class 'notice' -Title 'Wijkt af van de gewenste toestand' -Item $deviations
-        if ($Detail.Pending) { "<p class=`"notice`">Wacht op een klaskeuze voor schooljaar $(ConvertTo-WebText $Detail.Pending.SchoolYear).</p>" }
+        if ($Detail.Pending) { "<p class=`"notice`">Nog niet beslist voor schooljaar $(ConvertTo-WebText $Detail.Pending.SchoolYear).</p>" }
         '<h2>Platformen</h2>'
         if ($s.Accounts) {
             ConvertTo-WebTable -Head 'Platform', 'Account', 'Gebruikersnaam', 'Klas op platform', 'Laatste wijziging' -Row @(foreach ($a in $s.Accounts) {
@@ -491,7 +535,7 @@ function ConvertTo-WebStudentPage {
         '<p>Je krijgt eerst een plan te zien, enkel voor deze leerling. <strong>Pas ook de leerlingenlijst (WISA) aan</strong>, anders draait de volgende import de wijziging terug.</p>'
         '<div class="grid">'
         if ($Detail.Pending) {
-            "<form class=`"card`" method=`"post`" action=`"/leerling`"><h3>Klaskeuze $(ConvertTo-WebText $Detail.Pending.SchoolYear)</h3>$hidden<input type=`"hidden`" name=`"actie`" value=`"keuze`">"
+            "<form class=`"card`" method=`"post`" action=`"/leerling`"><h3>Beslissing $(ConvertTo-WebText $Detail.Pending.SchoolYear)</h3>$hidden<input type=`"hidden`" name=`"actie`" value=`"keuze`">"
             "<label for=`"keuze`">Beslissing</label>$(ConvertTo-WebChoiceSelect $Detail.Pending -Id 'keuze')"
             '<div><button>Plan maken</button></div></form>'
         }
