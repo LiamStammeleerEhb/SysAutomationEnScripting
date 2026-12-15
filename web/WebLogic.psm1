@@ -189,7 +189,7 @@ function Add-WebStudentPlan {
     .PARAMETER Form
         Velden van het formulier bij Add: InternalNumber, FirstName, LastName, ClassCode, BirthDate (yyyy-MM-dd of leeg).
     .PARAMETER Choice
-        Internnummer -> klas bij Choice; een lege klas = blijft wachten.
+        Internnummer -> klas bij Choice; '=blijver' = blijft zitten, leeg = nog niet beslist (blijft wachten).
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -218,10 +218,11 @@ function Add-WebStudentPlan {
             'Add' { New-StudentPlan @common -Student (ConvertTo-WebStudent -Form $request.Form) }
             'Choice' {
                 $choices = @(foreach ($id in $request.Choice.Keys) {
-                        if ($request.Choice[$id]) { [pscustomobject]@{ PSTypeName = 'Leerlingenbeheer.ClassChoice'; InternalNumber = "$id"; ClassCode = "$($request.Choice[$id])" } }
+                        if ($request.Choice[$id] -and $request.Choice[$id] -ne '=blijver') { [pscustomobject]@{ PSTypeName = 'Leerlingenbeheer.ClassChoice'; InternalNumber = "$id"; ClassCode = "$($request.Choice[$id])" } }
                     })
-                if (-not $choices) { throw 'Kies voor minstens één leerling een klas.' }
-                New-ClassChoicePlan @common -Choice $choices
+                $repeaters = @($request.Choice.Keys | Where-Object { $request.Choice[$_] -eq '=blijver' })
+                if (-not $choices -and -not $repeaters) { throw 'Beslis voor minstens één leerling: een klas of blijft zitten.' }
+                New-ClassChoicePlan @common -Choice $choices -Repeater $repeaters
             }
         }
         @{ Plan = $plan; Warnings = @() }

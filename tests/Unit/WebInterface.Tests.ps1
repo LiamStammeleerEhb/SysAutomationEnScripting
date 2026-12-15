@@ -289,7 +289,7 @@ Describe 'Webinterface: leerlingen' {
         $entry.Plan.Items.InternalNumber | Should -Be '1001'
         $page = ConvertTo-WebPlanPage -Entry $entry -Token $web.Token
         $page | Should -Match 'WISA'
-        $page | Should -Match 'Goedkeuren en 1 actie'
+        $page | Should -Match 'Goedkeuren en uitvoeren'
         Invoke-Approved $entry.Id | Out-Null
         $script:fake.Context.Calls | Should -Be 'MoveClass:1001:1AB'
         $entry.RollbackPath | Should -BeNullOrEmpty
@@ -335,7 +335,7 @@ Describe 'Webinterface: leerlingen' {
         $overview.Pending.InternalNumber | Should -Be @('1003', '1001')
         $overview.EffectiveDate | Should -Be ([datetime]'2027-09-01')
         $page = ConvertTo-WebPromotionPage -Token $web.Token -Overview $overview
-        $page | Should -Match '<select name="keuze:1001"[^>]*><option value="" selected>Blijft wachten</option><option value="2AA">2AA</option><option value="2AB">2AB</option></select>'
+        $page | Should -Match '<select name="keuze:1001"[^>]*><option value="" selected>Nog niet beslist</option><option value="=blijver">Blijft zitten in 1AA</option><option value="2AA">2AA</option><option value="2AB">2AB</option></select>'
         $page | Should -Not -Match 'keuze:1002'
 
         { Add-WebStudentPlan -Context $web -Action Choice -Choice @{ '1001' = ''; '1003' = '' } } | Should -Throw '*minstens één*'
@@ -349,6 +349,47 @@ Describe 'Webinterface: leerlingen' {
         (Get-WebOverview -Context $web).Pending.InternalNumber | Should -Be '1003'
         ConvertTo-WebStudentPage -Detail (Get-WebStudent -Context $web -InternalNumber 1003) -Token $web.Token | Should -Match 'Wacht op een klaskeuze voor schooljaar 2027-2028'
         ConvertTo-WebStudentPage -Detail (Get-WebStudent -Context $web -InternalNumber 1002) -Token $web.Token | Should -Match 'Klas wijzigen: 1AC naar 2AB'
+    }
+
+    It 'blijft zitten: houdt de klas, wacht niet meer en schuift later niet door; de rest blijft wachten' {
+        (Get-Content $configPath -Raw) -replace "'1AB' = '2AB'", "'1AB' = '2AB'; '1AC' = '2AB'" | Set-Content $configPath
+        Invoke-Approved (Add-WebPlan -Context $web -Kind JaarOvergang -EffectiveDate '2027-09-01') | Out-Null
+        $script:fake.Context.Calls.Clear()
+        { Add-WebStudentPlan -Context $web -Action Choice -Choice @{ '1002' = '=blijver' } } | Should -Throw "*'1002' wacht niet*"
+
+        $entry = Invoke-Approved (Add-WebStudentPlan -Context $web -Action Choice -Choice @{ '1001' = '=blijver'; '1003' = '' } -ReturnUrl '/jaarovergang')
+        $entry.Status | Should -Be 'Done'
+        $script:fake.Context.Calls | Should -Not -Match 'MoveClass|DisableAccount'
+        (Get-StateStudent -Database $db -InternalNumber 1001).ClassCode | Should -Be '1AA'
+        (Get-StatePromotion -Database $db -Status Repeated).InternalNumber | Should -Be '1001'
+        (Get-WebOverview -Context $web).Pending.InternalNumber | Should -Be '1003'
+
+        $again = $web.Plans[(Add-WebPlan -Context $web -Kind JaarOvergang -EffectiveDate '2027-09-01')].Plan
+        $again.Items | Where-Object InternalNumber -EQ '1001' | Should -BeNullOrEmpty
+    }
+
+    It 'samenvatting van een jaarovergang telt leerlingen, geen acties' {
+        (Get-Content $configPath -Raw) -replace "'1AB' = '2AB'", "'1AB' = '2AB'; '1AC' = `$null" | Set-Content $configPath
+        $upload = @{ RepeaterPath = @{ FileName = 'b.csv'; Bytes = [Text.Encoding]::UTF8.GetBytes("Internnummer`n1003") } }
+        $entry = $web.Plans[(Add-WebPlan -Context $web -Kind JaarOvergang -EffectiveDate '2027-09-01' -Upload $upload)]
+        $summary = @(Get-WebPlanSummary -Plan $entry.Plan)
+        $summary[0..2] | Should -Be @('1 leerling blijft zitten', '1 leerling verlaat de school', '1 leerling is nog niet beslist en blijft voorlopig in de huidige klas')
+        $summary[3] | Should -Match 'was al uitgeschreven'   # eerder mislukte uitschrijving uit de opstelling
+        $page = ConvertTo-WebPlanPage -Entry $entry -Token $web.Token
+        $page | Should -Match '<h2>Samenvatting</h2><ul class="summary"><li>1 leerling blijft zitten</li>'
+        $page | Should -Match '<button>Goedkeuren en uitvoeren</button>'
+    }
+
+    It 'samenvatting: enkelvoud en meervoud, één keer per leerling over alle platformen' {
+        $item = { param($Provider, $Operation, $Id, $Reason) [pscustomobject]@{ Provider = $Provider; Operation = $Operation; InternalNumber = $Id; Reason = $Reason } }
+        $plan = @{ Promotions = @(); Repeaters = @(); Leavers = @(@{ InternalNumber = '9'; Status = 'Active' }, @{ InternalNumber = '8'; Status = 'Left' }); Items = @(
+                & $item AD EnsureClass $null 'x'; & $item AD MoveClass 1 'x'; & $item SS MoveClass 1 'x'; & $item AD MoveClass 2 'x'
+                & $item AD Create 3 'Nieuw account'; & $item SS Create 3 'Nieuw account'; & $item AD Create 4 'Heractivatie') }
+        $lines = @(Get-WebPlanSummary -Plan $plan)
+        $lines[0..3] | Should -Be @('2 leerlingen veranderen van klas', '1 leerling verlaat de school', '1 leerling krijgt een nieuw account', '1 leerling krijgt het oude account terug')
+        $lines[4] | Should -Match '^1 leerling was al uitgeschreven'
+        $plan.Promotions = @(@{ InternalNumber = 1; Status = 'Promoted' }, @{ InternalNumber = 2; Status = 'AlreadyDone' })
+        @(Get-WebPlanSummary -Plan $plan)[0, 1] | Should -Be @('1 leerling gaat door naar een volgende klas', '1 leerling krijgt een klaswijziging die eerder niet lukte')
     }
 
     It 'codeert namen, zoekterm en internnummer' {
@@ -406,7 +447,7 @@ Describe 'Webinterface: pagina''s' {
     It 'planpagina: knop enkel als het plan nog uitgevoerd mag worden' {
         $entry = $web.Plans[(Add-ImportPlan)]
         $page = ConvertTo-WebPlanPage -Entry $entry -Token $web.Token
-        $page | Should -Match 'Goedkeuren en 1 actie'
+        $page | Should -Match 'Goedkeuren en uitvoeren'
         $page | Should -Match $web.Token
         ConvertTo-WebPlanPage -Entry $entry -Token $web.Token -Problem 'verouderd' | Should -Not -Match '<button'
     }

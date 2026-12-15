@@ -113,7 +113,7 @@ Dezelfde import en jaarovergang in de browser: lijst opladen, plan met waarschuw
 
 **Leerlingen:** zoeken op naam, nummer of gebruikersnaam, filteren op klas en status. Per leerling: toestand per platform, of die afwijkt van de gewenste toestand, de laatste fout en de geschiedenis. Van daaruit kan je:
 - de klas wijzigen, uitschrijven of een leerling toevoegen (een uitgeschreven leerling wordt geheractiveerd);
-- een klas kiezen voor wie wacht, per leerling of in bulk bij **Jaarovergang** (leeg = blijft wachten).
+- beslissen voor wie wacht, per leerling of in bulk bij **Jaarovergang**: een klas, **Blijft zitten**, of **Nog niet beslist** (blijft wachten, komt niet in het plan).
 
 Elke wijziging gaat via een plan dat je goedkeurt en raakt enkel die leerling(en). **Pas ook de lijst in WISA aan:** de volgende import draait een manuele wijziging anders terug. Het overzicht telt apart hoeveel leerlingen op een platform afwijken, bijvoorbeeld na een mislukte actie. Om die opnieuw te proberen: kies op de detailpagina de huidige klas.
 

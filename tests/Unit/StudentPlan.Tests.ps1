@@ -31,7 +31,7 @@ Describe 'Leerlingen' {
         $b.Context.FailOn = @()
         $a.Context.Calls.Clear(); $b.Context.Calls.Clear()
         $args1 = @{ Database = $db; Provider = @($a, $b); Config = $config; WarningAction = 'SilentlyContinue' }
-        function Get-OtherState { (Get-StateStudent -Database $db; Get-StateAccount -Database $db) | Where-Object InternalNumber -NE '1001' | ConvertTo-Json }
+        function Get-OtherState { @(Get-StateStudent -Database $db; Get-StateAccount -Database $db) | Where-Object InternalNumber -NE '1001' | ConvertTo-Json }
     }
 
     Context 'Plan voor één leerling' {
@@ -154,6 +154,18 @@ Describe 'Leerlingen' {
             @{ Naam = 'een klas die geen doel is'; Id = '1003'; Klas = '6HA'; Fout = '*ongeldig*5HA of 5AD*' }
         ) {
             { New-ClassChoicePlan @args1 -Choice (New-Choice 1004 '5HA'), (New-Choice $Id $Klas) } | Should -Throw $Fout
+        }
+
+        It 'blijver: telt als statewijziging, ook zonder platformactie, en wacht daarna niet meer' {
+            $a.PSObject.Properties.Remove('EnsureClass')
+            $plan = New-ClassChoicePlan -Database $db -Provider $a -Config $config -Repeater 1003 -WarningAction SilentlyContinue
+            $plan.Items | Should -BeNullOrEmpty
+            $plan.StateChanges | Should -Be 1
+            $plan.Promotions.Status | Should -Be 'Repeated'
+            $plan | Invoke-SyncPlan -Database $db -Provider $a | Out-Null
+            (Get-PendingPromotion -Database $db -Config $config).InternalNumber | Should -Be '1004'
+            { New-ClassChoicePlan @args1 -Repeater 1003 } | Should -Throw "*'1003' wacht niet*"
+            { New-ClassChoicePlan @args1 } | Should -Throw '*minstens één*'
         }
 
         It 'weigert een tweede keer' {

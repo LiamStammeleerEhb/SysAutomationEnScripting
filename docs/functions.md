@@ -14,7 +14,7 @@ In PowerShell: `Get-Help about_Leerlingenbeheer` (flow, `src/Leerlingenbeheer/en
 
 **`Leerlingenbeheer.Run`**: `RunId`, `Kind`, `Preview`, `Status` (`Running`/`Succeeded`/`PartiallyFailed`/`Failed`), `StartedAt`, `FinishedAt`, `Succeeded`/`Failed`/`Skipped` (tellingen), `Audit`.
 
-**`Leerlingenbeheer.SyncPlan`**: `CreatedAt`, `Kind` (`Import`/`JaarOvergang`/`Manual`), `EffectiveDate` (of `$null`), `Providers` (namen), `Students` (lijst, eerste bij dubbel internnummer), `Leavers` (uit te schrijven, uit state), `Items` (PlanItems), `StateChanges` (aantal leerlingen dat nieuw is of van klas/status wijzigt, ook zonder actie op een platform), `Scoped` (plan met `-InternalNumber`), `Repeaters`, `Promotions` (uit `-Promotion`), `Warnings` (drift, dubbels, toekomstige ingangsdatum, massale uitschrijving, verdwenen klas, onbekende klas, blijvers, openstaande klaskeuzes).
+**`Leerlingenbeheer.SyncPlan`**: `CreatedAt`, `Kind` (`Import`/`JaarOvergang`/`Manual`), `EffectiveDate` (of `$null`), `Providers` (namen), `Students` (lijst, eerste bij dubbel internnummer), `Leavers` (uit te schrijven, uit state), `Items` (PlanItems), `StateChanges` (aantal leerlingen dat nieuw is of van klas/status wijzigt, plus nieuwe blijvers; ook zonder actie op een platform), `Scoped` (plan met `-InternalNumber`), `Repeaters`, `Promotions` (uit `-Promotion`), `Warnings` (drift, dubbels, toekomstige ingangsdatum, massale uitschrijving, verdwenen klas, onbekende klas, blijvers, openstaande klaskeuzes).
 
 **`Leerlingenbeheer.Repeater`**: `InternalNumber`, `CurrentClass` (state, of `$null`), `ListedClass` (lijst, of `$null`), `Status` (`Kept`/`KeptNotListed`/`NotInState`).
 
@@ -152,7 +152,7 @@ New-StudentPlan -Database $db -Provider $providers -Config $config -InternalNumb
 ```
 
 ### New-ClassChoicePlan
-`-Database -Provider[] -Config -Choice[]`. Plan (`Kind = JaarOvergang`) dat enkel de opgegeven keuzes verwerkt. Schooljaar en ingangsdatum komen van de wachtende registratie. Een keuze voor wie niet wacht of een ongeldig doel = exception voor het geheel.
+`-Database -Provider[] -Config [-Choice[]] [-Repeater[]]` (minstens één van beide). Plan (`Kind = JaarOvergang`) dat enkel de opgegeven beslissingen verwerkt: een klas, of blijven zitten (`-Repeater`). Wie ontbreekt, blijft wachten. Schooljaar en ingangsdatum komen van de wachtende registratie. Een keuze voor wie niet wacht of een ongeldig doel = exception voor het geheel.
 ```powershell
 New-ClassChoicePlan -Database $db -Provider $providers -Config $config -Choice (Import-ClassChoiceList ./in/keuzes.csv)
 ```
@@ -268,7 +268,7 @@ Get-SyncReport -Database $db | Format-Table Provider, Succeeded, Failed, Skipped
 | `GET /leerling?nummer=` | detail: toestand per platform, laatste fout, formulieren, geschiedenis |
 | `POST /leerling` | `actie` = `klas`, `uitschrijven` of `keuze` → plan voor die leerling |
 | `GET/POST /leerlingen/toevoegen` | één leerling toevoegen of opnieuw inschrijven → plan |
-| `POST /jaarovergang/keuzes` | klaskeuzes (`keuze:<internnummer>`) van wachtenden → plan |
+| `POST /jaarovergang/keuzes` | beslissingen (`keuze:<internnummer>`: klas, `=blijver`, of leeg = nog niet beslist) van wachtenden → plan |
 | `GET/POST /import` | lijst opladen (.csv/.xlsx) → plan |
 | `GET/POST /jaarovergang` | ingangsdatum, keuze- en blijverslijst (.csv) → plan; wie op een klaskeuze wacht |
 | `GET /plan/<id>` | plan, voortgang of rapport, naargelang de status |

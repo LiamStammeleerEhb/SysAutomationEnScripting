@@ -97,7 +97,9 @@ function New-SyncPlan {
     $stateStudents = @(Get-StateStudent -Database $Database)
     $stateById = @{}
     foreach ($s in $stateStudents) { $stateById[$s.InternalNumber] = $s }
-    $stateChanges = 0   # leerlingen die nieuw zijn of van klas of status wijzigen, ook zonder actie op een platform
+    # Leerlingen die nieuw zijn of van klas of status wijzigen, ook zonder actie op een platform.
+    # Een nieuwe blijver houdt zijn klas, maar de beslissing moet wel bewaard worden.
+    $stateChanges = @($Promotion | Where-Object Status -EQ 'Repeated').Count
 
     $items = [Collections.Generic.List[object]]::new()
     $warnings = [Collections.Generic.List[string]]::new()

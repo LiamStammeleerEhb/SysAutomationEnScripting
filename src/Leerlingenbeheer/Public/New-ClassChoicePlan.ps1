@@ -1,7 +1,7 @@
 function New-ClassChoicePlan {
     <#
     .SYNOPSIS
-        Plan (Kind JaarOvergang) dat enkel de klaskeuzes van wachtende leerlingen verwerkt, voor het schooljaar waarin ze wachten. Wijzigt niets. Zie docs/functions.md.
+        Plan (Kind JaarOvergang) dat enkel de beslissingen (klas of blijven zitten) voor wachtende leerlingen verwerkt, voor het schooljaar waarin ze wachten. Wijzigt niets. Zie docs/functions.md.
     .PARAMETER Database
         Pad naar de state-database.
     .PARAMETER Provider
@@ -10,6 +10,8 @@ function New-ClassChoicePlan {
         Schoolconfig met ClassProgression.
     .PARAMETER Choice
         Keuzes (Import-ClassChoiceList). Enkel voor leerlingen uit Get-PendingPromotion; wie ontbreekt, blijft wachten.
+    .PARAMETER Repeater
+        Internnummers van wachtenden die blijven zitten: ze houden hun klas en wachten niet meer.
     .EXAMPLE
         New-ClassChoicePlan -Database $db -Provider $providers -Config $config -Choice (Import-ClassChoiceList ./in/keuzes.csv)
     #>
@@ -28,19 +30,22 @@ function New-ClassChoicePlan {
         [Parameter(Mandatory)]
         [hashtable]$Config,
 
-        [Parameter(Mandatory)]
         [PSTypeName('Leerlingenbeheer.ClassChoice')]
-        [object[]]$Choice
+        [object[]]$Choice = @(),
+
+        [string[]]$Repeater = @()
     )
 
     $pending = @{}
     foreach ($p in Get-PendingPromotion -Database $Database -Config $Config) { $pending[$p.InternalNumber] = $p }
-    $unknown = @($Choice.InternalNumber | Where-Object { -not $pending.ContainsKey($_) })
+    $Repeater = @($Repeater | Where-Object { "$_".Trim() } | ForEach-Object { "$_".Trim() })
+    $ids = [string[]]@(@($Choice | ForEach-Object { $_.InternalNumber }) + $Repeater | Sort-Object -Unique)
+    if (-not $ids) { throw 'Geef minstens één klaskeuze (-Choice) of blijver (-Repeater).' }
+    $unknown = @($ids | Where-Object { -not $pending.ContainsKey($_) })
     if ($unknown) { throw "$(($unknown | ForEach-Object { "'$_'" }) -join ', ') wacht niet (meer) op een klaskeuze." }
 
-    $ids = [string[]]@($Choice.InternalNumber | Sort-Object -Unique)
     $schoolYear = $pending[$ids[0]].SchoolYear   # alle wachtenden horen bij hetzelfde (laatste) schooljaar
-    $promotions = @(Get-PromotedStudent -Database $Database -Config $Config -SchoolYear $schoolYear -Choice $Choice -InternalNumber $ids)
+    $promotions = @(Get-PromotedStudent -Database $Database -Config $Config -SchoolYear $schoolYear -Choice $Choice -Repeater $Repeater -InternalNumber $ids)
     $plan = New-SyncPlan -Student @($promotions.Student) -InternalNumber $ids -Database $Database -Provider $Provider -Config $Config `
         -Kind JaarOvergang -EffectiveDate ([datetime]::new([int]$schoolYear.Substring(0, 4), 9, 1)) -Promotion $promotions -WarningAction SilentlyContinue
     $plan.Warnings = @(Get-ManualChangeWarning) + $plan.Warnings

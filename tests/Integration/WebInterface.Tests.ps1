@@ -55,7 +55,7 @@ Describe 'Webinterface' -Tag 'Mock' {
     It 'import: plan, goedkeuren, rapport; tweede keer goedkeuren doet niets' {
         $token = Get-Token
         $response = Send-Form '/import' @{ token = $token; InputPath = Get-Item "$root/examples/leerlingen.csv" }
-        $response.Content | Should -Match 'Goedkeuren en 5 actie'
+        $response.Content | Should -Match 'Goedkeuren en uitvoeren'
         Get-MockUser 9001 | Should -BeNullOrEmpty
         $path = Get-PlanPath $response
         Invoke-WebRequest "$base$path" -Method Post -Body @{ token = $token } | Out-Null
@@ -82,7 +82,7 @@ Describe 'Webinterface' -Tag 'Mock' {
             token = $token; EffectiveDate = '2027-09-01'
             ChoicePath = Get-Item "$root/examples/keuzes.csv"; RepeaterPath = Get-Item "$root/examples/blijvers.csv"
         }
-        $response.Content | Should -Match 'Wacht op klaskeuze'
+        $response.Content | Should -Match 'nog niet beslist'
         $path = Get-PlanPath $response
         Invoke-WebRequest "$base$path" -Method Post -Body @{ token = $token } | Out-Null
         Wait-Plan $path | Should -Match 'rollback-\d{8}-\d{6}-\w{6}\.csv'
