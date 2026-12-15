@@ -256,7 +256,7 @@ Get-StateRun -Database $db -Last 1 -IncludeAudit | Select-Object -ExpandProperty
 | `DisableMethod` | `Unregister` | `Unregister` = `unregisterStudent`, `Inactive` = `setAccountStatus inactive` |
 | `ForcePasswordChange` | `$true` | `changePasswordAtNextLogin` bij `savePassword` |
 
-Mapping: `GetState` → `getAllAccountsExtended`; `NewAccount` → `saveUser` + `saveUserToClass` (+ `savePassword` als er een wachtwoord is); `DisableAccount` → zie `DisableMethod`; `MoveClass` → `saveUserToClass`. `NewAccount` is idempotent (`saveUser` = upsert); faalt de klastoewijzing, dan herstelt een nieuwe run dat.
+Mapping: `GetState` → `getAllAccountsExtended`; `NewAccount` → `saveUser` + `saveUserToClass` (+ `savePassword` als er een wachtwoord is) + `setAccountStatus active` als laatste stap (heractivatie); `DisableAccount` → zie `DisableMethod`; `MoveClass` → `saveUserToClass`. `NewAccount` is idempotent (`saveUser` = upsert); faalt de klastoewijzing, dan herstelt een nieuwe run dat.
 ```powershell
 $ss = New-SmartschoolProvider -Settings $config.Providers.Smartschool
 Invoke-ProviderOperation $ss GetState

@@ -173,6 +173,7 @@ function Invoke-MockMethod {
             $status = (& $p 'accountStatus').ToLowerInvariant()
             if (-not $script:StatusMap.ContainsKey($status)) { return '12' }
             $user.Status = $script:StatusMap[$status]
+            if ($user.Status -eq 'active') { $user.UnregisteredAt = $null }
             return '0'
         }
 

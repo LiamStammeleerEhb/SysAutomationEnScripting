@@ -1,4 +1,4 @@
-# Handoff — volgende feature: webinterface (eerst Smartschool-heractivatie fixen)
+# Handoff — volgende feature: webinterface
 
 Lees eerst `CLAUDE.md`. Daarna enkel wat hieronder nodig is (`docs/functions.md` voor signaturen).
 
@@ -10,7 +10,7 @@ Klaar en getest: config, leerlingimport + normalisatie, gebruikersnamen, provide
 **Helpfiles**: `about_Leerlingenbeheer` (`src/Leerlingenbeheer/en-US/`, Nederlandse tekst) + per geëxporteerde functie Synopsis, parameters en `.EXAMPLE`, afgedwongen door `tests/Unit/Help.Tests.ps1`.
 README afgewerkt (installatie, config, gebruik, jaarovergang, tests, beperkingen); fictieve voorbeeldlijsten in `examples/`.
 **Smartschool-testapp** (2026-12-15): mock uitgebreid met SQLite, webpagina, logboek en storingen; zie README. De stage valt na de deadline, dus geen test op de echte Smartschool vóór het indienen.
-Tests: 272 unit (waarvan 73 helptests), 13 integratie (mock) + lab-tests AD en Graph (overgeslagen zonder AD/tenant), lint clean. CI: `.github/workflows/ci.yml` (unit + integratie tegen mock, via `docker compose` met `.env.example`).
+Tests: 273 unit (waarvan 73 helptests), 15 integratie (mock) + lab-tests AD en Graph (overgeslagen zonder AD/tenant), lint clean. CI: `.github/workflows/ci.yml` (unit + integratie tegen mock, via `docker compose` met `.env.example`).
 
 Demo: `docker compose run --rm pwsh -File ./scripts/Sync-Students.ps1 -InputPath ./examples/leerlingen.csv -WhatIf`
 Jaarovergang (mapping): `... -JaarOvergang -EffectiveDate 2027-09-01 -ChoicePath ./examples/keuzes.csv -RepeaterPath ./examples/blijvers.csv -WhatIf`
@@ -29,9 +29,8 @@ Invoke-JaarOvergang -Database $db -Provider $providers -Config $config -Effectiv
 ```
 
 ## Volgende taak
-1. **Smartschool-heractivatie fixen** (zie open punten), met test tegen de testapp.
-2. Op de lab-VM: ketentest en volledig script (door gebruiker).
-3. **Webinterface** (extra 4) bovenop dezelfde cmdlets, Pode: lijst opladen, plan bekijken, goedkeuren, rapport. Eerst voorstel, met wie mag inloggen.
+1. Op de lab-VM: ketentest en volledig script (door gebruiker).
+2. **Webinterface** (extra 4) bovenop dezelfde cmdlets, Pode: lijst opladen, plan bekijken, goedkeuren, rapport. Eerst voorstel, met wie mag inloggen.
 Na de deadline: test op de echte Smartschool (begin met enkel lezen), aannames uit `docs/smartschool-api.md` afvinken.
 
 ## Valkuilen
@@ -65,7 +64,6 @@ Na de deadline: test op de echte Smartschool (begin met enkel lezen), aannames u
 - Bij ICT-coördinator: internnummer = WISA-nummer? Smartschool-aannames in `docs/smartschool-api.md`.
 - Wijziging van naam/geboortedatum wordt in state bijgewerkt maar niet naar providers gepusht (geen contractoperatie). Gebruikersnaam blijft bewust gelijk.
 - Klasmapping: `GroupCode` wordt leeg na doorschuiven. Rollback = snapshot importeren + `Undo-Promotion -RunId` (twee stappen). Een run zonder plan-items (bv. enkel `Pending`/blijvers) schrijft geen `promotions`.
-- **Bug Smartschool-heractivatie:** `NewAccount` op een uitgeschreven/inactieve leerling meldt `Succeeded`, maar het account blijft uit (bevestigd in de testapp, beide `DisableMethod`s). Voorstel: `setAccountStatus active` in `NewAccount`.
 - Ketentest `tests/Integration/ChainADSmartschool.Tests.ps1` slaagt met nagebootste AD; nog te draaien op de lab-VM. Bereikbaarheid VM → testapp (`SMARTSCHOOL_MOCK_BIND=192.168.122.1`) nog niet geprobeerd.
 - Jaarovergang in AD verplaatst meteen (geen ingangsdatum): pas eind augustus draaien. Lege klas-OU's van vorig jaar worden niet opgeruimd.
 - AD-provider bewezen op de lab-VM (`school.lab`, 2026-12-15, commit 4ff2544): aanmaken, klaswissel, uitschrijven, heractiveren en klasgroepen, 1 passed. Opnieuw draaien (PowerShell 7 op de VM): `LB_AD_STUDENTSOU`/`LB_AD_DISABLEDOU`/`LB_AD_UPNSUFFIX` zetten, OU's `1AA`/`2AA` moeten bestaan, `Invoke-Pester ./tests/Integration/ADProvider.Tests.ps1`. Volledig script (`Sync-Students.ps1`) nog niet tegen AD gedraaid.

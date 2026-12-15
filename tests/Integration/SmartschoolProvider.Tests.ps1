@@ -43,6 +43,19 @@ Describe 'Smartschool-provider tegen mock' -Tag 'Mock' {
         @((Invoke-ProviderOperation $p GetState).Output).Count | Should -Be 1
     }
 
+    It 'heractiveert een leerling na <_>' -ForEach 'Unregister', 'Inactive' {
+        $provider = New-SmartschoolProvider -Settings @{ Enabled = $true; Url = $url; DisableMethod = $_ }
+        Invoke-ProviderOperation $provider NewAccount -ArgumentList $student, 'emile.dubois', $null | Out-Null
+        Invoke-ProviderOperation $provider DisableAccount -ArgumentList '1001' | Out-Null
+        (Invoke-ProviderOperation $provider GetState).Output.Enabled | Should -BeFalse
+
+        $student.ClassCode = '2AA'
+        (Invoke-ProviderOperation $provider NewAccount -ArgumentList $student, 'emile.dubois', $password).Status | Should -Be 'Succeeded'
+        $row = (Invoke-ProviderOperation $provider GetState).Output
+        $row.Enabled | Should -BeTrue
+        $row.ClassCode | Should -Be '2AA'
+    }
+
     It 'dubbele gebruikersnaam en onbekende klas worden Failed met Smartschool-melding' {
         Invoke-ProviderOperation $p NewAccount -ArgumentList $student, 'emile.dubois', $null | Out-Null
         $other = New-Student -InternalNumber 1002 -FirstName 'E' -LastName 'D' -ClassCode '1AB'

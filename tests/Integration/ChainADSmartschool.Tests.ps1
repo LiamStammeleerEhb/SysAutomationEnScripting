@@ -63,4 +63,9 @@ Describe 'Keten: lijst naar AD en Smartschool-testapp' -Skip:$skip {
         Get-Live 990011 | Sort-Object | Should -Be @('AD:2AA/True', 'Smartschool:2AA/True')
         Get-Live 990012 | Sort-Object | Should -Be @('AD:/False', 'Smartschool:1AA/False')
     }
+
+    It 'terugkerende leerling is op beide platformen weer actief' {
+        (Invoke-List $anna, $bram).Status | Should -Be 'Succeeded'
+        Get-Live 990012 | Sort-Object | Should -Be @('AD:1AA/True', 'Smartschool:1AA/True')
+    }
 }

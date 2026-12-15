@@ -13,6 +13,7 @@ Bron: documentatie van de ICT-coördinator. Alle methodes krijgen eerst `accessc
 | `New-Account` | `saveUser(internnumber, username, passwd1..3, name, surname, …, basisrol, untis)` | basisrol voor leerling: te verifiëren |
 | | `saveUserToClass(userIdentifier, class, officialDate?)` | officiële klas |
 | | `savePassword(userIdentifier, password, accountType, changePasswordAtNextLogin)` | `PasswordMode` (extra 8) |
+| | `setAccountStatus(userIdentifier, 'active')` | laatste stap, nodig bij heractivatie |
 | `Disable-Account` | `unregisterStudent(userIdentifier, officialDate?)` | uitschrijven, niet verwijderen |
 | | `setAccountStatus(userIdentifier, accountStatus)` | stopzetten zonder uitschrijving |
 | `Move-Class` | `saveUserToClass(userIdentifier, class, officialDate)` | jaarovergang: officialDate = 1 sept |
@@ -40,7 +41,7 @@ Accesscode = `$env:SMARTSCHOOL_ACCESSCODE`. Onbekende methode → SOAP-fault. Wa
 | `saveUserToClass` | enkel klassen (type K), niet groepen | gedrag bij groep |
 | `setAccountStatus` | `active/inactive/administrative` (+ NL-varianten) | toegelaten waarden |
 | `unregisterStudent` | status `unregistered`, klas blijft | effect op klas en account |
-| Heractiveren | `saveUser`/`saveUserToClass` laten de status ongemoeid: een uitgeschreven of inactieve leerling blijft dat | zet de echte API de leerling opnieuw actief? |
+| Heractiveren | `saveUser`/`saveUserToClass` laten de status ongemoeid: de provider roept daarom `setAccountStatus active` op, ook na `unregisterStudent` | volstaat dat bij de echte API om een uitgeschreven leerling opnieuw in te schrijven? |
 | Wachtwoordbeleid | min. 8 tekens | echt beleid |
 
 ## Volledige lijst (signatuur zonder accesscode)

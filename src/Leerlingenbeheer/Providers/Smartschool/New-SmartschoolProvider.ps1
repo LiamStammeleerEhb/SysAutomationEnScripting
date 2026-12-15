@@ -69,6 +69,10 @@ function New-SmartschoolProvider {
                         changePasswordAtNextLogin = [int]$Context.ForcePasswordChange
                     }) | Out-Null
             }
+            # Als laatste: een uitgeschreven of inactieve leerling wordt pas actief als klas en wachtwoord juist staan.
+            Invoke-SmartschoolCall -Settings $Context -Method 'setAccountStatus' -Parameters ([ordered]@{
+                    userIdentifier = $id; accountStatus = 'active'
+                }) | Out-Null
             $Username
         } `
         -DisableAccount {

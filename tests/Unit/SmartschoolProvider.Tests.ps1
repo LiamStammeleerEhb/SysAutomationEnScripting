@@ -79,6 +79,14 @@ Describe 'New-SmartschoolProvider' {
             Should -Invoke -ModuleName Leerlingenbeheer Invoke-SmartschoolCall -Times 0 -ParameterFilter { $Method -eq 'savePassword' }
         }
 
+        It 'NewAccount zet het account als laatste stap op actief (heractivatie)' {
+            $script:methods = [Collections.Generic.List[string]]::new()
+            Mock -ModuleName Leerlingenbeheer Invoke-SmartschoolCall { $script:methods.Add("$Method $($Parameters['accountStatus'])".Trim()); '0' }
+            $pw = ConvertTo-SecureString 'Start1234!' -AsPlainText -Force
+            (Invoke-ProviderOperation $p NewAccount -ArgumentList $student, 'e.d', $pw).Status | Should -Be 'Succeeded'
+            $script:methods | Should -Be @('saveUser', 'saveUserToClass', 'savePassword', 'setAccountStatus active')
+        }
+
         It 'DisableAccount: standaard unregisterStudent, of setAccountStatus bij Inactive' {
             Invoke-ProviderOperation $p DisableAccount -ArgumentList '1001', '2027-06-30' | Out-Null
             Should -Invoke -ModuleName Leerlingenbeheer Invoke-SmartschoolCall -Times 1 -ParameterFilter {
