@@ -410,7 +410,13 @@ Describe 'Webinterface: leerlingen' {
         Invoke-Approved (Add-WebStudentPlan -Context $web -Action Add -Form @{ InternalNumber = '5005'; FirstName = 'Nieuw'; LastName = 'Kind'; ClassCode = '1AB'; BirthDate = '' }) | Out-Null
         $overview = Get-WebOverview -Context $web
         $overview.Promotable.Students.InternalNumber | Should -Be '5005'
-        ConvertTo-WebPromotionPage -Token $web.Token -Overview $overview | Should -Match 'kwamen erbij na de jaarovergang naar 2027-2028'
+        $page = ConvertTo-WebPromotionPage -Token $web.Token -Overview $overview
+        $page | Should -Match 'kwamen erbij na de jaarovergang naar 2027-2028'
+        $page | Should -Match '<select name="klas:1AB"[^>]*><option value="" selected>Nog niet beslist</option><option value="2AB">Naar 2AB</option><option value="BLIJVER">'
+        $script:fake.Context.Calls.Clear()
+        Invoke-Approved (Add-WebPlan -Context $web -Kind JaarOvergang -EffectiveDate '2027-09-01') | Out-Null
+        $script:fake.Context.Calls | Should -Not -Match '5005'
+        (Get-WebOverview -Context $web).Pending.InternalNumber | Should -Contain '5005'
     }
 
     It 'samenvatting van een jaarovergang telt leerlingen, geen acties' {

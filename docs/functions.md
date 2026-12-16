@@ -14,7 +14,7 @@ In PowerShell: `Get-Help about_Leerlingenbeheer` (flow, `src/Leerlingenbeheer/en
 
 **`Leerlingenbeheer.Run`**: `RunId`, `Kind`, `Preview`, `Status` (`Running`/`Succeeded`/`PartiallyFailed`/`Failed`), `StartedAt`, `FinishedAt`, `Succeeded`/`Failed`/`Skipped` (tellingen), `Audit`.
 
-**`Leerlingenbeheer.SyncPlan`**: `CreatedAt`, `Kind` (`Import`/`JaarOvergang`/`Manual`), `EffectiveDate` (of `$null`), `Providers` (namen), `Students` (lijst, eerste bij dubbel internnummer), `Leavers` (uit te schrijven, uit state), `Items` (PlanItems), `StateChanges` (aantal leerlingen dat nieuw is of van klas/status wijzigt, plus nieuwe blijvers; ook zonder actie op een platform), `Scoped` (plan met `-InternalNumber`), `Repeaters`, `Promotions` (uit `-Promotion`), `Warnings` (drift, dubbels, toekomstige ingangsdatum, massale uitschrijving, verdwenen klas, onbekende klas, blijvers, openstaande klaskeuzes).
+**`Leerlingenbeheer.SyncPlan`**: `CreatedAt`, `Kind` (`Import`/`JaarOvergang`/`Manual`), `EffectiveDate` (of `$null`), `Providers` (namen), `Students` (lijst, eerste bij dubbel internnummer), `Leavers` (uit te schrijven, uit state), `Items` (PlanItems), `StateChanges` (aantal leerlingen dat nieuw is of van klas/status wijzigt, plus nieuwe blijvers en nieuwe `Pending`; ook zonder actie op een platform), `Scoped` (plan met `-InternalNumber`), `Repeaters`, `Promotions` (uit `-Promotion`), `Warnings` (drift, dubbels, toekomstige ingangsdatum, massale uitschrijving, verdwenen klas, onbekende klas, blijvers, openstaande klaskeuzes).
 
 **`Leerlingenbeheer.Repeater`**: `InternalNumber`, `CurrentClass` (state, of `$null`), `ListedClass` (lijst, of `$null`), `Status` (`Kept`/`KeptNotListed`/`NotInState`).
 
@@ -201,7 +201,7 @@ $keuzes = Import-ClassChoiceList ./in/keuzes.csv -ColumnMap $config.ColumnMap
 |---|---|---|
 | al verwerkt voor dit schooljaar (niet `Pending`) | `AlreadyDone` | huidige klas |
 | blijver (`-Repeater` of keuze `BLIJVER`) | `Repeated` | huidige klas (groep blijft) |
-| keuze `ONZEKER`, of wachtte al en nog geen keuze | `Pending` | huidige klas (blijft actief; schuift nooit vanzelf door) |
+| keuze `ONZEKER`; of zonder keuze: wachtte al, of kwam erbij na de jaarovergang voor dit schooljaar (met waarschuwing) | `Pending` | huidige klas (blijft actief; schuift nooit vanzelf door) |
 | één doel | `Promoted` | doel |
 | meerdere doelen + geldige keuze (ook bij één doel mag de keuze dat doel zijn) | `Promoted` | keuze |
 | meerdere doelen, geen keuze | `Pending` | huidige klas (blijft actief) |

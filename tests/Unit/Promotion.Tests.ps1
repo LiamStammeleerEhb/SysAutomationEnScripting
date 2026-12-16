@@ -133,6 +133,24 @@ Describe 'Get-PromotedStudent' {
         (Get-ById $later 1004).Status | Should -Be 'Graduated'
     }
 
+    It 'wie er na de jaarovergang bijkwam, schuift niet vanzelf door en wordt niet uitgeschreven' {
+        Save-TestPromotion $db (Get-PromotedStudent -Database $db -Config $config -SchoolYear 2027-2028) | Out-Null
+        Add-TestStudent $db 2001 '1A'
+        Add-TestStudent $db 2002 '6AD'
+        Add-TestStudent $db 2003 '1A'
+        $choice = [pscustomobject]@{ PSTypeName = 'Leerlingenbeheer.ClassChoice'; InternalNumber = '2003'; ClassCode = '2A' }
+        $r = Get-PromotedStudent -Database $db -Config $config -SchoolYear 2027-2028 -Choice $choice -WarningVariable w 3>$null
+        (Get-ById $r 2001).Status | Should -Be 'Pending'
+        (Get-ById $r 2001).Student.ClassCode | Should -Be '1A'
+        (Get-ById $r 2002).Status | Should -Be 'Pending'
+        (Get-ById $r 2003).Status | Should -Be 'Promoted'
+        "$w" | Should -Match '2 leerling\(en\) kwamen erbij.*2001 \(1A\), 2002 \(6AD\)'
+
+        $plan = New-SyncPlan -Student @($r | Where-Object InternalNumber -EQ '2001' | ForEach-Object Student) -InternalNumber 2001 -Promotion $r -Kind JaarOvergang -EffectiveDate '2027-09-01' `
+            -Database $db -Provider (New-FakeProvider -Name 'Fake') -Config $config -WarningAction SilentlyContinue
+        $plan.StateChanges | Should -Be 1   # beslissing 'nog niet beslist' is te bewaren
+    }
+
     It 'faalt bij <Naam>' -ForEach @(
         @{ Naam = 'uitschrijven buiten een laatste jaar'; Id = '1001'; Klas = 'UITSCHRIJVEN'; Fout = '*enkel in een laatste jaar*' }
         @{ Naam = 'een ongeldige keuze'; Id = '1002'; Klas = '6AD'; Fout = '*ongeldig*5HA of 5AD*' }

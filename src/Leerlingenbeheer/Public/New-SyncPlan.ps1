@@ -99,7 +99,13 @@ function New-SyncPlan {
     foreach ($s in $stateStudents) { $stateById[$s.InternalNumber] = $s }
     # Leerlingen die nieuw zijn of van klas of status wijzigen, ook zonder actie op een platform.
     # Een nieuwe blijver houdt zijn klas, maar de beslissing moet wel bewaard worden.
+    # Zo ook wie voor het eerst als 'nog niet beslist' geregistreerd wordt.
     $stateChanges = @($Promotion | Where-Object Status -EQ 'Repeated').Count
+    $undecided = @($Promotion | Where-Object Status -EQ 'Pending')
+    if ($undecided) {
+        $registered = @(Get-StatePromotion -Database $Database -SchoolYear $undecided[0].SchoolYear | ForEach-Object InternalNumber)
+        $stateChanges += @($undecided | Where-Object { $_.InternalNumber -notin $registered }).Count
+    }
 
     $items = [Collections.Generic.List[object]]::new()
     $warnings = [Collections.Generic.List[string]]::new()

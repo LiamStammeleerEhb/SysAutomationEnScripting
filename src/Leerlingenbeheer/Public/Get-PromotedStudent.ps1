@@ -64,6 +64,7 @@ function Get-PromotedStudent {
 
     $errors = [Collections.Generic.List[string]]::new()
     $unmapped = @{}
+    $late = [Collections.Generic.List[string]]::new()
     $result = [Collections.Generic.List[object]]::new()
 
     function Add-Promotion($S, $From, $To, $Status, $ClassCode) {
@@ -111,6 +112,11 @@ function Get-PromotedStudent {
             }
             if (-not $chosen) { $chosen = 'ONZEKER' }
         }
+        # De jaarovergang is al gebeurd en deze leerling kwam er nadien bij: zit wellicht al in de juiste klas.
+        elseif ($done.Count -and -not $chosen) {
+            $late.Add("$id ($($s.ClassCode))")
+            $chosen = 'ONZEKER'
+        }
         if ($chosen -eq 'ONZEKER') {
             Add-Promotion $s $(if ($previous) { $previous.FromClass } else { $s.ClassCode }) $null 'Pending' $s.ClassCode
             continue
@@ -146,6 +152,9 @@ function Get-PromotedStudent {
         $errors.Insert(0, "Klassen niet in ClassProgression: $list.")
     }
     if ($errors.Count) { throw ($errors -join [Environment]::NewLine) }
+    if ($late.Count) {
+        Write-Warning "$($late.Count) leerling(en) kwamen erbij na de jaarovergang naar $SchoolYear en schuiven niet vanzelf door: $($late -join ', '). Kies BLIJVER als ze al in hun klas voor $SchoolYear zitten."
+    }
 
     # Vóór 1 juni loopt het laatst verwerkte schooljaar nog: dan is een later schooljaar meestal een verkeerde datum.
     if ($latest -and $SchoolYear -gt $latest -and (Get-Today) -lt [datetime]::new([int]$latest.Substring(5), 6, 1)) {

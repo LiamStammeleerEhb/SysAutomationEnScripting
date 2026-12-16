@@ -216,7 +216,14 @@ function ConvertTo-WebPromotionGroup {
     $targets = @($Group.Targets | Where-Object { $_ } | ForEach-Object { , @($_, "Naar $_") })
     $stay = @(@('BLIJVER', "Blijft zitten in $class"), @('ONZEKER', 'Nog niet beslist'))
     # Lege waarde = wat er zonder ingreep gebeurt.
-    if ($Group.FinalYear) { $default = 'Verlaat de school'; $forClass = $stay; $forStudent = @(, @('UITSCHRIJVEN', 'Verlaat de school')) + $stay }
+    if ($Group.Late) {
+        # Kwam erbij na de jaarovergang: nooit vanzelf doorschuiven of uitschrijven.
+        $default = 'Nog niet beslist'
+        $leave = @(if ($Group.FinalYear) { , @('UITSCHRIJVEN', 'Verlaat de school') })
+        $forClass = $targets + @(, $stay[0]) + $leave
+        $forStudent = $targets + $stay + $leave
+    }
+    elseif ($Group.FinalYear) { $default = 'Verlaat de school'; $forClass = $stay; $forStudent = @(, @('UITSCHRIJVEN', 'Verlaat de school')) + $stay }
     elseif (-not $Group.Mapped) { $default = 'Kies (klas staat niet in de configuratie)'; $forClass = $stay; $forStudent = $stay }
     elseif ($targets.Count -eq 1) { $default = "Naar $($Group.Targets[0])"; $forClass = $stay; $forStudent = $targets + $stay }
     else { $default = 'Nog niet beslist'; $forClass = $targets + @(, $stay[0]); $forStudent = $targets + $stay }
@@ -270,7 +277,7 @@ function ConvertTo-WebPromotionPage {
         if ($Overview.Promotable) {
             '<h3 class="class-title">Beslissing per klas</h3>'
             '<p class="muted">Kies voor de hele klas en duid daaronder enkel de uitzonderingen aan. Wie <strong>Nog niet beslist</strong> is, blijft actief in de huidige klas tot je later beslist.</p>'
-            if ($Overview.Promotable[0].Late) { "<p class=`"notice`">Deze leerlingen kwamen erbij na de jaarovergang naar $year. Zitten ze al in hun klas voor $year, kies dan <strong>Blijft zitten</strong>, anders schuiven ze door.</p>" }
+            if ($Overview.Promotable[0].Late) { "<p class=`"notice`">Deze leerlingen kwamen erbij na de jaarovergang naar $year. Ze schuiven niet vanzelf door. Zitten ze al in hun klas voor $year, kies dan <strong>Blijft zitten</strong>.</p>" }
             foreach ($g in $Overview.Promotable) { ConvertTo-WebPromotionGroup -Group $g -Choice $Choice -ClassDecision $ClassDecision }
         }
         elseif ($Overview.HasMapping -and $Overview.StudentCount) { "<p>Alle leerlingen zijn al verwerkt voor $year$(if ($Overview.Pending) { ', behalve wie hierboven staat' }).</p>" }
