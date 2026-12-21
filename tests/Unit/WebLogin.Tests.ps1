@@ -172,6 +172,15 @@ Describe 'Webinterface: login en rollen' {
         { & $act @{ actie = 'wachtwoord'; id = "$($admin.Id)" } } | Should -Throw '*eigen wachtwoord*'
         { & $act @{ actie = 'rol'; id = $id; rol = 'Baas' } } | Should -Throw '*Kies een rol*'
         { & $act @{ actie = 'onzin'; id = $id } } | Should -Throw '*Onbekende actie*'
+        & $act @{ actie = 'wijzigen'; id = $id; rol = 'Medewerker'; naam = 'Nieuwe naam' } | Should -BeNullOrEmpty
+        $edited = Get-WebUser -Database $db -Id $id
+        $edited.DisplayName | Should -Be 'Nieuwe naam'
+        $edited.Role | Should -Be 'Medewerker'
+        & $act @{ actie = 'rol'; id = $id; rol = 'Medewerker'; naam = '' }
+        (Get-WebUser -Database $db -Id $id).DisplayName | Should -Be 'Nieuwe naam' -Because 'Rol wijzigen raakt de naam niet'
+        { & $act @{ actie = 'wijzigen'; id = $id; rol = 'Baas'; naam = 'x' } } | Should -Throw '*Kies een rol*'
+        { & $act @{ actie = 'verwijderen'; id = "$($admin.Id)" } } | Should -Throw '*jezelf*'
+        { Invoke-WebUserAction -Context $web -User $staff -Form @{ actie = 'verwijderen'; id = $id } } | Should -Throw '*Enkel een beheerder*'
         { & $act @{ actie = 'deactiveren'; id = 'x' } } | Should -Throw '*bestaat niet*'
         & $act @{ actie = 'deactiveren'; id = $id }
         { & $act @{ actie = 'deactiveren'; id = "$($admin.Id)" } } | Should -Throw '*laatste actieve beheerder*'
@@ -194,6 +203,12 @@ Describe 'Webinterface: login en rollen' {
         $encoded = [regex]::Escape([Net.WebUtility]::HtmlEncode((ConvertFrom-Secret $changed.TemporaryPassword)))
         $users = @(Get-WebUser -Database $db)
         ConvertTo-WebUserPage -Session $adminSession -User $users -Changed $changed | Should -Match $encoded
+        $gone = New-WebUser -Database $db -Username weg -Role Medewerker
+        Set-WebUser -Database $db -Id $gone.Id -Active $false
+        $list = ConvertTo-WebUserPage -Session $adminSession -User @(Get-WebUser -Database $db)
+        $list | Should -Match 'value="wijzigen"'
+        ([regex]::Matches($list, 'value="verwijderen"')).Count | Should -Be 1 -Because 'enkel de inactieve gebruiker zonder runs'
+        $list | Should -Match 'Gebruiker <strong>weg</strong> definitief verwijderen'
         $page = ConvertTo-WebUserPage -Session $adminSession -User $users -Form @{ naam = '"><img src=x>' } -Exception ([Exception]::new('<img src=x>'))
         $page | Should -Not -Match "$encoded|pbkdf2|<img|<b>Beheer"
 

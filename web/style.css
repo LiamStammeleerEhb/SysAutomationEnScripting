@@ -70,7 +70,7 @@ summary { cursor:pointer; padding:6px 0; color:var(--accent) }
 .account-menu p span { font-size:14px }
 .account-menu a, .account-menu input[type=submit] { display:block; width:100%; margin:0; padding:8px 10px; border:0; border-radius:6px; background:none; color:var(--text); font:inherit; font-weight:400; text-align:left; text-decoration:none; cursor:pointer }
 .account-menu a:hover, .account-menu input[type=submit]:hover { background:var(--bg) }
-button.small, input.small { font:inherit; font-weight:600; border-radius:6px; cursor:pointer; margin:0; padding:5px 10px; font-size:14px; background:var(--bg); color:var(--text); border:1px solid var(--line) }
+button.small, input.small, summary.small { font:inherit; font-weight:600; border-radius:6px; cursor:pointer; margin:0; padding:5px 10px; font-size:14px; background:var(--bg); color:var(--text); border:1px solid var(--line) }
 .actions { display:flex; flex-wrap:wrap; gap:6px }
 input:focus { border-color:var(--accent) }
 /* Aanmelden, setup, wachtwoord: smalle kaart in het midden. */
@@ -90,3 +90,16 @@ button.wide { display:block; width:100%; margin-top:26px; padding:12px 18px }
 .panel .foot { color:var(--muted); font-size:14px; margin:24px 0 0; padding-top:18px; border-top:1px solid var(--line); text-align:center }
 @media (max-width:700px) { main.narrow { padding:16px 12px } .panel { padding:24px 20px } }
 @media (max-width:800px) { header nav { order:3; flex-basis:100% } }
+/* Wijzigen en verwijderen op de pagina Gebruikers: klein uitklapvak onder de knop. */
+details.inline[open] { flex-basis:100% }
+details.inline > summary { list-style:none; display:inline-block; color:var(--text) }
+details.inline > summary::-webkit-details-marker { display:none }
+details.inline[open] > summary { background:var(--card); border-color:var(--accent) }
+.inline-form { max-width:320px; margin-top:8px; padding:14px; background:var(--bg); border:1px solid var(--line); border-radius:8px }
+.inline-form label { margin-top:10px; margin-bottom:4px }
+.inline-form label:first-of-type { margin-top:0 }
+.inline-form input[type=text], .inline-form select { width:100%; max-width:none; margin-top:0 }
+.inline-form button { margin-top:12px }
+.inline-form p { margin:0 0 10px; font-size:14px }
+.inline-form p.muted { margin:10px 0 0 }
+.danger { color:var(--bad) !important; border-color:var(--bad) !important }

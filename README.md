@@ -124,7 +124,7 @@ Dezelfde import en jaarovergang in de browser: lijst opladen, plan met waarschuw
 ./scripts/New-WebUser.ps1                                        # Windows, in PowerShell 7
 docker compose run --rm pwsh -File ./scripts/New-WebUser.ps1     # Linux (Docker)
 ```
-Hetzelfde script geeft een geblokkeerde of vergeten beheerder een nieuw wachtwoord. Andere gebruikers maak je op de pagina **Gebruikers**: ze krijgen een tijdelijk wachtwoord dat ze bij de eerste login wijzigen.
+Hetzelfde script geeft een geblokkeerde of vergeten beheerder een nieuw wachtwoord. Andere gebruikers maak je op de pagina **Gebruikers**: ze krijgen een tijdelijk wachtwoord dat ze bij de eerste login wijzigen. Daar wijzig je ook naam en rol (de gebruikersnaam blijft vast). Verwijderen kan enkel bij een gebruiker die niet actief is en nooit een run startte; wie runs startte, blijft gedeactiveerd staan zodat te zien blijft wie wat deed.
 
 | Rol | Mag |
 |---|---|

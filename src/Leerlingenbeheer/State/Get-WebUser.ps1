@@ -28,7 +28,8 @@ function Get-WebUser {
         if ($PSBoundParameters.ContainsKey('Username')) { $parameters.name = $Username; 'username = @name' }
     ) -join ' AND '
     $rows = Invoke-StateQuery -Database $Database -Parameters $parameters -Query @"
-SELECT user_id, username, display_name, role, active, must_change, failed_attempts, locked_until, session_version, last_login_at, created_at
+SELECT user_id, username, display_name, role, active, must_change, failed_attempts, locked_until, session_version, last_login_at, created_at,
+    EXISTS (SELECT 1 FROM runs r WHERE r.initiator = web_users.username COLLATE NOCASE) AS has_runs
 FROM web_users $(if ($filter) { "WHERE $filter" }) ORDER BY username;
 "@
     foreach ($row in $rows) {
@@ -47,6 +48,8 @@ FROM web_users $(if ($filter) { "WHERE $filter" }) ORDER BY username;
             SessionVersion     = [int]$row.session_version
             LastLoginAt        = if ($row.last_login_at) { [datetime]::Parse($row.last_login_at, $null, 'RoundtripKind') } else { $null }
             CreatedAt          = [datetime]::Parse($row.created_at, $null, 'RoundtripKind')
+            # Startte runs: kan dan niet verwijderd worden (Remove-WebUser).
+            HasRuns            = [bool]$row.has_runs
         }
     }
 }

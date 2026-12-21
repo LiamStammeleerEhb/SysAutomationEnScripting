@@ -255,6 +255,29 @@ Describe 'Rollen en gebruikers' {
         }
         (Invoke-Raw '/gebruikers' Get $admin).StatusCode | Should -Be 200
     }
+
+    It 'naam wijzigen en een ongebruikte, inactieve gebruiker verwijderen; met runs niet' {
+        New-TestUser -Database $db -Username tijdelijk -Role Medewerker | Out-Null
+        $id = Get-UserId 'tijdelijk'
+        (Send-Form '/gebruikers' $admin @{ actie = 'wijzigen'; id = $id; naam = 'Tijdelijke <collega>'; rol = 'Medewerker' }).StatusCode | Should -Be 302
+        (Get-WebUser -Database $db -Id $id).DisplayName | Should -Be 'Tijdelijke <collega>'
+        (Invoke-Raw '/gebruikers' Get $admin).Content | Should -Match 'Tijdelijke &lt;collega&gt;'
+        $active = Send-Form '/gebruikers' $admin @{ actie = 'verwijderen'; id = $id }
+        $active.StatusCode | Should -Be 400
+        $active.Content | Should -Match 'Deactiveer de gebruiker eerst'
+        (Send-Form '/gebruikers' $admin @{ actie = 'deactiveren'; id = $id }).StatusCode | Should -Be 302
+        (Send-Form '/gebruikers' $staff @{ actie = 'verwijderen'; id = $id }).StatusCode | Should -Be 403
+        (Send-Form '/gebruikers' $admin @{ actie = 'verwijderen'; id = $id }).StatusCode | Should -Be 302
+        Get-WebUser -Database $db -Id $id | Should -BeNullOrEmpty
+
+        $withRuns = Get-UserId 'medewerker'   # startte een run in 'medewerker wijzigt één leerling'
+        (Get-WebUser -Database $db -Id $withRuns).HasRuns | Should -BeTrue
+        (Send-Form '/gebruikers' $admin @{ actie = 'deactiveren'; id = $withRuns }).StatusCode | Should -Be 302
+        $refused = Send-Form '/gebruikers' $admin @{ actie = 'verwijderen'; id = $withRuns }
+        $refused.StatusCode | Should -Be 400
+        $refused.Content | Should -Match 'startte runs'
+        (Send-Form '/gebruikers' $admin @{ actie = 'activeren'; id = $withRuns }).StatusCode | Should -Be 302
+    }
 }
 
 Describe 'Eerste beheerder via /setup' {

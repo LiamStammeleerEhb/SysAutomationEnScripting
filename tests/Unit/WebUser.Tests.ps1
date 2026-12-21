@@ -136,6 +136,41 @@ Describe 'Webgebruikers' {
         { Set-WebUser -Database $db -Id 99 -Active $false } | Should -Throw '*bestaat niet*'
     }
 
+    It 'naam wijzigen: ingekort, leeg = gebruikersnaam, zonder parameter ongewijzigd; gebruikersnaam blijft' {
+        $other = New-WebUser -Database $db -Username Bo.Janssens -DisplayName 'Bo' -Role Medewerker
+        Set-WebUser -Database $db -Id $other.Id -DisplayName '  Bo Janssens  '
+        (Get-WebUser -Database $db -Id $other.Id).DisplayName | Should -Be 'Bo Janssens'
+        Set-WebUser -Database $db -Id $other.Id -Role Beheerder
+        (Get-WebUser -Database $db -Id $other.Id).DisplayName | Should -Be 'Bo Janssens'
+        Set-WebUser -Database $db -Id $other.Id -DisplayName ''
+        $after = Get-WebUser -Database $db -Id $other.Id
+        $after.DisplayName | Should -Be 'Bo.Janssens'
+        $after.Username | Should -Be 'Bo.Janssens'
+        $after.SessionVersion | Should -Be $other.SessionVersion -Because 'een andere naam meldt niemand af'
+        { Set-WebUser -Database $db -Id $other.Id -DisplayName ('x' * 101) } | Should -Throw '*100 tekens*'
+        Set-WebUser -Database $db -Id $other.Id -DisplayName 'Iets' -WhatIf
+        (Get-WebUser -Database $db -Id $other.Id).DisplayName | Should -Be 'Bo.Janssens'
+    }
+
+    It 'verwijderen: enkel niet actief en zonder runs (ook niet met andere hoofdletters)' {
+        $other = New-WebUser -Database $db -Username weg -Role Medewerker
+        { Remove-WebUser -Database $db -Id $other.Id -Confirm:$false } | Should -Throw '*eerst*'
+        Set-WebUser -Database $db -Id $other.Id -Active $false
+        Remove-WebUser -Database $db -Id $other.Id -WhatIf
+        Get-WebUser -Database $db -Id $other.Id | Should -Not -BeNullOrEmpty
+        Remove-WebUser -Database $db -Id $other.Id -Confirm:$false
+        Get-WebUser -Database $db -Id $other.Id | Should -BeNullOrEmpty
+        { Remove-WebUser -Database $db -Id $other.Id -Confirm:$false } | Should -Throw '*bestaat niet*'
+
+        $busy = New-WebUser -Database $db -Username Bezig -Role Medewerker
+        (Get-WebUser -Database $db -Id $busy.Id).HasRuns | Should -BeFalse
+        InModuleScope Leerlingenbeheer -Parameters @{ db = $db } { Start-StateRun -Database $db -Kind Import -Initiator 'bezig' | Out-Null }
+        (Get-WebUser -Database $db -Id $busy.Id).HasRuns | Should -BeTrue
+        Set-WebUser -Database $db -Id $busy.Id -Active $false
+        { Remove-WebUser -Database $db -Id $busy.Id -Confirm:$false } | Should -Throw '*startte runs*'
+        Get-WebUser -Database $db -Id $busy.Id | Should -Not -BeNullOrEmpty
+    }
+
     It 'wijzigen van gebruikers verandert de vingerafdruk van de state niet' {
         $voor = Get-StateFingerprint -Database $db
         $other = New-WebUser -Database $db -Username tweede -Role Beheerder

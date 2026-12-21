@@ -272,7 +272,7 @@ Elke aanvraag gaat eerst door één middleware: headers, Host-controle, sessie, 
 | `GET/POST /login`, `GET /style.css` | zonder login bereikbaar; `terug` = pad na het aanmelden (enkel op deze server) |
 | `GET/POST /setup` | zonder login; eerste beheerder maken zolang er geen gebruikers zijn (30 minuten na de start), anders 404. `/login` stuurt hierheen zolang het kan |
 | `POST /uitloggen`, `GET/POST /wachtwoord` | elke gebruiker, ook met een tijdelijk wachtwoord (dan is de rest dicht) |
-| `GET/POST /gebruikers` | B; `actie` = `toevoegen`, `rol`, `activeren`, `deactiveren`, `ontgrendelen`, `wachtwoord` |
+| `GET/POST /gebruikers` | B; `actie` = `toevoegen`, `wijzigen` (naam + rol), `rol`, `activeren`, `deactiveren`, `ontgrendelen`, `wachtwoord`, `verwijderen` |
 | `GET /` | actieve leerlingen per klas, afwijkingen per platform, providers, laatste 5 runs |
 | `GET /leerlingen?zoek=&klas=&status=&pagina=` | zoeken en filteren; `status` = `actief` (standaard), `uitgeschreven`, `afwijkend`, `alle`; 100 per pagina |
 | `GET /leerling?nummer=` | detail: toestand per platform, laatste fout, formulieren, geschiedenis |
@@ -310,13 +310,14 @@ Een plan staat enkel in het geheugen van de server: `Open` → `Running` → `Do
 | `Get-WebCurrentRun`, `Get-WebOverview` | voortgang; gegevens voor overzicht en jaarovergang |
 
 ### Webgebruikers
-Object `WebUser`: `Id`, `Username`, `DisplayName`, `Role` (`Beheerder`/`Medewerker`), `Active`, `MustChangePassword`, `Locked`, `LockedUntil`, `FailedAttempts`, `SessionVersion`, `LastLoginAt`, `CreatedAt`. Nooit de hash.
+Object `WebUser`: `Id`, `Username`, `DisplayName`, `Role` (`Beheerder`/`Medewerker`), `Active`, `MustChangePassword`, `Locked`, `LockedUntil`, `FailedAttempts`, `SessionVersion`, `LastLoginAt`, `CreatedAt`, `HasRuns`. Nooit de hash.
 
 | Functie | Export | Doel |
 |---|---|---|
 | `Get-WebUser -Database [-Id] [-Username]` | ja | gebruikers, op naam gesorteerd |
 | `New-WebUser -Database -Username [-DisplayName] -Role [-Password]` | ja | nieuwe gebruiker; zonder `-Password` een tijdelijk wachtwoord in `TemporaryPassword` (`SecureString`), te wijzigen bij de eerste login |
-| `Set-WebUser -Database -Id [-Role] [-Active]` | ja | rol of status; weigert als er geen actieve Beheerder zou overblijven (één SQL-statement) |
+| `Set-WebUser -Database -Id [-DisplayName] [-Role] [-Active]` | ja | naam, rol of status; leeg `-DisplayName` = gebruikersnaam; gebruikersnaam zelf blijft vast. Weigert als er geen actieve Beheerder zou overblijven (één SQL-statement) |
+| `Remove-WebUser -Database -Id` | ja (High) | definitief verwijderen, enkel als niet actief en zonder runs (`HasRuns`, `runs.initiator` zonder hoofdlettergevoeligheid); voorwaarden in het DELETE-statement zelf |
 | `Set-WebUserPassword -Database -Id [-Password]` | ja | nieuw (tijdelijk) wachtwoord, heft de blokkering op, beëindigt sessies |
 | `Unlock-WebUser -Database -Id` | ja | heft de blokkering op |
 | `Confirm-WebUserLogin -Database -Username -Password` | ja | gebruiker of niets, zonder reden; 5 fouten = 15 minuten geblokkeerd. Onbekende gebruiker kost evenveel tijd |

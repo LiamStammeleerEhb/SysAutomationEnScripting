@@ -732,15 +732,26 @@ function ConvertTo-WebUserPage {
         ConvertTo-WebTable -Head 'Gebruikersnaam', 'Naam', 'Rol', 'Status', 'Laatste login', 'Acties' -Row @(foreach ($u in $User) {
                 $status = if (-not $u.Active) { '<span class="muted">Niet actief</span>' } elseif ($u.Locked) { "<span class=`"bad`">Geblokkeerd tot $(ConvertTo-WebTime $u.LockedUntil)</span>" } else { '<span class="ok">Actief</span>' }
                 if ($u.MustChangePassword) { $status += '<br><span class="muted">Tijdelijk wachtwoord</span>' }
-                $role = "<form method=`"post`" action=`"/gebruikers`">$(ConvertTo-WebTokenField $Session.Token)<input type=`"hidden`" name=`"id`" value=`"$($u.Id)`">$(ConvertTo-WebSelect -Name 'rol' -Label "Rol van $($u.Username)" -Selected $u.Role -Option $roles) <button class=`"small`" name=`"actie`" value=`"rol`">Rol wijzigen</button></form>"
+                $who = ConvertTo-WebText $u.Username
+                # Wijzigen en verwijderen klappen open (<details>): verwijderen vraagt zo een tweede klik.
+                $edit = "<details class=`"inline`"><summary class=`"small`">Wijzigen</summary><form class=`"inline-form`" method=`"post`" action=`"/gebruikers`">$(ConvertTo-WebTokenField $Session.Token)<input type=`"hidden`" name=`"id`" value=`"$($u.Id)`">" +
+                "<label for=`"naam-$($u.Id)`">Naam</label><input type=`"text`" id=`"naam-$($u.Id)`" name=`"naam`" value=`"$(ConvertTo-WebText $u.DisplayName)`" maxlength=`"100`">" +
+                "<label for=`"rol-$($u.Id)`">Rol</label>$(ConvertTo-WebSelect -Name 'rol' -Id "rol-$($u.Id)" -Selected $u.Role -Option $roles)" +
+                "<button class=`"small`" name=`"actie`" value=`"wijzigen`">Opslaan</button><p class=`"muted`">De gebruikersnaam blijft vast: daarmee staan de runs op naam.</p></form></details>"
+                $remove = if (-not $u.Active -and -not $u.HasRuns -and $u.Id -ne $Session.User.Id) {
+                    "<details class=`"inline`"><summary class=`"small danger`">Verwijderen</summary><form class=`"inline-form`" method=`"post`" action=`"/gebruikers`">$(ConvertTo-WebTokenField $Session.Token)<input type=`"hidden`" name=`"id`" value=`"$($u.Id)`">" +
+                    "<p>Gebruiker <strong>$who</strong> definitief verwijderen? Dit kan niet ongedaan worden.</p><button class=`"small danger`" name=`"actie`" value=`"verwijderen`">Definitief verwijderen</button></form></details>"
+                }
                 $actions = @(
+                    $edit
                     if ($u.Locked) { & $button $u.Id 'ontgrendelen' 'Ontgrendelen' }
                     if ($u.Id -ne $Session.User.Id) { & $button $u.Id 'wachtwoord' 'Nieuw tijdelijk wachtwoord' }
                     if ($u.Active) { & $button $u.Id 'deactiveren' 'Deactiveren' } else { & $button $u.Id 'activeren' 'Activeren' }
+                    $remove
                 ) -join ''
-                , @($u.Username, $u.DisplayName, @{ Html = $role }, @{ Html = $status }, (ConvertTo-WebTime $u.LastLoginAt), @{ Html = "<div class=`"actions`">$actions</div>" })
+                , @($u.Username, $u.DisplayName, $u.Role, @{ Html = $status }, (ConvertTo-WebTime $u.LastLoginAt), @{ Html = "<div class=`"actions`">$actions</div>" })
             })
-        '<p class="muted">Gebruikers worden niet verwijderd, enkel gedeactiveerd: bij de runs blijft staan wie wat deed. Deactiveren en een nieuw wachtwoord beëindigen open sessies meteen.</p>'
+        '<p class="muted">Deactiveren en een nieuw wachtwoord beëindigen open sessies meteen. Verwijderen kan enkel bij een gebruiker die niet actief is en nooit een run startte: bij de runs blijft zo altijd te zien wie wat deed.</p>'
         "<h2>Gebruiker toevoegen</h2><form class=`"card`" method=`"post`" action=`"/gebruikers`">$(ConvertTo-WebTokenField $Session.Token)<input type=`"hidden`" name=`"actie`" value=`"toevoegen`">"
         "<label for=`"gebruikersnaam`">Gebruikersnaam</label><input type=`"text`" id=`"gebruikersnaam`" name=`"gebruikersnaam`" value=`"$(ConvertTo-WebText $Form['gebruikersnaam'])`" required maxlength=`"64`" autocomplete=`"off`">"
         "<label for=`"naam`">Naam</label><input type=`"text`" id=`"naam`" name=`"naam`" value=`"$(ConvertTo-WebText $Form['naam'])`" maxlength=`"100`">"

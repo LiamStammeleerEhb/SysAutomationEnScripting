@@ -40,6 +40,7 @@
         'Get-WebUser'
         'New-WebUser'
         'Set-WebUser'
+        'Remove-WebUser'
         'Set-WebUserPassword'
         'Unlock-WebUser'
         'Confirm-WebUserLogin'

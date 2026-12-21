@@ -247,13 +247,18 @@ function Invoke-WebUserAction {
     Assert-WebAdmin $User
     $db = @{ Database = $Context.DatabasePath; Confirm = $false }
     $role = "$($Form['rol'])"
-    if ($Form['actie'] -in 'toevoegen', 'rol' -and $role -notin 'Beheerder', 'Medewerker') { throw 'Kies een rol uit de lijst.' }
+    if ($Form['actie'] -in 'toevoegen', 'rol', 'wijzigen' -and $role -notin 'Beheerder', 'Medewerker') { throw 'Kies een rol uit de lijst.' }
     if ($Form['actie'] -eq 'toevoegen') { return New-WebUser @db -Username "$($Form['gebruikersnaam'])" -DisplayName "$($Form['naam'])" -Role $role }
 
     $id = 0
     if (-not [int]::TryParse("$($Form['id'])", [ref]$id)) { throw 'Deze gebruiker bestaat niet.' }
     switch ("$($Form['actie'])") {
         'rol' { Set-WebUser @db -Id $id -Role $role }
+        'wijzigen' { Set-WebUser @db -Id $id -Role $role -DisplayName "$($Form['naam'])" }
+        'verwijderen' {
+            if ($id -eq $User.Id) { throw 'Je kunt jezelf niet verwijderen.' }
+            Remove-WebUser @db -Id $id
+        }
         'activeren' { Set-WebUser @db -Id $id -Active $true }
         'deactiveren' { Set-WebUser @db -Id $id -Active $false }
         'ontgrendelen' { Unlock-WebUser @db -Id $id }
