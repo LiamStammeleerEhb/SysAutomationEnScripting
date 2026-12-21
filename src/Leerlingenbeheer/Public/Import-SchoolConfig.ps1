@@ -28,6 +28,10 @@ function Import-SchoolConfig {
         if ($provider -isnot [hashtable] -or $provider['Enabled'] -isnot [bool]) {
             throw "Provider '$name' in '$Path' moet een hashtable zijn met een booleaanse 'Enabled'."
         }
+        # Type wordt ook een mapnaam (providers/<Type>), dus geen paden toelaten.
+        if ($provider.ContainsKey('Type') -and "$($provider['Type'])" -notmatch '^[A-Za-z][A-Za-z0-9]*$') {
+            throw "Provider '$name' in '$Path': 'Type' mag enkel letters en cijfers bevatten."
+        }
     }
 
     # Klasmapping voor de jaarovergang: klas -> doel (string), mogelijke doelen (lijst) of $null (laatste jaar).

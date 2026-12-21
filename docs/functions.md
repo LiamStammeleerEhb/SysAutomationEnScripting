@@ -72,6 +72,8 @@ Maakt een provider die het contract implementeert. De vier kernoperaties zijn ve
 | `MoveClass` | `$Context, $InternalNumber, $ClassCode` | vrij |
 | `EnsureClass` (optioneel) | `$Context, $ClassCode` | vrij; idempotent, enkel bij jaarovergang |
 
+Kenmerken: `-NoEffectiveDate` (voert alles meteen uit) en `-NoPassword` (krijgt geen wachtwoord en telt niet mee voor het wachtwoordbestand).
+
 Na de contractargumenten volgt `$EffectiveDate` als die in het plan staat (niet bij `GetState`/`EnsureClass`).
 
 ### Invoke-ProviderOperation
@@ -81,7 +83,7 @@ Invoke-ProviderOperation -Provider $p -Operation MoveClass -ArgumentList '1001',
 ```
 
 ### Initialize-AccountProvider
-Per provider in `Config.Providers` met `Enabled = $true`: `New-<Naam>Provider -Settings <blok>`. Uitgeschakeld = overgeslagen (stop-vlag). Ingeschakeld zonder factory: waarschuwing, overgeslagen.
+`-Config [-ProviderPath]`. Per blok in `Config.Providers` met `Enabled = $true`: `New-<Type>Provider -Settings <blok>`. `Type` is optioneel; standaard de naam van het blok. Eerst ingebouwd, anders de module `<ProviderPath>/<Type>/<Type>.psd1` (standaard `providers/`). De provider krijgt de naam van het blok, zodat hetzelfde type meermaals kan. Uitgeschakeld = overgeslagen en niet geladen (stop-vlag). Ingeschakeld maar niet gevonden = exception.
 ```powershell
 $providers = Initialize-AccountProvider -Config $config
 ```
@@ -369,6 +371,28 @@ Invoke-ProviderOperation $ss GetState
 Invoke-SmartschoolCall -Settings $config.Providers.Smartschool -Method saveUserToClass `
     -Parameters ([ordered]@{ userIdentifier = '1001'; class = '2AA'; officialDate = '2027-09-01' })
 ```
+
+## Extra providers (providers/Type)
+
+Nieuw platform, zonder de kern te wijzigen:
+1. Map `providers/<Type>/` met `<Type>.psd1` en `<Type>.psm1` (letters en cijfers). Neem `CsvExport` als voorbeeld.
+2. Exporteer `New-<Type>Provider -Settings <hashtable>`: controleer de instellingen en geef het resultaat van `New-AccountProvider` terug.
+3. `NewAccount` moet idempotent zijn (ook heractiveren); een onbekende leerling bij `MoveClass`/`DisableAccount` is een exception.
+4. Voeg een regel toe in `tests/Unit/ProviderContract.Tests.ps1`.
+5. Blok in de config, met `Type` als de naam anders is.
+
+Een provider draait met de rechten van wie de sync start: plaats enkel code die je vertrouwt.
+
+### New-CsvExportProvider
+Eén CSV met alle leerlingen, UTF-8 met BOM, gesorteerd per klas en naam.
+
+| Sleutel | Standaard | Betekenis |
+|---|---|---|
+| `Path` | — (verplicht) | bestand; relatief = vanaf de projectmap |
+| `Delimiter` | `;` | één teken |
+| `Columns` | Nederlandse namen | veld → kolomnaam, voor `InternalNumber`, `Username`, `LastName`, `FirstName`, `ClassCode`, `Status` |
+
+`NewAccount` = rij toevoegen of vervangen (`Actief`); `MoveClass` = klas aanpassen; `DisableAccount` = `Inactief`; `GetState` = bestand lezen. Schrijft via `<Path>.tmp` en vervangt dan. Ontbreken er kolommen of is het geen UTF-8, dan mislukt de operatie en blijft het bestand ongewijzigd.
 
 ## AD (Providers/AD)
 

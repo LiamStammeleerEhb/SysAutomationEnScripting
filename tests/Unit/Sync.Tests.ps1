@@ -56,18 +56,16 @@ Describe 'Export-StateSnapshot en Import-RepeaterList' {
 }
 
 Describe 'Initialize-AccountProvider' {
-    It 'maakt enkel ingeschakelde providers met bestaande factory' {
+    It 'maakt enkel ingeschakelde providers' {
         $config = @{
             SchoolName = 'Test'
             Providers  = @{
-                Onbekend    = @{ Enabled = $true }
                 Smartschool = @{ Enabled = $true; Url = 'http://x/Webservices/V3'; AccessCode = 'x' }
                 M365        = @{ Enabled = $false }
             }
         }
-        $providers = @(Initialize-AccountProvider -Config $config -WarningVariable warn -WarningAction SilentlyContinue)
+        $providers = @(Initialize-AccountProvider -Config $config)
         $providers.Name | Should -Be @('Smartschool')
-        $warn | Should -Match 'New-OnbekendProvider'
     }
 }
 

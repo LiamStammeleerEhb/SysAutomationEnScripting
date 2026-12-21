@@ -6,6 +6,8 @@ function New-AccountProvider {
         Naam van de provider (zoals in Config.Providers), komt in plan en audit.
     .PARAMETER NoEffectiveDate
         Het platform kent geen ingangsdatum en voert alles meteen uit; het plan waarschuwt dan bij een datum in de toekomst.
+    .PARAMETER NoPassword
+        Het platform doet niets met wachtwoorden: het krijgt er geen, en komt niet in het wachtwoordbestand.
     .EXAMPLE
         New-AccountProvider -Name Test -Context @{} -GetState { param($c) } -NewAccount { param($c, $s, $u, $pw) } `
             -DisableAccount { param($c, $id) } -MoveClass { param($c, $id, $klas) }
@@ -32,6 +34,8 @@ function New-AccountProvider {
 
         [switch]$NoEffectiveDate,
 
+        [switch]$NoPassword,
+
         # Provider-specifieke instellingen (URL, OU, ...). Wordt als eerste argument doorgegeven.
         [hashtable]$Context = @{}
     )
@@ -46,5 +50,6 @@ function New-AccountProvider {
         MoveClass       = $MoveClass
         EnsureClass     = $EnsureClass
         NoEffectiveDate = [bool]$NoEffectiveDate
+        NoPassword      = [bool]$NoPassword
     }
 }

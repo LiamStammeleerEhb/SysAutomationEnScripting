@@ -94,8 +94,9 @@ function Invoke-SyncPlan {
                     elseif ($PSCmdlet.ShouldProcess("$($item.Provider): $id ($($item.Reason))", $item.Operation)) {
                         switch ($item.Operation) {
                             'Create' {
-                                if ($PasswordExportPath -and -not $passwords.ContainsKey($id)) { $passwords[$id] = New-StudentPassword }
-                                $arguments = @($item.Student, $item.Username, $passwords[$id]) + $dateArg
+                                if ($PasswordExportPath -and -not $p.NoPassword -and -not $passwords.ContainsKey($id)) { $passwords[$id] = New-StudentPassword }
+                                $password = if (-not $p.NoPassword) { $passwords[$id] }
+                                $arguments = @($item.Student, $item.Username, $password) + $dateArg
                             }
                             'MoveClass' { $arguments = @($id, $item.ClassCode) + $dateArg }
                             'Disable' { $arguments = @($id) + $dateArg }
@@ -120,7 +121,7 @@ function Invoke-SyncPlan {
                         Write-Error "[$($item.Provider)] '$id' uitgevoerd maar state niet bijgewerkt: $($_.Exception.Message)"
                     }
 
-                    if ($item.Operation -eq 'Create' -and $passwords.ContainsKey($id) -and -not $exported.Contains($id)) {
+                    if ($item.Operation -eq 'Create' -and -not $p.NoPassword -and $passwords.ContainsKey($id) -and -not $exported.Contains($id)) {
                         $exported[$id] = [pscustomobject]@{
                             InternalNumber = $id
                             FirstName      = $item.Student.FirstName

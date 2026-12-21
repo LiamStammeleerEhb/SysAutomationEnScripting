@@ -15,7 +15,8 @@ LONG DESCRIPTION
     Providers volgen één contract (GetState, NewAccount, DisableAccount,
     MoveClass en optioneel EnsureClass). De kern kent enkel dat contract.
     Meegeleverd: AD (New-ADProvider), Smartschool (New-SmartschoolProvider)
-    en Microsoft 365 via Graph (New-GraphProvider).
+    en Microsoft 365 via Graph (New-GraphProvider). Extra providers staan elk
+    als module in de map providers, bv. CsvExport voor platformen zonder API.
 
     De koppeling tussen systemen is altijd het internnummer van de leerling.
     Accounts worden nooit verwijderd, enkel uitgeschakeld; wie terugkomt,
@@ -30,6 +31,7 @@ CONFIGURATIE
         ColumnMap          extra kolomnamen per veld van de leerlingenlijst
         ClassProgression   klasmapping voor de jaarovergang (zie verder)
         Providers.<Naam>   per provider een blok met Enabled = $true/$false
+                           en optioneel Type (module in de map providers)
 
     Secrets staan nooit in de config: de Smartschool-accesscode komt uit
     $env:SMARTSCHOOL_ACCESSCODE, Graph meldt aan met een certificaat buiten

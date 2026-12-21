@@ -64,5 +64,14 @@
             ForcePasswordChange = $true
             RevokeSessions      = $true           # sessies intrekken bij uitschrijven
         }
+        # Platform zonder API: één CSV met alle leerlingen, zelf op te laden. Meermaals te gebruiken onder een andere naam.
+        # Type = map in providers/. Zonder Type telt de naam van het blok.
+        Bibliotheek = @{
+            Enabled   = $false
+            Type      = 'CsvExport'
+            Path      = './out/bibliotheek.csv'   # relatief = vanaf de projectmap; niet verwijderen, wel kopiëren
+            # Delimiter = ','                     # standaard ';'
+            # Columns = @{ InternalNumber = 'id'; ClassCode = 'class' }   # eigen kolomnamen
+        }
     }
 }

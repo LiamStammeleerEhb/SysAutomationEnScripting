@@ -43,8 +43,15 @@ docker compose build pwsh
 | `Providers.AD` | `StudentsOU` (per klas een OU eronder), `DisabledOU`, `UpnSuffix`, optioneel `Server`, `ClassGroupFormat` |
 | `Providers.Smartschool` | `Url`, `RootGroup`, `BaseRole`, `DisableMethod` (`Unregister`/`Inactive`) |
 | `Providers.Graph` | `TenantId`, `ClientId`, `CertificatePath` of `CertificateThumbprint`, `UpnSuffix`, optioneel `EmployeeType`, `ClassGroupFormat` |
+| `Providers.<eigen naam>` | `Type = 'CsvExport'`, `Path`, optioneel `Delimiter`, `Columns`: platform zonder API |
 
-Elke provider heeft `Enabled = $true/$false`. Secrets komen nooit in de config: de Smartschool-accesscode komt uit `SMARTSCHOOL_ACCESSCODE` (in `.env`; in productie via SecretManagement). Graph meldt aan met een certificaat; het pfx staat buiten de repo en het wachtwoord komt uit `LB_GRAPH_CERTPASSWORD`.
+Elke provider heeft `Enabled = $true/$false`. Is een provider ingeschakeld maar niet gevonden, dan stopt de sync vóór het plan. Secrets komen nooit in de config: de Smartschool-accesscode komt uit `SMARTSCHOOL_ACCESSCODE` (in `.env`; in productie via SecretManagement). Graph meldt aan met een certificaat; het pfx staat buiten de repo en het wachtwoord komt uit `LB_GRAPH_CERTPASSWORD`.
+
+### Platform zonder API (CSV-export)
+```powershell
+Bibliotheek = @{ Enabled = $true; Type = 'CsvExport'; Path = './out/bibliotheek.csv' }
+```
+Dit bestand bevat altijd alle leerlingen, met status `Actief` of `Inactief`, en nooit wachtwoorden. Je laadt het zelf op in het platform. Verwijder of bewerk het niet: het is ook het geheugen van de provider. Een nieuw platform toevoegen: zie [`docs/functions.md`](docs/functions.md#extra-providers-providerstype).
 
 ### Microsoft 365 (Graph) instellen
 1. Entra-beheercentrum → App-registraties → nieuwe registratie (één tenant).
@@ -201,6 +208,7 @@ De ketentest stuurt één lijst naar AD én de testapp, met een storing, een kla
 ## Structuur
 ```
 src/Leerlingenbeheer/   module: Public/ (geëxporteerd), Private/, Providers/<Naam>/
+providers/              extra providers, elk een eigen module: <Type>/<Type>.psd1
 scripts/                Install-Leerlingenbeheer.ps1, Sync-Students.ps1 (entry), test.ps1
 .github/workflows/      ci.yml (unit + integratie tegen mock)
 config/                 *.example.psd1 (template)
@@ -222,6 +230,7 @@ docs/                   functions.md, decisions.md, smartschool-api.md
 - De audit bewaart geen klassen: de geschiedenis toont oude en nieuwe klas enkel bij een jaarovergang via de mapping.
 - Naam- of geboortedatumwijzigingen worden in de state bijgewerkt, maar niet naar de providers gestuurd. De gebruikersnaam blijft bewust gelijk.
 - Bij doorschuiven via de klasmapping wordt de groep (`GroupCode`) leeg; een volgende import vult ze aan.
+- CSV-export: 'geslaagd' betekent dat het bestand klopt, niet dat het platform bijgewerkt is. Het bestand wordt per leerling herschreven (ongeveer 20 s voor 1000 nieuwe leerlingen). Is het verwijderd, dan mislukken klaswissels en uitschrijvingen tot je een kopie terugzet.
 - Lege klas-OU's van vorig jaar worden niet opgeruimd. Een rollback verwijdert ook geen klassen die de jaarovergang aangemaakt heeft.
 - Smartschool-klassen worden niet aangemaakt: die komen uit WISA.
 - Graph: geen licentietoewijzing, geen Teams per klas; `department` van uitgeschreven accounts blijft de laatste klas.

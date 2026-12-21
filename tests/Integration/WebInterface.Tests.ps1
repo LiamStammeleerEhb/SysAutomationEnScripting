@@ -12,7 +12,8 @@ BeforeAll {
 @{
     SchoolName = 'Test'
     ClassProgression = @{ '1AA' = @('2AA', '2AB'); '1AB' = '2AB'; '2AA' = '3AA' }
-    Providers = @{ AD = @{ Enabled = `$false }; Smartschool = @{ Enabled = `$true; Url = '$url'; Namespace = '$url' } }
+    Providers = @{ AD = @{ Enabled = `$false }; Smartschool = @{ Enabled = `$true; Url = '$url'; Namespace = '$url' }
+        Bibliotheek = @{ Enabled = `$true; Type = 'CsvExport'; Path = '$TestDrive/bibliotheek.csv' } }
 }
 "@ | Set-Content $config
     $db = Join-Path $TestDrive 'state.sqlite'
@@ -63,6 +64,10 @@ Describe 'Webinterface' -Tag 'Mock' {
         $page | Should -Match 'Plan uitgevoerd'
         $page | Should -Match 'wachtwoorden-\d{8}-\d{6}-\w{6}\.csv'
         (Get-MockUser 9001).Class | Should -Be '1AA'
+        # Provider uit de map providers/: moet ook in de runspaces van Pode laden.
+        $csv = Import-Csv "$TestDrive/bibliotheek.csv" -Delimiter ';'
+        $csv.Count | Should -Be @(Import-Csv "$root/examples/leerlingen.csv" -Delimiter ';').Count
+        ($csv | Where-Object Internnummer -EQ 9001).Klas | Should -Be '1AA'
 
         Invoke-WebRequest "$base$path" -Method Post -Body @{ token = $token } | Out-Null
         @(Get-StateRun -Database $db).Count | Should -Be 1
@@ -122,7 +127,7 @@ Describe 'Webinterface' -Tag 'Mock' {
         Wait-Plan $path | Should -Match 'Plan uitgevoerd'
         (Get-MockUser 9002).Class | Should -Be '2AA'
         (Get-MockUser 9002).ClassHistory[-1].officialDate | Should -Be '2027-09-01'
-        (Get-StateRun -Database $db -Last 1 -IncludeAudit).Audit.target | Should -Be '9002'
+        (Get-StateRun -Database $db -Last 1 -IncludeAudit).Audit.target | Select-Object -Unique | Should -Be '9002'
     }
 
     It 'toevoegen, klas wijzigen en uitschrijven van één leerling, ook na een storing' {

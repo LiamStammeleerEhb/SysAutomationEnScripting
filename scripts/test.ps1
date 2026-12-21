@@ -13,7 +13,7 @@ $broken | ForEach-Object { "  FAIL testbestand laadt niet: $($_.Item): $("$($_.E
 $failedBlocks = @($result.FailedBlocks)
 $failedBlocks | ForEach-Object { "  FAIL blok $($_.ExpandedPath): $($_.ErrorRecord[0])" }
 
-$issues = "$root/src", "$root/mock", "$root/web", "$root/scripts" | ForEach-Object { Invoke-ScriptAnalyzer -Path $_ -Recurse -Settings "$root/PSScriptAnalyzerSettings.psd1" }
+$issues = "$root/src", "$root/providers", "$root/mock", "$root/web", "$root/scripts" | ForEach-Object { Invoke-ScriptAnalyzer -Path $_ -Recurse -Settings "$root/PSScriptAnalyzerSettings.psd1" }
 "ScriptAnalyzer: $(@($issues).Count) issue(s)"
 $issues | ForEach-Object { "  $($_.RuleName) $($_.ScriptName):$($_.Line) $($_.Message)" }
 
