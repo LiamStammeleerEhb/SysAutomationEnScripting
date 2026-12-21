@@ -90,16 +90,25 @@ button.wide { display:block; width:100%; margin-top:26px; padding:12px 18px }
 .panel .foot { color:var(--muted); font-size:14px; margin:24px 0 0; padding-top:18px; border-top:1px solid var(--line); text-align:center }
 @media (max-width:700px) { main.narrow { padding:16px 12px } .panel { padding:24px 20px } }
 @media (max-width:800px) { header nav { order:3; flex-basis:100% } }
-/* Wijzigen en verwijderen op de pagina Gebruikers: klein uitklapvak onder de knop. */
-details.inline[open] { flex-basis:100% }
-details.inline > summary { list-style:none; display:inline-block; color:var(--text) }
-details.inline > summary::-webkit-details-marker { display:none }
-details.inline[open] > summary { background:var(--card); border-color:var(--accent) }
-.inline-form { max-width:320px; margin-top:8px; padding:14px; background:var(--bg); border:1px solid var(--line); border-radius:8px }
-.inline-form label { margin-top:10px; margin-bottom:4px }
-.inline-form label:first-of-type { margin-top:0 }
-.inline-form input[type=text], .inline-form select { width:100%; max-width:none; margin-top:0 }
-.inline-form button { margin-top:12px }
-.inline-form p { margin:0 0 10px; font-size:14px }
-.inline-form p.muted { margin:10px 0 0 }
+/* Actiemenu per rij (pagina Gebruikers): knop met drie puntjes, menu rechts eronder. */
+.card.menus { overflow:visible }
+.visually-hidden { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap }
+td:has(> .row-menu) { width:1%; text-align:right; padding-right:0 }
+.row-menu { position:relative; display:inline-block }
+.row-menu > summary { list-style:none; display:flex; align-items:center; justify-content:center; width:34px; height:30px; padding:0; border:1px solid transparent; border-radius:6px; color:var(--text); font-size:20px; line-height:1 }
+.row-menu > summary::-webkit-details-marker, details.sub > summary::-webkit-details-marker { display:none }
+.row-menu > summary:hover, .row-menu[open] > summary { background:var(--bg); border-color:var(--line) }
+.row-menu-list { position:absolute; right:0; top:calc(100% + 4px); z-index:10; width:260px; padding:6px; text-align:left; background:var(--card); border:1px solid var(--line); border-radius:8px; box-shadow:0 8px 24px rgb(0 0 0 / .18) }
+.row-menu-list form { margin:0 }
+.row-menu-list .item { display:block; width:100%; margin:0; padding:8px 10px; border:0; border-radius:6px; background:none; color:var(--text); font:inherit; font-size:15px; font-weight:400; text-align:left; cursor:pointer; list-style:none }
+.row-menu-list .item:hover, details.sub[open] > summary.item { background:var(--bg) }
+.row-menu-list hr { border:0; border-top:1px solid var(--line); margin:6px 0 }
+.danger-text { color:var(--bad) !important }
+.sub-form { margin:4px 0 6px; padding:12px; background:var(--bg); border-radius:6px }
+.sub-form label { margin-top:10px; margin-bottom:4px; font-size:14px }
+.sub-form label:first-of-type { margin-top:0 }
+.sub-form input[type=text], .sub-form select { width:100%; max-width:none; margin-top:0 }
+.sub-form button { margin-top:12px }
+.sub-form p { margin:0 0 10px; font-size:14px }
+.sub-form p.muted { margin:10px 0 0; font-size:13px }
 .danger { color:var(--bad) !important; border-color:var(--bad) !important }

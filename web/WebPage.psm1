@@ -29,10 +29,11 @@ function Get-WebLabel {
 function ConvertTo-WebTable {
     <# .SYNOPSIS Tabel uit kolomkoppen en rijen (arrays van cellen). Cellen worden gecodeerd, tenzij ze @{ Html = ... } zijn. #>
     [OutputType([string])]
-    param([string[]]$Head, [object[]]$Row)
+    # -Class: andere klassen voor het kader, bv. 'card menus' (geen scrollbalk, zodat een menu er buiten mag vallen).
+    param([object[]]$Head, [object[]]$Row, [string]$Class = 'card')
 
-    $text = [Text.StringBuilder]::new('<div class="card"><table><thead><tr>')
-    foreach ($h in $Head) { [void]$text.Append("<th scope=`"col`">$(ConvertTo-WebText $h)</th>") }
+    $text = [Text.StringBuilder]::new("<div class=`"$Class`"><table><thead><tr>")
+    foreach ($h in $Head) { [void]$text.Append("<th scope=`"col`">$(if ($h -is [hashtable]) { $h.Html } else { ConvertTo-WebText $h })</th>") }
     [void]$text.Append('</tr></thead><tbody>')
     foreach ($r in $Row) {
         [void]$text.Append('<tr>')
@@ -720,7 +721,7 @@ function ConvertTo-WebUserPage {
     $roles = 'Medewerker', 'Beheerder'
     $button = {
         param($Id, $Action, $Label)
-        "<form method=`"post`" action=`"/gebruikers`">$(ConvertTo-WebTokenField $Session.Token)<input type=`"hidden`" name=`"id`" value=`"$Id`"><button class=`"small`" name=`"actie`" value=`"$Action`">$Label</button></form>"
+        "<form method=`"post`" action=`"/gebruikers`">$(ConvertTo-WebTokenField $Session.Token)<input type=`"hidden`" name=`"id`" value=`"$Id`"><button class=`"item`" name=`"actie`" value=`"$Action`">$Label</button></form>"
     }
     ConvertTo-WebLayout -Session $Session -Title 'Gebruikers' -Active '/gebruikers' -Body @(
         '<p>Wie mag aanmelden op deze webinterface. Een <strong>Beheerder</strong> mag alles; een <strong>Medewerker</strong> raadpleegt leerlingen en runs en wijzigt één leerling tegelijk.</p>'
@@ -729,27 +730,29 @@ function ConvertTo-WebUserPage {
             "<div class=`"notice`" role=`"status`"><strong>Tijdelijk wachtwoord voor $(ConvertTo-WebText $Changed.Username):</strong> <code>$(ConvertTo-WebText ([Net.NetworkCredential]::new('', $Changed.TemporaryPassword).Password))</code>"
             '<p>Je ziet dit maar één keer. Geef het persoonlijk door; bij de eerste login moet het gewijzigd worden.</p></div>'
         }
-        ConvertTo-WebTable -Head 'Gebruikersnaam', 'Naam', 'Rol', 'Status', 'Laatste login', 'Acties' -Row @(foreach ($u in $User) {
+        ConvertTo-WebTable -Class 'card menus' -Head 'Gebruikersnaam', 'Naam', 'Rol', 'Status', 'Laatste login', @{ Html = '<span class="visually-hidden">Acties</span>' } -Row @(foreach ($u in $User) {
                 $status = if (-not $u.Active) { '<span class="muted">Niet actief</span>' } elseif ($u.Locked) { "<span class=`"bad`">Geblokkeerd tot $(ConvertTo-WebTime $u.LockedUntil)</span>" } else { '<span class="ok">Actief</span>' }
                 if ($u.MustChangePassword) { $status += '<br><span class="muted">Tijdelijk wachtwoord</span>' }
                 $who = ConvertTo-WebText $u.Username
-                # Wijzigen en verwijderen klappen open (<details>): verwijderen vraagt zo een tweede klik.
-                $edit = "<details class=`"inline`"><summary class=`"small`">Wijzigen</summary><form class=`"inline-form`" method=`"post`" action=`"/gebruikers`">$(ConvertTo-WebTokenField $Session.Token)<input type=`"hidden`" name=`"id`" value=`"$($u.Id)`">" +
+                $hidden = "$(ConvertTo-WebTokenField $Session.Token)<input type=`"hidden`" name=`"id`" value=`"$($u.Id)`">"
+                # Menu en deelvensters met <details>, zonder JavaScript. Verwijderen vraagt zo een tweede klik.
+                $edit = "<details class=`"sub`"><summary class=`"item`">Wijzigen…</summary><form class=`"sub-form`" method=`"post`" action=`"/gebruikers`">$hidden" +
                 "<label for=`"naam-$($u.Id)`">Naam</label><input type=`"text`" id=`"naam-$($u.Id)`" name=`"naam`" value=`"$(ConvertTo-WebText $u.DisplayName)`" maxlength=`"100`">" +
                 "<label for=`"rol-$($u.Id)`">Rol</label>$(ConvertTo-WebSelect -Name 'rol' -Id "rol-$($u.Id)" -Selected $u.Role -Option $roles)" +
                 "<button class=`"small`" name=`"actie`" value=`"wijzigen`">Opslaan</button><p class=`"muted`">De gebruikersnaam blijft vast: daarmee staan de runs op naam.</p></form></details>"
                 $remove = if (-not $u.Active -and -not $u.HasRuns -and $u.Id -ne $Session.User.Id) {
-                    "<details class=`"inline`"><summary class=`"small danger`">Verwijderen</summary><form class=`"inline-form`" method=`"post`" action=`"/gebruikers`">$(ConvertTo-WebTokenField $Session.Token)<input type=`"hidden`" name=`"id`" value=`"$($u.Id)`">" +
+                    "<hr><details class=`"sub`"><summary class=`"item danger-text`">Verwijderen…</summary><form class=`"sub-form`" method=`"post`" action=`"/gebruikers`">$hidden" +
                     "<p>Gebruiker <strong>$who</strong> definitief verwijderen? Dit kan niet ongedaan worden.</p><button class=`"small danger`" name=`"actie`" value=`"verwijderen`">Definitief verwijderen</button></form></details>"
                 }
-                $actions = @(
+                $items = @(
                     $edit
-                    if ($u.Locked) { & $button $u.Id 'ontgrendelen' 'Ontgrendelen' }
                     if ($u.Id -ne $Session.User.Id) { & $button $u.Id 'wachtwoord' 'Nieuw tijdelijk wachtwoord' }
+                    if ($u.Locked) { & $button $u.Id 'ontgrendelen' 'Ontgrendelen' }
                     if ($u.Active) { & $button $u.Id 'deactiveren' 'Deactiveren' } else { & $button $u.Id 'activeren' 'Activeren' }
                     $remove
                 ) -join ''
-                , @($u.Username, $u.DisplayName, $u.Role, @{ Html = $status }, (ConvertTo-WebTime $u.LastLoginAt), @{ Html = "<div class=`"actions`">$actions</div>" })
+                $actions = "<details class=`"row-menu`"><summary aria-label=`"Acties voor $who`" title=`"Acties`">⋯</summary><div class=`"row-menu-list`">$items</div></details>"
+                , @($u.Username, $u.DisplayName, $u.Role, @{ Html = $status }, (ConvertTo-WebTime $u.LastLoginAt), @{ Html = $actions })
             })
         '<p class="muted">Deactiveren en een nieuw wachtwoord beëindigen open sessies meteen. Verwijderen kan enkel bij een gebruiker die niet actief is en nooit een run startte: bij de runs blijft zo altijd te zien wie wat deed.</p>'
         "<h2>Gebruiker toevoegen</h2><form class=`"card`" method=`"post`" action=`"/gebruikers`">$(ConvertTo-WebTokenField $Session.Token)<input type=`"hidden`" name=`"actie`" value=`"toevoegen`">"
