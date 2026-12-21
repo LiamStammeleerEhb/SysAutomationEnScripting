@@ -3,10 +3,11 @@
 * { box-sizing:border-box }
 body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 system-ui,sans-serif }
 header { background:var(--card); border-bottom:1px solid var(--line) }
-header div, main { max-width:1100px; margin:auto; padding:16px 24px }
-header div { display:flex; flex-wrap:wrap; gap:8px 24px; align-items:center }
+header > div, main { max-width:1100px; margin:auto; padding:16px 24px }
+header > div { display:flex; flex-wrap:wrap; gap:8px 24px; align-items:center }
 nav { display:flex; flex-wrap:wrap; gap:4px }
-nav a { padding:6px 12px; border-radius:6px; color:var(--text); text-decoration:none }
+nav a { display:inline-flex; flex-direction:column; align-items:center; padding:6px 12px; border-radius:6px; color:var(--text); text-decoration:none }
+nav a::after { content:attr(data-label); font-weight:600; height:0; overflow:hidden; visibility:hidden; pointer-events:none }
 nav a:hover { background:var(--bg) }
 nav a[aria-current] { background:var(--bg); font-weight:600 }
 a { color:var(--accent) }
@@ -57,7 +58,18 @@ main > p { margin:4px 0 14px } .card + p { margin-top:14px } main > form:not(.ca
 .class-head .muted { min-width:100px }
 .class-head select { margin-top:0 }
 summary { cursor:pointer; padding:6px 0; color:var(--accent) }
-.account { display:flex; flex-wrap:wrap; gap:4px 12px; align-items:center; margin-left:auto; font-size:15px }
+.account { position:relative; margin-left:auto; font-size:15px }
+.account summary { list-style:none; display:flex; align-items:center; gap:8px; padding:6px 10px; border:1px solid var(--line); border-radius:6px; color:var(--text); font-weight:600 }
+.account summary::-webkit-details-marker { display:none }
+.account summary::after { content:""; width:6px; height:6px; border-right:2px solid var(--muted); border-bottom:2px solid var(--muted); transform:translateY(-2px) rotate(45deg) }
+.account[open] summary::after { transform:translateY(1px) rotate(-135deg) }
+.account summary:hover, .account[open] summary { background:var(--bg) }
+.account-menu { position:absolute; right:0; top:calc(100% + 6px); z-index:10; min-width:220px; padding:6px; background:var(--card); border:1px solid var(--line); border-radius:8px; box-shadow:0 8px 24px rgb(0 0 0 / .18) }
+.account-menu p { margin:0 0 6px; padding:8px 10px; border-bottom:1px solid var(--line) }
+.account-menu p strong, .account-menu p span { display:block }
+.account-menu p span { font-size:14px }
+.account-menu a, .account-menu input[type=submit] { display:block; width:100%; margin:0; padding:8px 10px; border:0; border-radius:6px; background:none; color:var(--text); font:inherit; font-weight:400; text-align:left; text-decoration:none; cursor:pointer }
+.account-menu a:hover, .account-menu input[type=submit]:hover { background:var(--bg) }
 button.small, input.small { font:inherit; font-weight:600; border-radius:6px; cursor:pointer; margin:0; padding:5px 10px; font-size:14px; background:var(--bg); color:var(--text); border:1px solid var(--line) }
 .actions { display:flex; flex-wrap:wrap; gap:6px }
 input:focus { border-color:var(--accent) }
@@ -77,3 +89,4 @@ main.narrow { max-width:680px; padding-top:min(7vh, 64px) }
 button.wide { display:block; width:100%; margin-top:26px; padding:12px 18px }
 .panel .foot { color:var(--muted); font-size:14px; margin:24px 0 0; padding-top:18px; border-top:1px solid var(--line); text-align:center }
 @media (max-width:700px) { main.narrow { padding:16px 12px } .panel { padding:24px 20px } }
+@media (max-width:800px) { header nav { order:3; flex-basis:100% } }

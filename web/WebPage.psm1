@@ -63,11 +63,16 @@ function ConvertTo-WebLayout {
             if ($user.Role -eq 'Beheerder') { , @('/gebruikers', 'Gebruikers') }
         }
     )
-    $links = foreach ($item in $items) { "<a href=`"$($item[0])`"$(if ($item[0] -eq $Active) { ' aria-current="page"' })>$($item[1])</a>" }
+    # data-label: de vette tekst neemt al plaats in (style.css), zodat het menu niet verspringt bij het actieve item.
+    $links = foreach ($item in $items) { "<a href=`"$($item[0])`" data-label=`"$($item[1])`"$(if ($item[0] -eq $Active) { ' aria-current="page"' })>$($item[1])</a>" }
     $nav = if ($links) { "<nav aria-label=`"Hoofdmenu`">$(-join $links)</nav>" }
+    # Accountmenu zonder JavaScript: <details> klapt open en dicht.
     $account = if ($user) {
-        "<form class=`"account`" method=`"post`" action=`"/uitloggen`">$(ConvertTo-WebTokenField $Session.Token)<span class=`"muted`">$(ConvertTo-WebText $user.DisplayName) ($(ConvertTo-WebText $user.Role))</span> " +
-        "<a href=`"/wachtwoord`">Wachtwoord wijzigen</a> <input type=`"submit`" class=`"small`" value=`"Afmelden`"></form>"
+        $name = ConvertTo-WebText $user.DisplayName
+        "<details class=`"account`"><summary aria-label=`"Account van $name`">$name</summary><div class=`"account-menu`">" +
+        "<p><strong>$name</strong><span class=`"muted`">$(ConvertTo-WebText $user.Role)</span></p>" +
+        "<a href=`"/wachtwoord`">Wachtwoord wijzigen</a>" +
+        "<form method=`"post`" action=`"/uitloggen`">$(ConvertTo-WebTokenField $Session.Token)<input type=`"submit`" value=`"Afmelden`"></form></div></details>"
     }
     @(
         '<!DOCTYPE html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'

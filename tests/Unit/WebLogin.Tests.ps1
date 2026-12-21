@@ -183,7 +183,9 @@ Describe 'Webinterface: login en rollen' {
         $overview = Get-WebOverview -Context $web
         $page = ConvertTo-WebOverviewPage -Session $adminSession -Overview $overview
         $page | Should -Match 'href="/gebruikers"'
-        $page | Should -Match '&lt;b&gt;Beheer&lt;/b&gt; \(Beheerder\)'
+        $page | Should -Match '<summary aria-label="Account van &lt;b&gt;Beheer&lt;/b&gt;">&lt;b&gt;Beheer&lt;/b&gt;</summary>'
+        $page | Should -Match '<strong>&lt;b&gt;Beheer&lt;/b&gt;</strong><span class="muted">Beheerder</span>'
+        $page | Should -Match 'href="/leerlingen" data-label="Leerlingen">'
         $page | Should -Match 'action="/uitloggen"'
         $page | Should -Not -Match "<b>Beheer|$($adminSession.Id)"
         ConvertTo-WebOverviewPage -Session $staffSession -Overview $overview | Should -Not -Match 'href="/(import|jaarovergang|gebruikers)"'

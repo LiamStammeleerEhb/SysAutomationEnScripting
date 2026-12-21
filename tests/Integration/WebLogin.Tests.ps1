@@ -293,7 +293,7 @@ Describe 'Eerste beheerder via /setup' {
         "$($done.Headers.Location)" | Should -Be '/'
         $overview = Invoke-Setup '/' -Session $visitor
         $overview.StatusCode | Should -Be 200
-        $overview.Content | Should -Match 'Eerste Beheerder \(Beheerder\)'
+        $overview.Content | Should -Match '<strong>Eerste Beheerder</strong><span class="muted">Beheerder</span>'
         (Invoke-Setup '/gebruikers' -Session $visitor).StatusCode | Should -Be 200
 
         $other = [Microsoft.PowerShell.Commands.WebRequestSession]::new()
