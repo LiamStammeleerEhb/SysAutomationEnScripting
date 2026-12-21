@@ -116,7 +116,7 @@ function Invoke-Sync {
         Format-Table Provider, Operation, InternalNumber, Username, ClassCode, Reason -AutoSize | Out-String | Write-Host
 
     if ($Preview) {
-        $run = $plan | Invoke-SyncPlan -Database $db -Provider $providers -WhatIf
+        $run = $plan | Invoke-SyncPlan -Database $db -Provider $providers -Initiator ([Environment]::UserName) -WhatIf
     }
     else {
         if (-not $Force -and (Read-Host 'Doorvoeren? (j/n)') -notmatch '^(j|ja|y|yes)$') {
@@ -127,7 +127,7 @@ function Invoke-Sync {
             $snapshot = Export-StateSnapshot -Database $db -Path $RollbackPath -ColumnMap $config.ColumnMap -Confirm:$false
             Write-Host "Rollback-bestand: $($snapshot.FullName) (persoonsgegevens; terugdraaien = gewone run met dit bestand als -InputPath)"
         }
-        $run = $plan | Invoke-SyncPlan -Database $db -Provider $providers -PasswordExportPath $PasswordExportPath -Confirm:$false
+        $run = $plan | Invoke-SyncPlan -Database $db -Provider $providers -PasswordExportPath $PasswordExportPath -Initiator ([Environment]::UserName) -Confirm:$false
     }
 
     $reports = @(Get-SyncReport -Database $db -RunId $run.RunId)

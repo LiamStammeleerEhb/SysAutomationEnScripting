@@ -119,6 +119,20 @@ Voor beide routes:
 ### Webinterface
 Dezelfde import en jaarovergang in de browser: lijst opladen, plan met waarschuwingen nakijken, goedkeuren, rapport. Toont ook de runs (ook die van het script) en wie nog op een klaskeuze wacht.
 
+**Aanmelden:** maak eerst een beheerder. Er is geen standaardwachtwoord; het script vraagt er een (minstens 12 tekens):
+```bash
+./scripts/New-WebUser.ps1                                        # Windows, in PowerShell 7
+docker compose run --rm pwsh -File ./scripts/New-WebUser.ps1     # Linux (Docker)
+```
+Hetzelfde script geeft een geblokkeerde of vergeten beheerder een nieuw wachtwoord. Andere gebruikers maak je op de pagina **Gebruikers**: ze krijgen een tijdelijk wachtwoord dat ze bij de eerste login wijzigen.
+
+| Rol | Mag |
+|---|---|
+| Beheerder | alles: import, jaarovergang, klaskeuzes, gebruikers |
+| Medewerker | overzicht, leerlingen en runs bekijken; één leerling toevoegen, van klas wijzigen of uitschrijven, en enkel die eigen plannen goedkeuren |
+
+Na 5 foute pogingen is een account 15 minuten geblokkeerd (een beheerder kan ontgrendelen). Na 30 minuten zonder activiteit, of als de server herstart, meld je opnieuw aan. Bij elke run staat wie hem startte.
+
 **Leerlingen:** zoeken op naam, nummer of gebruikersnaam, filteren op klas en status. Per leerling: toestand per platform, of die afwijkt van de gewenste toestand, de laatste fout en de geschiedenis. Van daaruit kan je:
 - de klas wijzigen, uitschrijven of een leerling toevoegen (een uitgeschreven leerling wordt geheractiveerd);
 - bij de **Jaarovergang** per klas beslissen en daaronder uitzonderingen per leerling aanduiden (gaat door, blijft zitten, nog niet beslist, verlaat de school);
@@ -141,7 +155,7 @@ Open http://127.0.0.1:8090. Stoppen met Ctrl+C, niet tijdens een uitvoering.
 - Het script en de interface gebruiken de rechten van wie ze start. Start de server dus met een account dat de wijzigingen in AD mag doen.
 - Een goedgekeurd plan wordt één keer uitgevoerd, precies zoals getoond. Was er intussen een andere run, of is de config gewijzigd, dan weigert de server en maak je een nieuw plan. Een plan vervalt na een uur.
 - Startwachtwoorden en rollback-bestand komen in `out/`. De interface toont enkel het pad.
-- **Geen login.** De server luistert enkel op `127.0.0.1`. Iedereen die op die computer kan aanmelden terwijl de server draait, kan de interface gebruiken met de rechten van wie ze startte. Draai ze op een beheerserver en stop ze na gebruik.
+- De server luistert enkel op `127.0.0.1`, zonder HTTPS. Acties in AD gebeuren met de rechten van wie de server startte, niet met die van de aangemelde gebruiker. Wie op die computer bij `data/state.sqlite` kan, kan ook gebruikers wijzigen: bescherm die map en stop de server na gebruik.
 
 ### Vanuit PowerShell
 ```powershell
@@ -225,7 +239,7 @@ docs/                   functions.md, decisions.md, smartschool-api.md
 - [`docs/smartschool-api.md`](docs/smartschool-api.md): gebruikte Smartschool-methodes en mapping
 
 ## Beperkingen
-- Webinterface: geen login, enkel bruikbaar op de computer waar ze draait. Config aanpassen, terugdraaien met één knop en een jaarovergang via een volledige lijst zitten er niet in (dat laatste kan met het script).
+- Webinterface: enkel bruikbaar op de computer waar ze draait. Eigen gebruikers, geen koppeling met AD en geen tweestapsverificatie. Config aanpassen, terugdraaien met één knop en een jaarovergang via een volledige lijst zitten er niet in (dat laatste kan met het script).
 - Afwijkingen per platform komen uit de eigen registratie (laatste geslaagde actie), niet live. Wie rechtstreeks in AD of Smartschool iets wijzigt, ziet dat enkel met `-CompareLive`.
 - De audit bewaart geen klassen: de geschiedenis toont oude en nieuwe klas enkel bij een jaarovergang via de mapping.
 - Naam- of geboortedatumwijzigingen worden in de state bijgewerkt, maar niet naar de providers gestuurd. De gebruikersnaam blijft bewust gelijk.

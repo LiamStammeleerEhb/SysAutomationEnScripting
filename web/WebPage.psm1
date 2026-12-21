@@ -49,16 +49,29 @@ function ConvertTo-WebTable {
 function ConvertTo-WebLayout {
     <# .SYNOPSIS Volledige pagina rond een HTML-fragment. #>
     [OutputType([string])]
-    param([string]$Title, [string]$Active, [object[]]$Body, [int]$Refresh)
+    param([string]$Title, [string]$Active, [object[]]$Body, [int]$Refresh, [AllowNull()] [hashtable]$Session)
 
-    $links = foreach ($item in @('/', 'Overzicht'), @('/leerlingen', 'Leerlingen'), @('/import', 'Import'), @('/jaarovergang', 'Jaarovergang'), @('/runs', 'Runs')) {
-        "<a href=`"$($item[0])`"$(if ($item[0] -eq $Active) { ' aria-current="page"' })>$($item[1])</a>"
+    # Het menu toont enkel wat mag; de server controleert zelf (Get-WebAccess).
+    $user = if ($Session) { $Session.User }
+    $items = @(
+        if (-not $user) { , @('/login', 'Aanmelden') }
+        elseif (-not $user.MustChangePassword) {
+            , @('/', 'Overzicht'); , @('/leerlingen', 'Leerlingen')
+            if ($user.Role -eq 'Beheerder') { , @('/import', 'Import'); , @('/jaarovergang', 'Jaarovergang') }
+            , @('/runs', 'Runs')
+            if ($user.Role -eq 'Beheerder') { , @('/gebruikers', 'Gebruikers') }
+        }
+    )
+    $links = foreach ($item in $items) { "<a href=`"$($item[0])`"$(if ($item[0] -eq $Active) { ' aria-current="page"' })>$($item[1])</a>" }
+    $account = if ($user) {
+        "<form class=`"account`" method=`"post`" action=`"/uitloggen`">$(ConvertTo-WebTokenField $Session.Token)<span class=`"muted`">$(ConvertTo-WebText $user.DisplayName) ($(ConvertTo-WebText $user.Role))</span> " +
+        "<a href=`"/wachtwoord`">Wachtwoord wijzigen</a> <input type=`"submit`" class=`"small`" value=`"Afmelden`"></form>"
     }
     @(
         '<!DOCTYPE html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
         if ($Refresh) { "<meta http-equiv=`"refresh`" content=`"$Refresh`">" }
         "<title>$(ConvertTo-WebText $Title) - Leerlingenbeheer</title><link rel=`"stylesheet`" href=`"/style.css`"></head><body>"
-        "<header><div><strong>Leerlingenbeheer</strong><nav aria-label=`"Hoofdmenu`">$(-join $links)</nav></div></header><main>"
+        "<header><div><strong>Leerlingenbeheer</strong><nav aria-label=`"Hoofdmenu`">$(-join $links)</nav>$account</div></header><main>"
         "<h1>$(ConvertTo-WebText $Title)</h1>"
         $Body
         '</main></body></html>'
@@ -112,14 +125,21 @@ function ConvertTo-WebStudentLink {
     @{ Html = "<a href=`"$(ConvertTo-WebText $url)`">$(ConvertTo-WebText $Text)</a>" }
 }
 
+function Test-WebAdmin {
+    <# .SYNOPSIS Hoort deze sessie bij een Beheerder? Enkel om knoppen en links te tonen. #>
+    [OutputType([bool])]
+    param([AllowNull()] [hashtable]$Session)
+    [bool]($Session -and $Session.User -and $Session.User.Role -eq 'Beheerder')
+}
+
 function ConvertTo-WebErrorBox {
     <# .SYNOPSIS Foutkader uit een exception, met de foute rijen van de lijst. #>
     [OutputType([string])]
-    param([AllowNull()] [Exception]$Exception)
+    param([AllowNull()] [Exception]$Exception, [string]$Title = 'Geen plan gemaakt.')
     if (-not $Exception) { return }
     $rows = @($Exception.Data['RowErrors'] | Where-Object { $_ } | Select-Object -First 50 | ForEach-Object { "<li>$(ConvertTo-WebText $_)</li>" })
     $message = (ConvertTo-WebText $Exception.Message) -replace '\r?\n', '<br>'
-    "<div class=`"error`" role=`"alert`"><strong class=`"bad`">Geen plan gemaakt.</strong> $message$(if ($rows) { "<ul>$(-join $rows)</ul>" })</div>"
+    "<div class=`"error`" role=`"alert`"><strong class=`"bad`">$(ConvertTo-WebText $Title)</strong> $message$(if ($rows) { "<ul>$(-join $rows)</ul>" })</div>"
 }
 
 function ConvertTo-WebStatus {
@@ -135,13 +155,20 @@ function ConvertTo-WebTime {
     if ($Time) { ([datetime]$Time).ToLocalTime().ToString('dd/MM/yyyy HH:mm:ss', [cultureinfo]::InvariantCulture) } else { '' }
 }
 
+function Get-WebInitiator {
+    <# .SYNOPSIS Wie een run startte. #>
+    [OutputType([string])]
+    param([Parameter(Mandatory)] $Run)
+    if ($Run.Initiator) { $Run.Initiator } else { 'Onbekend' }
+}
+
 function ConvertTo-WebRunTable {
     <# .SYNOPSIS Tabel met runs, nieuwste eerst. #>
     param([object[]]$Run)
     if (-not $Run) { return '<p>Nog geen runs.</p>' }
-    ConvertTo-WebTable -Head 'Gestart', 'Soort', 'Status', 'Gelukt', 'Mislukt', 'Overgeslagen' -Row @(foreach ($r in $Run) {
+    ConvertTo-WebTable -Head 'Gestart', 'Door', 'Soort', 'Status', 'Gelukt', 'Mislukt', 'Overgeslagen' -Row @(foreach ($r in $Run) {
             $link = "<a href=`"/runs/$(ConvertTo-WebText $r.RunId)`">$(ConvertTo-WebTime $r.StartedAt)</a>"
-            , @(@{ Html = $link }, "$(Get-WebLabel $script:KindLabel $r.Kind)$(if ($r.Preview) { ' (preview)' })", (ConvertTo-WebStatus $r.Status), $r.Succeeded, $r.Failed, $r.Skipped)
+            , @(@{ Html = $link }, (Get-WebInitiator $r), "$(Get-WebLabel $script:KindLabel $r.Kind)$(if ($r.Preview) { ' (preview)' })", (ConvertTo-WebStatus $r.Status), $r.Succeeded, $r.Failed, $r.Skipped)
         })
 }
 
@@ -149,19 +176,19 @@ function ConvertTo-WebOverviewPage {
     <# .SYNOPSIS Startscherm: actieve leerlingen, providers en laatste runs. #>
     [CmdletBinding()]
     [OutputType([string])]
-    param([Parameter(Mandatory)] [hashtable]$Overview)
+    param([Parameter(Mandatory)] [hashtable]$Overview, [hashtable]$Session)
 
     $providers = foreach ($p in $Overview.Providers) {
         , @($p.Name, @{ Html = $(if ($p.Enabled) { '<span class="ok">Aan</span>' } else { '<span class="muted">Uit</span>' }) })
     }
-    ConvertTo-WebLayout -Title 'Overzicht' -Active '/' -Body @(
+    ConvertTo-WebLayout -Session $Session -Title 'Overzicht' -Active '/' -Body @(
         "<p class=`"muted`">$(ConvertTo-WebText $Overview.SchoolName)</p>"
         if ($Overview.ConfigError) { "<div class=`"error`" role=`"alert`"><strong class=`"bad`">Configuratie niet bruikbaar.</strong> $(ConvertTo-WebText $Overview.ConfigError)</div>" }
-        if ($Overview.Pending) { "<p class=`"notice`">$($Overview.Pending.Count) leerling(en) zijn nog niet beslist voor de jaarovergang. <a href=`"/jaarovergang`">Bekijk wie</a></p>" }
+        if ($Overview.Pending) { "<p class=`"notice`">$($Overview.Pending.Count) leerling(en) zijn nog niet beslist voor de jaarovergang.$(if (Test-WebAdmin $Session) { ' <a href="/jaarovergang">Bekijk wie</a>' })</p>" }
         '<p class="muted">Actieve leerlingen is de gewenste toestand (laatste lijst en wijzigingen). Een mislukte actie staat bij de afwijkingen.</p>'
         '<div class="grid"><section><h2>Actieve leerlingen</h2><div class="card">'
         "<p class=`"number`">$($Overview.StudentCount)</p>"
-        "<p class=`"muted`">$(if ($Overview.Classes) { ConvertTo-WebText (($Overview.Classes | ForEach-Object { "$($_.Name) ($($_.Count))" }) -join ', ') } else { 'Nog geen leerlingen. Begin met een import.' })</p>"
+        "<p class=`"muted`">$(if ($Overview.Classes) { ConvertTo-WebText (($Overview.Classes | ForEach-Object { "$($_.Name) ($($_.Count))" }) -join ', ') } else { 'Nog geen leerlingen. Een beheerder begint met een import.' })</p>"
         '<p><a href="/leerlingen">Alle leerlingen</a></p>'
         '</div></section><section><h2>Wijkt af op een platform</h2><div class="card">'
         "<p class=`"number$(if ($Overview.DeviatingCount) { ' bad' })`">$($Overview.DeviatingCount)</p>"
@@ -182,14 +209,14 @@ function ConvertTo-WebImportPage {
     <# .SYNOPSIS Formulier voor een leerlingenlijst. #>
     [CmdletBinding()]
     [OutputType([string])]
-    param([Parameter(Mandatory)] [string]$Token, [Exception]$Exception)
+    param([Parameter(Mandatory)] [hashtable]$Session, [Exception]$Exception)
 
-    ConvertTo-WebLayout -Title 'Import' -Active '/import' -Body @(
+    ConvertTo-WebLayout -Session $Session -Title 'Import' -Active '/import' -Body @(
         '<p>Laad de volledige leerlingenlijst op. Je krijgt eerst een plan te zien; er wijzigt niets tot je het goedkeurt.</p>'
         ConvertTo-WebErrorBox $Exception
         '<p class="notice">Wie niet in de lijst staat, wordt uitgeschreven. Gebruik dus altijd de volledige lijst.</p>'
         '<form class="card" method="post" action="/import" enctype="multipart/form-data">'
-        ConvertTo-WebTokenField $Token
+        ConvertTo-WebTokenField $Session.Token
         '<label for="list">Leerlingenlijst</label><input type="file" id="list" name="InputPath" accept=".csv,.xlsx" required>'
         '<p class="muted">CSV of Excel (.xlsx), maximum 5 MB. CSV bij voorkeur als "CSV UTF-8"; een lijst in Windows-codering wordt ook gelezen, met een waarschuwing.</p>'
         '<p><strong>Verplichte kolommen:</strong> Internnummer, Voornaam, Naam en Klas. Optioneel: Groep en Geboortedatum.</p>'
@@ -245,7 +272,7 @@ function ConvertTo-WebPromotionPage {
     [CmdletBinding()]
     [OutputType([string])]
     param(
-        [Parameter(Mandatory)] [string]$Token,
+        [Parameter(Mandatory)] [hashtable]$Session,
         [Parameter(Mandatory)] [hashtable]$Overview,
         [Exception]$Exception,
         [hashtable]$Choice = @{},
@@ -255,14 +282,14 @@ function ConvertTo-WebPromotionPage {
 
     if (-not $EffectiveDate) { $EffectiveDate = $Overview.EffectiveDate.ToString('yyyy-MM-dd') }
     $year = ConvertTo-WebText $Overview.SchoolYear
-    ConvertTo-WebLayout -Title 'Jaarovergang' -Active '/jaarovergang' -Body @(
+    ConvertTo-WebLayout -Session $Session -Title 'Jaarovergang' -Active '/jaarovergang' -Body @(
         '<p>Beslis wie doorgaat, blijft zitten of vertrekt. Je krijgt eerst een plan te zien.</p>'
         ConvertTo-WebErrorBox $Exception
         if (-not $Overview.HasMapping) { '<p class="notice">In de configuratie staat nog geen <code>ClassProgression</code>.</p>' }
         if ($Overview.Pending) {
             "<h2>Nog niet beslist ($(@($Overview.Pending).Count))</h2>"
             "<p>Voor schooljaar $(ConvertTo-WebText $Overview.Pending[0].SchoolYear). Wie op <strong>Nog niet beslist</strong> blijft staan, komt niet in het plan: die blijft actief in de huidige klas en je beslist later.</p>"
-            "<form method=`"post`" action=`"/jaarovergang/keuzes`">$(ConvertTo-WebTokenField $Token)"
+            "<form method=`"post`" action=`"/jaarovergang/keuzes`">$(ConvertTo-WebTokenField $Session.Token)"
             ConvertTo-WebTable -Head 'Naam', 'Huidige klas', 'Beslissing', 'Internnummer' -Row @(foreach ($p in $Overview.Pending) {
                     , @((ConvertTo-WebStudentLink $p.InternalNumber "$($p.FirstName) $($p.LastName)"), $p.ClassCode, @{ Html = (ConvertTo-WebChoiceSelect $p $Choice[$p.InternalNumber]) }, $p.InternalNumber)
                 })
@@ -270,7 +297,7 @@ function ConvertTo-WebPromotionPage {
             '<h2>Jaarovergang voor alle klassen</h2>'
         }
         '<form class="card" method="post" action="/jaarovergang" enctype="multipart/form-data">'
-        ConvertTo-WebTokenField $Token
+        ConvertTo-WebTokenField $Session.Token
         "<label for=`"date`">Ingangsdatum</label><input type=`"date`" id=`"date`" name=`"EffectiveDate`" value=`"$(ConvertTo-WebText $EffectiveDate)`" required>"
         '<p class="muted">Bepaalt ook het schooljaar. AD kent geen ingangsdatum en voert alles meteen uit.</p>'
         if ($Overview.Pending) { "<p class=`"muted`">Voorgesteld: de start van $(ConvertTo-WebText $Overview.Pending[0].SchoolYear), want voor dat schooljaar zijn nog leerlingen niet beslist.</p>" }
@@ -342,7 +369,7 @@ function ConvertTo-WebPlanPage {
     [OutputType([string])]
     param(
         [Parameter(Mandatory)] [hashtable]$Entry,
-        [Parameter(Mandatory)] [string]$Token,
+        [Parameter(Mandatory)] [hashtable]$Session,
         [string]$Problem,
         $Run,
         [object[]]$Report = @(),
@@ -358,7 +385,7 @@ function ConvertTo-WebPlanPage {
 
     if ($Entry.Status -eq 'Running') {
         $done = $Run.Succeeded + $Run.Failed + $Run.Skipped
-        return ConvertTo-WebLayout -Title 'Plan wordt uitgevoerd' -Active $active -Refresh 2 -Body @(
+        return ConvertTo-WebLayout -Session $Session -Title 'Plan wordt uitgevoerd' -Active $active -Refresh 2 -Body @(
             $intro
             "<div class=`"card`"><label for=`"p`">$done van $count acties</label><progress id=`"p`" max=`"$([math]::Max(1, $count))`" value=`"$done`"></progress></div>"
             '<p class="muted">Deze pagina ververst vanzelf. Je mag ze sluiten; stop de server niet tijdens de uitvoering.</p>'
@@ -367,7 +394,7 @@ function ConvertTo-WebPlanPage {
 
     if ($Entry.Status -in 'Done', 'Failed') {
         $title = if ($Entry.Status -eq 'Failed') { 'Uitvoering afgebroken' } elseif ($Run.Status -eq 'Succeeded') { 'Plan uitgevoerd' } else { 'Plan uitgevoerd met fouten' }
-        return ConvertTo-WebLayout -Title $title -Active $active -Body @(
+        return ConvertTo-WebLayout -Session $Session -Title $title -Active $active -Body @(
             $intro
             if ($Entry.Message) { "<div class=`"error`" role=`"alert`"><strong class=`"bad`">Fout.</strong> $(ConvertTo-WebText $Entry.Message)</div>" }
             if ($Entry.RunId) {
@@ -390,7 +417,7 @@ function ConvertTo-WebPlanPage {
     if ($Entry.Status -eq 'Refused') { $Problem = $Entry.Message }
     $names = @{}
     foreach ($s in @($plan.Students) + @($plan.Leavers)) { $names[$s.InternalNumber] = "$($s.FirstName) $($s.LastName)" }
-    ConvertTo-WebLayout -Title "Plan: $(if ($isPromotion -and $plan.Scoped) { 'Klaskeuze' } elseif ($plan.Kind -eq 'Manual') { 'Manuele wijziging' } else { Get-WebLabel $script:KindLabel $plan.Kind })" -Active $active -Body @(
+    ConvertTo-WebLayout -Session $Session -Title "Plan: $(if ($isPromotion -and $plan.Scoped) { 'Klaskeuze' } elseif ($plan.Kind -eq 'Manual') { 'Manuele wijziging' } else { Get-WebLabel $script:KindLabel $plan.Kind })" -Active $active -Body @(
         $intro
         if ($Problem) { "<div class=`"error`" role=`"alert`"><strong class=`"bad`">Dit plan kan niet uitgevoerd worden.</strong> $(ConvertTo-WebText $Problem)</div>" }
         ConvertTo-WebList -Class 'notice' -Title 'Waarschuwingen' -Item $Entry.Warnings
@@ -402,7 +429,7 @@ function ConvertTo-WebPlanPage {
         elseif (-not $count) { '<p><strong>Niets te doen.</strong> Alles is al in orde.</p>' }
         if ($Problem -or -not ($count -or $plan.StateChanges)) { "<a class=`"button`" href=`"$(if ($returnUrl) { $returnUrl } else { $active })`">Nieuw plan maken</a>" }
         else {
-            "<form method=`"post`" action=`"/plan/$(ConvertTo-WebText $Entry.Id)`">$(ConvertTo-WebTokenField $Token)"
+            "<form method=`"post`" action=`"/plan/$(ConvertTo-WebText $Entry.Id)`">$(ConvertTo-WebTokenField $Session.Token)"
             "<button>$(if ($count) { 'Goedkeuren en uitvoeren' } else { 'Goedkeuren' })</button></form>"
         }
         if ($plan.Promotions) {
@@ -430,8 +457,8 @@ function ConvertTo-WebRunListPage {
     <# .SYNOPSIS Lijst met runs. #>
     [CmdletBinding()]
     [OutputType([string])]
-    param([object[]]$Run = @())
-    ConvertTo-WebLayout -Title 'Runs' -Active '/runs' -Body @(
+    param([object[]]$Run = @(), [hashtable]$Session)
+    ConvertTo-WebLayout -Session $Session -Title 'Runs' -Active '/runs' -Body @(
         '<p>De laatste 100 runs, ook die van het script. Klik op een tijdstip voor het rapport.</p>'
         ConvertTo-WebRunTable $Run
     )
@@ -441,11 +468,11 @@ function ConvertTo-WebRunPage {
     <# .SYNOPSIS Rapport, fouten en alle acties van één run. #>
     [CmdletBinding()]
     [OutputType([string])]
-    param([Parameter(Mandatory)] $Run, [object[]]$Report = @(), [hashtable]$Name = @{})
+    param([Parameter(Mandatory)] $Run, [object[]]$Report = @(), [hashtable]$Name = @{}, [hashtable]$Session)
 
-    ConvertTo-WebLayout -Title "Run: $(Get-WebLabel $script:KindLabel $Run.Kind)$(if ($Run.Preview) { ' (preview)' })" -Active '/runs' -Body @(
+    ConvertTo-WebLayout -Session $Session -Title "Run: $(Get-WebLabel $script:KindLabel $Run.Kind)$(if ($Run.Preview) { ' (preview)' })" -Active '/runs' -Body @(
         "<p>Status: $((ConvertTo-WebStatus $Run.Status).Html)</p>"
-        "<p class=`"muted`">Gestart $(ConvertTo-WebTime $Run.StartedAt)$(if ($Run.FinishedAt) { ", klaar $(ConvertTo-WebTime $Run.FinishedAt)" }). Run-ID <code>$(ConvertTo-WebText $Run.RunId)</code></p>"
+        "<p class=`"muted`">Gestart door $(ConvertTo-WebText (Get-WebInitiator $Run)) op $(ConvertTo-WebTime $Run.StartedAt)$(if ($Run.FinishedAt) { ", klaar $(ConvertTo-WebTime $Run.FinishedAt)" }). Run-ID <code>$(ConvertTo-WebText $Run.RunId)</code></p>"
         '<h2>Rapport</h2>'
         ConvertTo-WebReport -Report $Report -Audit $Run.Audit -Name $Name
         if ($Report) {
@@ -472,7 +499,7 @@ function ConvertTo-WebStudentListPage {
     <# .SYNOPSIS Leerlingen met zoekveld, filters en pagina's. Gewoon GET-formulier. #>
     [CmdletBinding()]
     [OutputType([string])]
-    param([Parameter(Mandatory)] [hashtable]$List)
+    param([Parameter(Mandatory)] [hashtable]$List, [hashtable]$Session)
 
     $statusOptions = @(@('actief', 'Actief'), @('uitgeschreven', 'Uitgeschreven'), @('afwijkend', 'Wijkt af op een platform'), @('alle', 'Alle'))
     $pager = if ($List.PageCount -gt 1) {
@@ -482,7 +509,7 @@ function ConvertTo-WebStudentListPage {
         }
         "<nav class=`"pages`" aria-label=`"Pagina's`">Pagina $(-join $links)</nav>"
     }
-    ConvertTo-WebLayout -Title 'Leerlingen' -Active '/leerlingen' -Body @(
+    ConvertTo-WebLayout -Session $Session -Title 'Leerlingen' -Active '/leerlingen' -Body @(
         if ($List.ConfigError) { "<div class=`"error`" role=`"alert`"><strong class=`"bad`">Configuratie niet bruikbaar, afwijkingen zijn niet te bepalen.</strong> $(ConvertTo-WebText $List.ConfigError)</div>" }
         '<form class="card filter" method="get" action="/leerlingen">'
         "<div><label for=`"zoek`">Zoeken</label><input type=`"search`" id=`"zoek`" name=`"zoek`" value=`"$(ConvertTo-WebText $List.Search)`" placeholder=`"Naam, nummer of gebruikersnaam`"></div>"
@@ -506,7 +533,7 @@ function ConvertTo-WebStudentPage {
     <# .SYNOPSIS Detail van één leerling: toestand per platform, formulieren en geschiedenis. #>
     [CmdletBinding()]
     [OutputType([string])]
-    param([Parameter(Mandatory)] [hashtable]$Detail, [Parameter(Mandatory)] [string]$Token, [Exception]$Exception)
+    param([Parameter(Mandatory)] [hashtable]$Detail, [Parameter(Mandatory)] [hashtable]$Session, [Exception]$Exception)
 
     $s = $Detail.Student
     $isActive = $s.Status -eq 'Active'
@@ -518,9 +545,9 @@ function ConvertTo-WebStudentPage {
                 'StillActive' { "$($a.Provider): het account is nog actief, terwijl de leerling uitgeschreven is." }
             }
         })
-    $hidden = "$(ConvertTo-WebTokenField $Token)<input type=`"hidden`" name=`"nummer`" value=`"$(ConvertTo-WebText $s.InternalNumber)`">"
+    $hidden = "$(ConvertTo-WebTokenField $Session.Token)<input type=`"hidden`" name=`"nummer`" value=`"$(ConvertTo-WebText $s.InternalNumber)`">"
 
-    ConvertTo-WebLayout -Title "$($s.FirstName) $($s.LastName)" -Active '/leerlingen' -Body @(
+    ConvertTo-WebLayout -Session $Session -Title "$($s.FirstName) $($s.LastName)" -Active '/leerlingen' -Body @(
         ConvertTo-WebErrorBox $Exception
         "<dl class=`"card`"><div><dt>Internnummer</dt><dd>$(ConvertTo-WebText $s.InternalNumber)</dd></div><div><dt>$(if ($isActive) { 'Gewenste klas' } else { 'Laatste klas' })</dt><dd>$(ConvertTo-WebText $s.ClassCode)</dd></div><div><dt>Status</dt><dd>$(Get-WebLabel $script:StudentLabel $s.Status)</dd></div><div><dt>Geboortedatum</dt><dd>$(if ($s.BirthDate) { $s.BirthDate.ToString('dd/MM/yyyy', [cultureinfo]::InvariantCulture) } else { 'Onbekend' })</dd></div></dl>"
         ConvertTo-WebList -Class 'notice' -Title 'Wijkt af van de gewenste toestand' -Item $deviations
@@ -541,7 +568,7 @@ function ConvertTo-WebStudentPage {
         '<h2>Wijzigen</h2>'
         '<p>Je krijgt eerst een plan te zien, enkel voor deze leerling. <strong>Pas ook de leerlingenlijst (WISA) aan</strong>, anders draait de volgende import de wijziging terug.</p>'
         '<div class="grid">'
-        if ($Detail.Pending) {
+        if ($Detail.Pending -and (Test-WebAdmin $Session)) {
             "<form class=`"card`" method=`"post`" action=`"/leerling`"><h3>Beslissing $(ConvertTo-WebText $Detail.Pending.SchoolYear)</h3>$hidden<input type=`"hidden`" name=`"actie`" value=`"keuze`">"
             "<label for=`"keuze`">Beslissing</label>$(ConvertTo-WebChoiceSelect $Detail.Pending -Id 'keuze')"
             '<div><button>Plan maken</button></div></form>'
@@ -577,17 +604,17 @@ function ConvertTo-WebStudentAddPage {
     <# .SYNOPSIS Formulier om één leerling toe te voegen of opnieuw in te schrijven. Form = eerder ingevulde waarden. #>
     [CmdletBinding()]
     [OutputType([string])]
-    param([Parameter(Mandatory)] [string]$Token, [object[]]$Class = @(), [hashtable]$Form = @{}, [Exception]$Exception)
+    param([Parameter(Mandatory)] [hashtable]$Session, [object[]]$Class = @(), [hashtable]$Form = @{}, [Exception]$Exception)
 
     $field = {
         param($Id, $Name, $Label, $Type, $Extra)
         "<label for=`"$Id`">$Label</label><input type=`"$Type`" id=`"$Id`" name=`"$Name`" value=`"$(ConvertTo-WebText $Form[$Name])`" $Extra>"
     }
-    ConvertTo-WebLayout -Title 'Leerling toevoegen' -Active '/leerlingen' -Body @(
+    ConvertTo-WebLayout -Session $Session -Title 'Leerling toevoegen' -Active '/leerlingen' -Body @(
         '<p>Je krijgt eerst een plan te zien, enkel voor deze leerling. Bestaat het nummer al als uitgeschreven leerling, dan worden de oude accounts geheractiveerd.</p>'
         ConvertTo-WebErrorBox $Exception
         '<p class="notice">Voeg de leerling ook toe aan de leerlingenlijst (WISA). Anders schrijft de volgende import hem of haar weer uit.</p>'
-        "<form class=`"card`" method=`"post`" action=`"/leerlingen/toevoegen`">$(ConvertTo-WebTokenField $Token)"
+        "<form class=`"card`" method=`"post`" action=`"/leerlingen/toevoegen`">$(ConvertTo-WebTokenField $Session.Token)"
         & $field 'nummer' 'InternalNumber' 'Internnummer' 'text' 'required maxlength="50"'
         & $field 'voornaam' 'FirstName' 'Voornaam' 'text' 'required maxlength="100"'
         & $field 'naam' 'LastName' 'Naam' 'text' 'required maxlength="100"'
@@ -598,13 +625,95 @@ function ConvertTo-WebStudentAddPage {
     )
 }
 
+function ConvertTo-WebLoginPage {
+    <# .SYNOPSIS Aanmelden, of uitleg als er nog geen gebruikers zijn. #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)] [hashtable]$Session, [string]$ReturnUrl = '/', [string]$Username, [switch]$NoUsers, [switch]$Failed)
+
+    ConvertTo-WebLayout -Title 'Aanmelden' -Active '/login' -Body @(
+        if ($NoUsers) {
+            '<div class="notice"><strong>Er zijn nog geen gebruikers.</strong><p>Maak de eerste beheerder in PowerShell, in de map van het project, en laad deze pagina daarna opnieuw:</p>'
+            '<p><code>./scripts/New-WebUser.ps1</code></p><p>Met Docker: <code>docker compose run --rm pwsh -File ./scripts/New-WebUser.ps1</code></p></div>'
+        }
+        if ($Failed) { '<div class="error" role="alert"><strong class="bad">Aanmelden mislukt.</strong> De gebruikersnaam of het wachtwoord klopt niet, of het account is niet actief of tijdelijk geblokkeerd. Na 5 mislukte pogingen duurt een blokkering 15 minuten.</div>' }
+        if (-not $NoUsers) {
+            "<form class=`"card`" method=`"post`" action=`"/login`">$(ConvertTo-WebTokenField $Session.Token)<input type=`"hidden`" name=`"terug`" value=`"$(ConvertTo-WebText $ReturnUrl)`">"
+            "<label for=`"naam`">Gebruikersnaam</label><input type=`"text`" id=`"naam`" name=`"gebruikersnaam`" value=`"$(ConvertTo-WebText $Username)`" required maxlength=`"64`" autocomplete=`"username`">"
+            '<label for="ww">Wachtwoord</label><input type="password" id="ww" name="wachtwoord" required autocomplete="current-password">'
+            '<div><button>Aanmelden</button></div></form>'
+            '<p class="muted">Wachtwoord vergeten? Een beheerder kan het opnieuw instellen.</p>'
+        }
+    )
+}
+
+function ConvertTo-WebPasswordPage {
+    <# .SYNOPSIS Eigen wachtwoord wijzigen; verplicht na een tijdelijk wachtwoord. #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)] [hashtable]$Session, [Exception]$Exception)
+
+    ConvertTo-WebLayout -Session $Session -Title 'Wachtwoord wijzigen' -Active '/wachtwoord' -Body @(
+        if ($Session.User.MustChangePassword) { '<p class="notice">Je wachtwoord is tijdelijk. Kies eerst een eigen wachtwoord.</p>' }
+        ConvertTo-WebErrorBox $Exception -Title 'Wachtwoord niet gewijzigd.'
+        "<form class=`"card`" method=`"post`" action=`"/wachtwoord`">$(ConvertTo-WebTokenField $Session.Token)"
+        '<label for="huidig">Huidig wachtwoord</label><input type="password" id="huidig" name="huidig" required autocomplete="current-password">'
+        '<label for="nieuw">Nieuw wachtwoord</label><input type="password" id="nieuw" name="nieuw" required minlength="12" autocomplete="new-password">'
+        '<label for="herhaal">Herhaal het nieuwe wachtwoord</label><input type="password" id="herhaal" name="herhaal" required minlength="12" autocomplete="new-password">'
+        '<p class="muted">Minstens 12 tekens. Op andere toestellen of browsers word je afgemeld.</p><div><button>Wijzigen</button></div></form>'
+    )
+}
+
+function ConvertTo-WebUserPage {
+    <#
+    .SYNOPSIS
+        Gebruikers van de webinterface met hun acties.
+    .PARAMETER Changed
+        Gebruiker met TemporaryPassword (Invoke-WebUserAction): dat wachtwoord staat enkel op deze ene pagina.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)] [hashtable]$Session, [object[]]$User = @(), $Changed, [Exception]$Exception, [hashtable]$Form = @{})
+
+    $roles = 'Medewerker', 'Beheerder'
+    $button = {
+        param($Id, $Action, $Label)
+        "<form method=`"post`" action=`"/gebruikers`">$(ConvertTo-WebTokenField $Session.Token)<input type=`"hidden`" name=`"id`" value=`"$Id`"><button class=`"small`" name=`"actie`" value=`"$Action`">$Label</button></form>"
+    }
+    ConvertTo-WebLayout -Session $Session -Title 'Gebruikers' -Active '/gebruikers' -Body @(
+        '<p>Wie mag aanmelden op deze webinterface. Een <strong>Beheerder</strong> mag alles; een <strong>Medewerker</strong> raadpleegt leerlingen en runs en wijzigt één leerling tegelijk.</p>'
+        ConvertTo-WebErrorBox $Exception -Title 'Niet gewijzigd.'
+        if ($Changed) {
+            "<div class=`"notice`" role=`"status`"><strong>Tijdelijk wachtwoord voor $(ConvertTo-WebText $Changed.Username):</strong> <code>$(ConvertTo-WebText ([Net.NetworkCredential]::new('', $Changed.TemporaryPassword).Password))</code>"
+            '<p>Je ziet dit maar één keer. Geef het persoonlijk door; bij de eerste login moet het gewijzigd worden.</p></div>'
+        }
+        ConvertTo-WebTable -Head 'Gebruikersnaam', 'Naam', 'Rol', 'Status', 'Laatste login', 'Acties' -Row @(foreach ($u in $User) {
+                $status = if (-not $u.Active) { '<span class="muted">Niet actief</span>' } elseif ($u.Locked) { "<span class=`"bad`">Geblokkeerd tot $(ConvertTo-WebTime $u.LockedUntil)</span>" } else { '<span class="ok">Actief</span>' }
+                if ($u.MustChangePassword) { $status += '<br><span class="muted">Tijdelijk wachtwoord</span>' }
+                $role = "<form method=`"post`" action=`"/gebruikers`">$(ConvertTo-WebTokenField $Session.Token)<input type=`"hidden`" name=`"id`" value=`"$($u.Id)`">$(ConvertTo-WebSelect -Name 'rol' -Label "Rol van $($u.Username)" -Selected $u.Role -Option $roles) <button class=`"small`" name=`"actie`" value=`"rol`">Rol wijzigen</button></form>"
+                $actions = @(
+                    if ($u.Locked) { & $button $u.Id 'ontgrendelen' 'Ontgrendelen' }
+                    if ($u.Id -ne $Session.User.Id) { & $button $u.Id 'wachtwoord' 'Nieuw tijdelijk wachtwoord' }
+                    if ($u.Active) { & $button $u.Id 'deactiveren' 'Deactiveren' } else { & $button $u.Id 'activeren' 'Activeren' }
+                ) -join ''
+                , @($u.Username, $u.DisplayName, @{ Html = $role }, @{ Html = $status }, (ConvertTo-WebTime $u.LastLoginAt), @{ Html = "<div class=`"actions`">$actions</div>" })
+            })
+        '<p class="muted">Gebruikers worden niet verwijderd, enkel gedeactiveerd: bij de runs blijft staan wie wat deed. Deactiveren en een nieuw wachtwoord beëindigen open sessies meteen.</p>'
+        "<h2>Gebruiker toevoegen</h2><form class=`"card`" method=`"post`" action=`"/gebruikers`">$(ConvertTo-WebTokenField $Session.Token)<input type=`"hidden`" name=`"actie`" value=`"toevoegen`">"
+        "<label for=`"gebruikersnaam`">Gebruikersnaam</label><input type=`"text`" id=`"gebruikersnaam`" name=`"gebruikersnaam`" value=`"$(ConvertTo-WebText $Form['gebruikersnaam'])`" required maxlength=`"64`" autocomplete=`"off`">"
+        "<label for=`"naam`">Naam</label><input type=`"text`" id=`"naam`" name=`"naam`" value=`"$(ConvertTo-WebText $Form['naam'])`" maxlength=`"100`">"
+        "<label for=`"rol`">Rol</label>$(ConvertTo-WebSelect -Name 'rol' -Id 'rol' -Selected $Form['rol'] -Option $roles)"
+        '<p class="muted">Je krijgt een tijdelijk wachtwoord te zien om door te geven.</p><div><button>Toevoegen</button></div></form>'
+    )
+}
+
 function ConvertTo-WebMessagePage {
     <# .SYNOPSIS Eenvoudige pagina met een melding (fout 403, 404, 500). #>
     [CmdletBinding()]
     [OutputType([string])]
-    param([Parameter(Mandatory)] [string]$Title, [Parameter(Mandatory)] [string]$Message)
-    ConvertTo-WebLayout -Title $Title -Active '' -Body "<p>$(ConvertTo-WebText $Message)</p>"
+    param([Parameter(Mandatory)] [string]$Title, [Parameter(Mandatory)] [string]$Message, [hashtable]$Session)
+    ConvertTo-WebLayout -Session $Session -Title $Title -Active '' -Body "<p>$(ConvertTo-WebText $Message)</p>"
 }
 
 Export-ModuleMember -Function ConvertTo-WebText, Get-WebPlanSummary, ConvertTo-WebStudentListPage, ConvertTo-WebStudentPage, ConvertTo-WebStudentAddPage, ConvertTo-WebOverviewPage, ConvertTo-WebImportPage, ConvertTo-WebPromotionPage, ConvertTo-WebPlanPage,
-ConvertTo-WebRunListPage, ConvertTo-WebRunPage, ConvertTo-WebMessagePage
+ConvertTo-WebRunListPage, ConvertTo-WebRunPage, ConvertTo-WebMessagePage, ConvertTo-WebLoginPage, ConvertTo-WebPasswordPage, ConvertTo-WebUserPage

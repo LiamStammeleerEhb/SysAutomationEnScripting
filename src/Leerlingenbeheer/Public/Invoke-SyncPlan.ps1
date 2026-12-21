@@ -13,6 +13,8 @@ function Invoke-SyncPlan {
         Pad naar de state-database.
     .PARAMETER ExpectedState
         Vingerafdruk (Get-StateFingerprint) van vóór het plan. Is de state intussen gewijzigd, dan start de run niet.
+    .PARAMETER Initiator
+        Wie de run start (webgebruiker of gebruiker van het besturingssysteem); komt bij de run te staan.
     .EXAMPLE
         $plan | Invoke-SyncPlan -Database $db -Provider $providers -PasswordExportPath ./out/wachtwoorden.csv
     #>
@@ -34,7 +36,9 @@ function Invoke-SyncPlan {
 
         [string]$PasswordExportPath,
 
-        [string]$ExpectedState
+        [string]$ExpectedState,
+
+        [string]$Initiator
     )
 
     process {
@@ -59,7 +63,7 @@ function Invoke-SyncPlan {
                 throw $exception
             }
 
-            $runId = Start-StateRun -Database $Database -Kind $Plan.Kind -Preview:$preview
+            $runId = Start-StateRun -Database $Database -Kind $Plan.Kind -Preview:$preview -Initiator $Initiator
             $passwords = @{}      # internnummer -> SecureString (enkel in geheugen)
             $exported = [ordered]@{}  # internnummer -> exportregel, enkel na geslaagde Create
             $runStatus = $null

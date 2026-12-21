@@ -200,6 +200,7 @@ foreach ($step in $steps) {
     }
 }
 if (-not $WhatIfPreference) {
+    Write-Host 'Eerste keer? Maak een beheerder voor de webinterface:  ./scripts/New-WebUser.ps1'
     Write-Host 'Klaar. Start de webinterface met de snelkoppeling op het bureaublad, of met:  ./web/server.ps1 -Browse' -ForegroundColor Green
 }
 exit 0

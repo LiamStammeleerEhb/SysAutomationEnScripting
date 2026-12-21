@@ -17,17 +17,15 @@ BeforeAll {
 }
 "@ | Set-Content $config
     $db = Join-Path $TestDrive 'state.sqlite'
+    . "$PSScriptRoot/WebServer.ps1"
     $port = 18091
     $base = "http://127.0.0.1:$port"
     $log = Join-Path $TestDrive 'server.log'
-    $server = Start-Process pwsh -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err" -ArgumentList @(
-        '-NoLogo', '-NonInteractive', '-File', "`"$root/web/server.ps1`"", '-Port', $port, '-ConfigPath', "`"$config`"",
-        '-DatabasePath', "`"$db`"", '-OutputPath', "`"$(Join-Path $TestDrive 'out')`"")
-    $ready = $false
-    foreach ($try in 1..60) {
-        try { Invoke-WebRequest "$base/" -TimeoutSec 2 | Out-Null; $ready = $true; break } catch { Start-Sleep -Milliseconds 500 }
-    }
-    if (-not $ready) { throw "Webinterface start niet: $(Get-Content $log, "$log.err" -Raw)" }
+    $secret = New-TestUser -Database $db -Username beheer -Role Beheerder
+    $server = Start-WebServer -Port $port -ConfigPath $config -DatabasePath $db -OutputPath (Join-Path $TestDrive 'out') -Log $log
+    # Elke aanvraag hieronder gebeurt als aangemelde beheerder. Telkens een nieuwe sessie met hetzelfde cookie: -WebSession onthoudt ook headers en Content-Type.
+    $cookies = (Connect-TestUser -Base $base -Username beheer -Password $secret).Cookies
+    $PSDefaultParameterValues = @{ 'Invoke-WebRequest:WebSession' = { $s = [Microsoft.PowerShell.Commands.WebRequestSession]::new(); $s.Cookies = $cookies; $s } }
 
     function Get-Token { [regex]::Match((Invoke-WebRequest "$base/import").Content, 'name="token" value="([^"]+)"').Groups[1].Value }
     function Send-Form([string]$Path, [hashtable]$Form) { Invoke-WebRequest "$base$Path" -Method Post -Form $Form -SkipHttpErrorCheck }
@@ -162,6 +160,7 @@ Describe 'Webinterface' -Tag 'Mock' {
         $runs | Should -Match $run.RunId
         $page = (Invoke-WebRequest "$base/runs/$($run.RunId)").Content
         $page | Should -Match 'Klas wijzigen'
+        $page | Should -Match 'Gestart door beheer op'
         $text = $runs + $page + (Get-Content $log -Raw)
         if ($env:SMARTSCHOOL_ACCESSCODE) { $text | Should -Not -Match ([regex]::Escape($env:SMARTSCHOOL_ACCESSCODE)) }
         foreach ($row in Get-ChildItem (Join-Path $TestDrive 'out') -Filter 'wachtwoorden-*' | Import-Csv -Delimiter ';') {

@@ -15,7 +15,9 @@ function Start-StateRun {
         [ValidateSet('Import', 'JaarOvergang', 'Manual')]
         [string]$Kind,
 
-        [switch]$Preview
+        [switch]$Preview,
+
+        [string]$Initiator
     )
 
     $runId = [guid]::NewGuid().ToString()
@@ -23,7 +25,8 @@ function Start-StateRun {
         id      = $runId
         kind    = $Kind
         whatIf  = [int]$Preview.IsPresent
+        starter = if ($Initiator) { $Initiator } else { $null }
         now     = [datetime]::UtcNow.ToString('o')
-    } -Query 'INSERT INTO runs (run_id, kind, what_if, started_at) VALUES (@id, @kind, @whatIf, @now);' | Out-Null
+    } -Query 'INSERT INTO runs (run_id, kind, what_if, initiator, started_at) VALUES (@id, @kind, @whatIf, @starter, @now);' | Out-Null
     $runId
 }

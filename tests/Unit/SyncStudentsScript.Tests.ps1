@@ -37,6 +37,7 @@ Describe 'Sync-Students.ps1' {
         $fake.Context.Calls | Should -BeNullOrEmpty
         $db = Initialize-StateDatabase -Path $script:DatabasePath
         (Get-StateRun -Database $db).Preview | Should -BeTrue
+        (Get-StateRun -Database $db).Initiator | Should -Be ([Environment]::UserName)
     }
 
     It '-Force voert uit, exporteert wachtwoorden en schrijft een log' {

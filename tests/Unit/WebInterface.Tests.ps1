@@ -4,10 +4,12 @@ BeforeAll {
     Import-Module "$PSScriptRoot/../../web/WebLogic.psm1", "$PSScriptRoot/../../web/WebPage.psm1" -Force
     . "$PSScriptRoot/Fakes/New-FakeProvider.ps1"
 
+    # Pagina's en plannen horen bij een aangemelde gebruiker; login en rollen: tests/Unit/WebLogin.Tests.ps1.
+    $admin = [pscustomobject]@{ Id = 1; Username = 'beheer'; DisplayName = 'Beheer'; Role = 'Beheerder'; MustChangePassword = $false; SessionVersion = 1 }
     function New-Upload([string]$Name, [string]$Text) { @{ FileName = $Name; Bytes = [Text.Encoding]::UTF8.GetBytes($Text) } }
-    function Add-ImportPlan([string]$Text = $script:List) { Add-WebPlan -Context $web -Kind Import -Upload @{ InputPath = New-Upload 'lijst.csv' $Text } }
+    function Add-ImportPlan([string]$Text = $script:List) { Add-WebPlan -Context $web -User $admin -Kind Import -Upload @{ InputPath = New-Upload 'lijst.csv' $Text } }
     function Invoke-Approved([string]$Id) {
-        Approve-WebPlan -Context $web -Id $Id | Should -BeTrue
+        Approve-WebPlan -Context $web -User $admin -Id $Id | Should -BeTrue
         Invoke-WebPlan -Context $web -Id $Id
         $web.Plans[$Id]
     }
@@ -24,6 +26,7 @@ Describe 'Webinterface: logica' {
             Set-Content $configPath
         $db = Join-Path $dir 'state.sqlite'
         $web = Initialize-WebContext -ConfigPath $configPath -DatabasePath $db -OutputPath (Join-Path $dir 'out') -Port 8090
+        $session = New-WebSession -Context $web -User $admin
         $script:fake = New-FakeProvider -Name 'Fake'
         Mock Initialize-AccountProvider -ModuleName WebLogic { $script:fake }
     }
@@ -34,9 +37,11 @@ Describe 'Webinterface: logica' {
     }
 
     It 'aanvaardt enkel het eigen token' {
-        $web.Token.Length | Should -Be 64
-        Test-WebToken -Context $web -Token $web.Token | Should -BeTrue
-        foreach ($bad in '', $null, 'x', $web.Token.Substring(1)) { Test-WebToken -Context $web -Token $bad | Should -BeFalse }
+        $session.Token.Length | Should -Be 64
+        Test-WebToken -Session $session -Token $session.Token | Should -BeTrue
+        foreach ($bad in '', $null, 'x', $session.Token.Substring(1)) { Test-WebToken -Session $session -Token $bad | Should -BeFalse }
+        Test-WebToken -Session (New-WebSession -Context $web -User $admin) -Token $session.Token | Should -BeFalse
+        Test-WebToken -Session $null -Token '' | Should -BeFalse
     }
 
     It 'weigert uploads met verkeerd type, inhoud of grootte' {
@@ -81,7 +86,7 @@ Describe 'Webinterface: logica' {
     It 'leest ook een Excel-lijst' {
         $xlsx = Join-Path $TestDrive "lijst-$([guid]::NewGuid()).xlsx"
         $script:List | ConvertFrom-Csv -Delimiter ';' | Export-Excel -Path $xlsx
-        $id = Add-WebPlan -Context $web -Kind Import -Upload @{ InputPath = @{ FileName = 'Lijst.XLSX'; Bytes = [IO.File]::ReadAllBytes($xlsx) } }
+        $id = Add-WebPlan -Context $web -User $admin -Kind Import -Upload @{ InputPath = @{ FileName = 'Lijst.XLSX'; Bytes = [IO.File]::ReadAllBytes($xlsx) } }
         $web.Plans[$id].Plan.Items.InternalNumber | Should -Be @('1001', '1002')
     }
 
@@ -99,25 +104,25 @@ Describe 'Webinterface: logica' {
         $entry.RollbackPath | Should -BeNullOrEmpty
         $script:fake.Context.Calls | Should -Be @('NewAccount:1001', 'NewAccount:1002')
 
-        Approve-WebPlan -Context $web -Id $id | Should -BeFalse
+        Approve-WebPlan -Context $web -User $admin -Id $id | Should -BeFalse
         Invoke-WebPlan -Context $web -Id $id
         $script:fake.Context.Calls.Count | Should -Be 2
         @(Get-StateRun -Database $db).Count | Should -Be 1
     }
 
     It 'weigert een onbekend of leeg plan' {
-        Approve-WebPlan -Context $web -Id 'bestaat-niet' | Should -BeFalse
+        Approve-WebPlan -Context $web -User $admin -Id 'bestaat-niet' | Should -BeFalse
         Invoke-Approved (Add-ImportPlan) | Out-Null
         $leeg = Add-ImportPlan
         $web.Plans[$leeg].Plan.Items | Should -BeNullOrEmpty
-        Approve-WebPlan -Context $web -Id $leeg | Should -BeFalse
+        Approve-WebPlan -Context $web -User $admin -Id $leeg | Should -BeFalse
     }
 
     It 'weigert een plan als er intussen een andere run was' {
         $a = Add-ImportPlan
         $b = Add-ImportPlan
         Invoke-Approved $a | Out-Null
-        Approve-WebPlan -Context $web -Id $b | Should -BeFalse
+        Approve-WebPlan -Context $web -User $admin -Id $b | Should -BeFalse
         $web.Plans[$b].Status | Should -Be 'Refused'
         $web.Plans[$b].Message | Should -Match 'andere run'
     }
@@ -125,8 +130,8 @@ Describe 'Webinterface: logica' {
     It 'weigert een tweede uitvoering zolang de eerste loopt' {
         $a = Add-ImportPlan
         $b = Add-ImportPlan
-        Approve-WebPlan -Context $web -Id $a | Should -BeTrue
-        Approve-WebPlan -Context $web -Id $b | Should -BeFalse
+        Approve-WebPlan -Context $web -User $admin -Id $a | Should -BeTrue
+        Approve-WebPlan -Context $web -User $admin -Id $b | Should -BeFalse
         $web.Plans[$b].Message | Should -Match 'loopt al'
     }
 
@@ -134,17 +139,17 @@ Describe 'Webinterface: logica' {
         $a = Add-ImportPlan
         $b = Add-ImportPlan
         $web.Plans[$a].CreatedAt = [datetime]::UtcNow.AddMinutes(-61)
-        Approve-WebPlan -Context $web -Id $a | Should -BeFalse
+        Approve-WebPlan -Context $web -User $admin -Id $a | Should -BeFalse
         $web.Plans[$a].Message | Should -Match 'ouder dan een uur'
         Add-Content $configPath '# gewijzigd'
-        Approve-WebPlan -Context $web -Id $b | Should -BeFalse
+        Approve-WebPlan -Context $web -User $admin -Id $b | Should -BeFalse
         $web.Plans[$b].Message | Should -Match 'configuratie'
     }
 
     It 'weigert als de state na de goedkeuring nog wijzigt, en laat geen rollback-bestand achter' {
         Invoke-Approved (Add-ImportPlan) | Out-Null
-        $id = Add-WebPlan -Context $web -Kind JaarOvergang -EffectiveDate '2027-09-01'
-        Approve-WebPlan -Context $web -Id $id | Should -BeTrue
+        $id = Add-WebPlan -Context $web -User $admin -Kind JaarOvergang -EffectiveDate '2027-09-01'
+        Approve-WebPlan -Context $web -User $admin -Id $id | Should -BeTrue
         InModuleScope Leerlingenbeheer -Parameters @{ db = $db } { Start-StateRun -Database $db -Kind Manual | Out-Null }
         Invoke-WebPlan -Context $web -Id $id
         $web.Plans[$id].Status | Should -Be 'Refused'
@@ -155,7 +160,7 @@ Describe 'Webinterface: logica' {
 
     It 'weigert als het script op hetzelfde moment uitvoert' {
         $id = Add-ImportPlan
-        Approve-WebPlan -Context $web -Id $id | Should -BeTrue
+        Approve-WebPlan -Context $web -User $admin -Id $id | Should -BeTrue
         $slot = InModuleScope Leerlingenbeheer -Parameters @{ db = $db } { Lock-StateDatabase -Database $db }
         try { Invoke-WebPlan -Context $web -Id $id } finally { $slot.Dispose() }
         $web.Plans[$id].Status | Should -Be 'Refused'
@@ -164,14 +169,14 @@ Describe 'Webinterface: logica' {
 
     It 'jaarovergang: rollback-bestand, keuzelijst en blijvers; Pending blijft zichtbaar' {
         Invoke-Approved (Add-ImportPlan) | Out-Null
-        $entry = Invoke-Approved (Add-WebPlan -Context $web -Kind JaarOvergang -EffectiveDate '2027-09-01')
+        $entry = Invoke-Approved (Add-WebPlan -Context $web -User $admin -Kind JaarOvergang -EffectiveDate '2027-09-01')
         $entry.Status | Should -Be 'Done'
         (Import-StudentList $entry.RollbackPath).ClassCode | Should -Be @('1AA', '1AB')
         $overview = Get-WebOverview -Context $web
         $overview.Pending.InternalNumber | Should -Be '1002'
         $overview.Pending[0].Targets | Should -Be @('2AB', '2AC')
 
-        $entry = Invoke-Approved (Add-WebPlan -Context $web -Kind JaarOvergang -EffectiveDate '2027-09-01' -Upload @{
+        $entry = Invoke-Approved (Add-WebPlan -Context $web -User $admin -Kind JaarOvergang -EffectiveDate '2027-09-01' -Upload @{
                 ChoicePath   = New-Upload 'zelfde.csv' "Internnummer;Klas`n1002;2AC"
                 RepeaterPath = New-Upload 'zelfde.csv' "Internnummer`n9999"
             })
@@ -184,7 +189,7 @@ Describe 'Webinterface: logica' {
     It 'jaarovergang voert niets uit als het rollback-bestand niet lukt' {
         Invoke-Approved (Add-ImportPlan) | Out-Null
         Mock Export-StateSnapshot -ModuleName WebLogic { throw 'schijf vol' }
-        $entry = Invoke-Approved (Add-WebPlan -Context $web -Kind JaarOvergang -EffectiveDate '2027-09-01')
+        $entry = Invoke-Approved (Add-WebPlan -Context $web -User $admin -Kind JaarOvergang -EffectiveDate '2027-09-01')
         $entry.Status | Should -Be 'Failed'
         $entry.Message | Should -Match 'schijf vol'
         $entry.RunId | Should -BeNullOrEmpty
@@ -220,6 +225,7 @@ Describe 'Webinterface: leerlingen' {
             Set-Content $configPath
         $db = Join-Path $dir 'state.sqlite'
         $web = Initialize-WebContext -ConfigPath $configPath -DatabasePath $db -OutputPath (Join-Path $dir 'out')
+        $session = New-WebSession -Context $web -User $admin
         $script:fake = New-FakeProvider -Name 'Fake'
         Mock Initialize-AccountProvider -ModuleName WebLogic { $script:fake }
         $script:List = "Internnummer;Voornaam;Naam;Klas`n1001;Chloé;Van den Müller;1AA`n1002;Tom;Janssens;1AB`n1003;Sara;<b>Maes</b>;1AA`n1004;Elif;Yilmaz;1AA"
@@ -270,14 +276,14 @@ Describe 'Webinterface: leerlingen' {
     It 'detail toont de afwijking, de laatste fout en de geschiedenis met link naar de run' {
         $detail = Get-WebStudent -Context $web -InternalNumber '1002'
         $detail.LastError.Solved | Should -BeFalse
-        $page = ConvertTo-WebStudentPage -Detail $detail -Token $web.Token
+        $page = ConvertTo-WebStudentPage -Detail $detail -Session $session
         $page | Should -Match 'Fake: het account zit in klas 1AB, gewenst is 1AC'
         $page | Should -Match 'Laatste fout'
         $page | Should -Match 'MoveClass faalt'
         $page | Should -Match "/runs/$($detail.History[0].RunId)"
         $page | Should -Match 'Klas wijzigen'
         $page | Should -Match 'WISA'
-        Invoke-Approved (Add-WebStudentPlan -Context $web -Action Move -InternalNumber 1002 -ClassCode '1AC') | Out-Null
+        Invoke-Approved (Add-WebStudentPlan -Context $web -User $admin -Action Move -InternalNumber 1002 -ClassCode '1AC') | Out-Null
         $script:fake.Context.Calls | Should -Be 'MoveClass:1002:1AC'
         (Get-WebStudent -Context $web -InternalNumber '1002').LastError.Solved | Should -BeTrue
         (Get-WebOverview -Context $web).DeviatingCount | Should -Be 1
@@ -285,9 +291,9 @@ Describe 'Webinterface: leerlingen' {
     }
 
     It 'klas wijzigen: plan van één leerling, met waarschuwing over WISA' {
-        $entry = $web.Plans[(Add-WebStudentPlan -Context $web -Action Move -InternalNumber 1001 -ClassCode '1AB' -ReturnUrl '/leerling?nummer=1001')]
+        $entry = $web.Plans[(Add-WebStudentPlan -Context $web -User $admin -Action Move -InternalNumber 1001 -ClassCode '1AB' -ReturnUrl '/leerling?nummer=1001')]
         $entry.Plan.Items.InternalNumber | Should -Be '1001'
-        $page = ConvertTo-WebPlanPage -Entry $entry -Token $web.Token
+        $page = ConvertTo-WebPlanPage -Entry $entry -Session $session
         $page | Should -Match 'WISA'
         $page | Should -Match 'Goedkeuren en uitvoeren'
         Invoke-Approved $entry.Id | Out-Null
@@ -296,75 +302,81 @@ Describe 'Webinterface: leerlingen' {
     }
 
     It 'weigert een klas buiten de keuzelijst en een onvolledig formulier' {
-        { Add-WebStudentPlan -Context $web -Action Move -InternalNumber 1001 -ClassCode '9ZZ' } | Should -Throw '*Kies een klas uit de lijst*'
+        { Add-WebStudentPlan -Context $web -User $admin -Action Move -InternalNumber 1001 -ClassCode '9ZZ' } | Should -Throw '*Kies een klas uit de lijst*'
         $form = @{ InternalNumber = '2001'; FirstName = ' '; LastName = ''; ClassCode = '1AA'; BirthDate = '' }
-        { Add-WebStudentPlan -Context $web -Action Add -Form $form } | Should -Throw '*Voornaam, Naam*'
+        { Add-WebStudentPlan -Context $web -User $admin -Action Add -Form $form } | Should -Throw '*Voornaam, Naam*'
         $form.FirstName = 'A'; $form.LastName = 'B'; $form.BirthDate = '31/02/2014'
-        { Add-WebStudentPlan -Context $web -Action Add -Form $form } | Should -Throw '*geboortedatum*'
+        { Add-WebStudentPlan -Context $web -User $admin -Action Add -Form $form } | Should -Throw '*geboortedatum*'
         $form.BirthDate = ''; $form.InternalNumber = '1001'
-        { Add-WebStudentPlan -Context $web -Action Add -Form $form } | Should -Throw '*al actief*'
+        { Add-WebStudentPlan -Context $web -User $admin -Action Add -Form $form } | Should -Throw '*al actief*'
         $web.Plans.Values | Where-Object Status -EQ 'Open' | Should -BeNullOrEmpty
+    }
+
+    It 'toevoegen lukt ook als er nog geen enkele leerling is' {
+        $web.DatabasePath = Initialize-StateDatabase -Path (Join-Path $dir 'leeg.sqlite')
+        $form = @{ InternalNumber = '2001'; FirstName = 'A'; LastName = 'B'; ClassCode = '2AA'; BirthDate = '' }
+        $web.Plans[(Add-WebStudentPlan -Context $web -User $admin -Action Add -Form $form)].Plan.Items.InternalNumber | Should -Be '2001'
     }
 
     It 'toevoegen en heractiveren' {
         $form = @{ InternalNumber = '2001'; FirstName = 'Noé'; LastName = 'Claes'; ClassCode = '2AA'; BirthDate = '2014-03-02' }
-        $entry = Invoke-Approved (Add-WebStudentPlan -Context $web -Action Add -Form $form)
+        $entry = Invoke-Approved (Add-WebStudentPlan -Context $web -User $admin -Action Add -Form $form)
         $script:fake.Context.Calls | Should -Be 'NewAccount:2001'
         (Import-Csv $entry.PasswordPath -Delimiter ';').Voornaam | Should -Be 'Noé'
         (Get-StateStudent -Database $db -InternalNumber 2001).BirthDate | Should -Be ([datetime]'2014-03-02')
         $form.InternalNumber = '1004'
-        $web.Plans[(Add-WebStudentPlan -Context $web -Action Add -Form $form)].Warnings -join '|' | Should -Match 'Elif Yilmaz.*Klopt het nummer'
+        $web.Plans[(Add-WebStudentPlan -Context $web -User $admin -Action Add -Form $form)].Warnings -join '|' | Should -Match 'Elif Yilmaz.*Klopt het nummer'
     }
 
     It 'uitschrijven zonder account is goed te keuren; hetzelfde plan zonder wijziging niet' {
         InModuleScope Leerlingenbeheer -Parameters @{ db = $db } { Set-StateStudent -Database $db -Student (New-Student -InternalNumber 3001 -FirstName A -LastName B -ClassCode 1AA) }
-        $entry = $web.Plans[(Add-WebStudentPlan -Context $web -Action Leave -InternalNumber 3001)]
-        ConvertTo-WebPlanPage -Entry $entry -Token $web.Token | Should -Match '<button>Goedkeuren</button>'
+        $entry = $web.Plans[(Add-WebStudentPlan -Context $web -User $admin -Action Leave -InternalNumber 3001)]
+        ConvertTo-WebPlanPage -Entry $entry -Session $session | Should -Match '<button>Goedkeuren</button>'
         (Invoke-Approved $entry.Id).Status | Should -Be 'Done'
         (Get-StateStudent -Database $db -InternalNumber 3001).Status | Should -Be 'Left'
-        $leeg = Add-WebStudentPlan -Context $web -Action Move -InternalNumber 1001 -ClassCode '1AA'
-        Approve-WebPlan -Context $web -Id $leeg | Should -BeFalse
+        $leeg = Add-WebStudentPlan -Context $web -User $admin -Action Move -InternalNumber 1001 -ClassCode '1AA'
+        Approve-WebPlan -Context $web -User $admin -Id $leeg | Should -BeFalse
     }
 
     It 'klaskeuzes in bulk: enkel wachtenden, enkel geldige doelen, leeg = blijft wachten' {
         Add-Content $configPath ''
         (Get-Content $configPath -Raw) -replace "'1AB' = '2AB'", "'1AB' = '2AB'; '1AC' = '2AB'" | Set-Content $configPath
-        Invoke-Approved (Add-WebPlan -Context $web -Kind JaarOvergang -EffectiveDate '2027-09-01') | Out-Null
+        Invoke-Approved (Add-WebPlan -Context $web -User $admin -Kind JaarOvergang -EffectiveDate '2027-09-01') | Out-Null
         $script:fake.Context.Calls.Clear()
         $overview = Get-WebOverview -Context $web
         $overview.Pending.InternalNumber | Should -Be @('1003', '1001')
         $overview.EffectiveDate | Should -Be ([datetime]'2027-09-01')
-        $page = ConvertTo-WebPromotionPage -Token $web.Token -Overview $overview
+        $page = ConvertTo-WebPromotionPage -Session $session -Overview $overview
         $page | Should -Match '<select name="keuze:1001"[^>]*><option value="" selected>Nog niet beslist</option><option value="2AA">Naar 2AA</option><option value="2AB">Naar 2AB</option><option value="BLIJVER">Blijft zitten in 1AA</option></select>'
         $page | Should -Not -Match 'keuze:1002'
 
-        { Add-WebStudentPlan -Context $web -Action Choice -Choice @{ '1001' = ''; '1003' = '' } } | Should -Throw '*minstens één*'
-        { Add-WebStudentPlan -Context $web -Action Choice -Choice @{ '1002' = '2AB' } } | Should -Throw "*'1002' wacht niet*"
-        { Add-WebStudentPlan -Context $web -Action Choice -Choice @{ '1001' = '1AB' } } | Should -Throw '*ongeldig*'
+        { Add-WebStudentPlan -Context $web -User $admin -Action Choice -Choice @{ '1001' = ''; '1003' = '' } } | Should -Throw '*minstens één*'
+        { Add-WebStudentPlan -Context $web -User $admin -Action Choice -Choice @{ '1002' = '2AB' } } | Should -Throw "*'1002' wacht niet*"
+        { Add-WebStudentPlan -Context $web -User $admin -Action Choice -Choice @{ '1001' = '1AB' } } | Should -Throw '*ongeldig*'
 
-        $entry = Invoke-Approved (Add-WebStudentPlan -Context $web -Action Choice -Choice @{ '1001' = '2AB'; '1003' = '' } -ReturnUrl '/jaarovergang')
+        $entry = Invoke-Approved (Add-WebStudentPlan -Context $web -User $admin -Action Choice -Choice @{ '1001' = '2AB'; '1003' = '' } -ReturnUrl '/jaarovergang')
         $entry.Plan.EffectiveDate | Should -Be ([datetime]'2027-09-01')
         $entry.RollbackPath | Should -Not -BeNullOrEmpty
         $script:fake.Context.Calls | Should -Be @('EnsureClass:2AB', 'MoveClass:1001:2AB')
         (Get-WebOverview -Context $web).Pending.InternalNumber | Should -Be '1003'
-        ConvertTo-WebStudentPage -Detail (Get-WebStudent -Context $web -InternalNumber 1003) -Token $web.Token | Should -Match 'Nog niet beslist voor schooljaar 2027-2028'
-        ConvertTo-WebStudentPage -Detail (Get-WebStudent -Context $web -InternalNumber 1002) -Token $web.Token | Should -Match 'Klas wijzigen: 1AC naar 2AB'
+        ConvertTo-WebStudentPage -Detail (Get-WebStudent -Context $web -InternalNumber 1003) -Session $session | Should -Match 'Nog niet beslist voor schooljaar 2027-2028'
+        ConvertTo-WebStudentPage -Detail (Get-WebStudent -Context $web -InternalNumber 1002) -Session $session | Should -Match 'Klas wijzigen: 1AC naar 2AB'
     }
 
     It 'blijft zitten: houdt de klas, wacht niet meer en schuift later niet door; de rest blijft wachten' {
         (Get-Content $configPath -Raw) -replace "'1AB' = '2AB'", "'1AB' = '2AB'; '1AC' = '2AB'" | Set-Content $configPath
-        Invoke-Approved (Add-WebPlan -Context $web -Kind JaarOvergang -EffectiveDate '2027-09-01') | Out-Null
+        Invoke-Approved (Add-WebPlan -Context $web -User $admin -Kind JaarOvergang -EffectiveDate '2027-09-01') | Out-Null
         $script:fake.Context.Calls.Clear()
-        { Add-WebStudentPlan -Context $web -Action Choice -Choice @{ '1002' = 'BLIJVER' } } | Should -Throw "*'1002' wacht niet*"
+        { Add-WebStudentPlan -Context $web -User $admin -Action Choice -Choice @{ '1002' = 'BLIJVER' } } | Should -Throw "*'1002' wacht niet*"
 
-        $entry = Invoke-Approved (Add-WebStudentPlan -Context $web -Action Choice -Choice @{ '1001' = 'BLIJVER'; '1003' = '' } -ReturnUrl '/jaarovergang')
+        $entry = Invoke-Approved (Add-WebStudentPlan -Context $web -User $admin -Action Choice -Choice @{ '1001' = 'BLIJVER'; '1003' = '' } -ReturnUrl '/jaarovergang')
         $entry.Status | Should -Be 'Done'
         $script:fake.Context.Calls | Should -Not -Match 'MoveClass|DisableAccount'
         (Get-StateStudent -Database $db -InternalNumber 1001).ClassCode | Should -Be '1AA'
         (Get-StatePromotion -Database $db -Status Repeated).InternalNumber | Should -Be '1001'
         (Get-WebOverview -Context $web).Pending.InternalNumber | Should -Be '1003'
 
-        $again = $web.Plans[(Add-WebPlan -Context $web -Kind JaarOvergang -EffectiveDate '2027-09-01')].Plan
+        $again = $web.Plans[(Add-WebPlan -Context $web -User $admin -Kind JaarOvergang -EffectiveDate '2027-09-01')].Plan
         $again.Items | Where-Object InternalNumber -EQ '1001' | Should -BeNullOrEmpty
     }
 
@@ -373,13 +385,13 @@ Describe 'Webinterface: leerlingen' {
         Invoke-Approved (Add-ImportPlan ($script:List -replace '1AB', '1AC')) | Out-Null   # 1001, 1003, 1004 in 1AA; 1002 in 1AC (laatste jaar)
         $overview = Get-WebOverview -Context $web
         $overview.Promotable.ClassCode | Should -Be @('1AA', '1AC')
-        $page = ConvertTo-WebPromotionPage -Token $web.Token -Overview $overview -Choice @{ '1001' = 'BLIJVER' } -ClassDecision @{ '1AA' = '2AB' }
+        $page = ConvertTo-WebPromotionPage -Session $session -Overview $overview -Choice @{ '1001' = 'BLIJVER' } -ClassDecision @{ '1AA' = '2AB' }
         $page | Should -Match '<select name="klas:1AA"[^>]*><option value="">Nog niet beslist</option><option value="2AA">Naar 2AA</option><option value="2AB" selected>'
         $page | Should -Match '<select name="klas:1AC"[^>]*><option value="" selected>Verlaat de school</option>'
         $page | Should -Match '<select name="keuze:1001"[^>]*>.*?<option value="BLIJVER" selected>'
         [regex]::Matches($page, '<details open>').Count | Should -Be 1
 
-        $date = @{ Context = $web; Kind = 'JaarOvergang'; EffectiveDate = '2027-09-01' }
+        $date = @{ Context = $web; User = $admin; Kind = 'JaarOvergang'; EffectiveDate = '2027-09-01' }
         $upload = @{ ChoicePath = @{ FileName = 'k.csv'; Bytes = [Text.Encoding]::UTF8.GetBytes("Internnummer;Klas`n1001;2AA`n1003;2AA") } }
         { Add-WebPlan @date -Choice @{ '7777' = 'ONZEKER' } } | Should -Throw '*7777*'
         { Add-WebPlan @date -ClassDecision @{ '1AA' = '3ZZ' } } | Should -Throw '*ongeldig*'
@@ -397,24 +409,24 @@ Describe 'Webinterface: leerlingen' {
         $overview = Get-WebOverview -Context $web
         $overview.Promotable | Should -BeNullOrEmpty
         $overview.Pending.InternalNumber | Should -Be '1002'
-        $page = ConvertTo-WebPromotionPage -Token $web.Token -Overview $overview
+        $page = ConvertTo-WebPromotionPage -Session $session -Overview $overview
         $page | Should -Match 'Alle leerlingen zijn al verwerkt voor 2027-2028, behalve wie hierboven staat'
         $page | Should -Match '<option value="UITSCHRIJVEN">Verlaat de school</option>'
-        Invoke-Approved (Add-WebStudentPlan -Context $web -Action Choice -Choice @{ '1002' = 'UITSCHRIJVEN' }) | Out-Null
+        Invoke-Approved (Add-WebStudentPlan -Context $web -User $admin -Action Choice -Choice @{ '1002' = 'UITSCHRIJVEN' }) | Out-Null
         (Get-StateStudent -Database $db -InternalNumber 1002).Status | Should -Be 'Left'
     }
 
     It 'wie er na de jaarovergang bijkomt, staat op de pagina met een waarschuwing' {
         (Get-Content $configPath -Raw) -replace "'1AB' = '2AB'", "'1AB' = '2AB'; '1AC' = '2AB'" | Set-Content $configPath
-        Invoke-Approved (Add-WebPlan -Context $web -Kind JaarOvergang -EffectiveDate '2027-09-01') | Out-Null
-        Invoke-Approved (Add-WebStudentPlan -Context $web -Action Add -Form @{ InternalNumber = '5005'; FirstName = 'Nieuw'; LastName = 'Kind'; ClassCode = '1AB'; BirthDate = '' }) | Out-Null
+        Invoke-Approved (Add-WebPlan -Context $web -User $admin -Kind JaarOvergang -EffectiveDate '2027-09-01') | Out-Null
+        Invoke-Approved (Add-WebStudentPlan -Context $web -User $admin -Action Add -Form @{ InternalNumber = '5005'; FirstName = 'Nieuw'; LastName = 'Kind'; ClassCode = '1AB'; BirthDate = '' }) | Out-Null
         $overview = Get-WebOverview -Context $web
         $overview.Promotable.Students.InternalNumber | Should -Be '5005'
-        $page = ConvertTo-WebPromotionPage -Token $web.Token -Overview $overview
+        $page = ConvertTo-WebPromotionPage -Session $session -Overview $overview
         $page | Should -Match 'kwamen erbij na de jaarovergang naar 2027-2028'
         $page | Should -Match '<select name="klas:1AB"[^>]*><option value="" selected>Nog niet beslist</option><option value="2AB">Naar 2AB</option><option value="BLIJVER">'
         $script:fake.Context.Calls.Clear()
-        Invoke-Approved (Add-WebPlan -Context $web -Kind JaarOvergang -EffectiveDate '2027-09-01') | Out-Null
+        Invoke-Approved (Add-WebPlan -Context $web -User $admin -Kind JaarOvergang -EffectiveDate '2027-09-01') | Out-Null
         $script:fake.Context.Calls | Should -Not -Match '5005'
         (Get-WebOverview -Context $web).Pending.InternalNumber | Should -Contain '5005'
     }
@@ -422,11 +434,11 @@ Describe 'Webinterface: leerlingen' {
     It 'samenvatting van een jaarovergang telt leerlingen, geen acties' {
         (Get-Content $configPath -Raw) -replace "'1AB' = '2AB'", "'1AB' = '2AB'; '1AC' = `$null" | Set-Content $configPath
         $upload = @{ RepeaterPath = @{ FileName = 'b.csv'; Bytes = [Text.Encoding]::UTF8.GetBytes("Internnummer`n1003") } }
-        $entry = $web.Plans[(Add-WebPlan -Context $web -Kind JaarOvergang -EffectiveDate '2027-09-01' -Upload $upload)]
+        $entry = $web.Plans[(Add-WebPlan -Context $web -User $admin -Kind JaarOvergang -EffectiveDate '2027-09-01' -Upload $upload)]
         $summary = @(Get-WebPlanSummary -Plan $entry.Plan)
         $summary[0..2] | Should -Be @('1 leerling blijft zitten', '1 leerling verlaat de school', '1 leerling is nog niet beslist en blijft voorlopig in de huidige klas')
         $summary[3] | Should -Match 'was al uitgeschreven'   # eerder mislukte uitschrijving uit de opstelling
-        $page = ConvertTo-WebPlanPage -Entry $entry -Token $web.Token
+        $page = ConvertTo-WebPlanPage -Entry $entry -Session $session
         $page | Should -Match '<h2>Samenvatting</h2><ul class="summary"><li>1 leerling blijft zitten</li>'
         $page | Should -Match '<button>Goedkeuren en uitvoeren</button>'
     }
@@ -446,11 +458,11 @@ Describe 'Webinterface: leerlingen' {
     It 'codeert namen, zoekterm en internnummer' {
         $list = Get-WebStudentList -Context $web -Search '"><img src=x>'
         $pages = (ConvertTo-WebStudentListPage -List $list) + (ConvertTo-WebStudentListPage -List (Get-WebStudentList -Context $web)) +
-            (ConvertTo-WebStudentPage -Detail (Get-WebStudent -Context $web -InternalNumber 1003) -Token $web.Token) +
-            (ConvertTo-WebStudentAddPage -Token $web.Token -Class '1AA' -Form @{ FirstName = '"><img src=x>' } -Exception ([Exception]::new('<img src=x>')))
+            (ConvertTo-WebStudentPage -Detail (Get-WebStudent -Context $web -InternalNumber 1003) -Session $session) +
+            (ConvertTo-WebStudentAddPage -Session $session -Class '1AA' -Form @{ FirstName = '"><img src=x>' } -Exception ([Exception]::new('<img src=x>')))
         $pages | Should -Not -Match '<img|<b>Maes'
         $form = @{ InternalNumber = '1/2?&"<i>'; FirstName = 'A'; LastName = 'B'; ClassCode = '1AA'; BirthDate = '' }
-        Invoke-Approved (Add-WebStudentPlan -Context $web -Action Add -Form $form) | Out-Null
+        Invoke-Approved (Add-WebStudentPlan -Context $web -User $admin -Action Add -Form $form) | Out-Null
         $page = ConvertTo-WebStudentListPage -List (Get-WebStudentList -Context $web -Search '1/2')
         $page | Should -Match 'nummer=1%2F2%3F%26%22%3Ci%3E"'
         $page | Should -Not -Match '<i>'
@@ -466,7 +478,7 @@ Describe 'Webinterface: leerlingen' {
 
     It 'leest een lijst in Windows-codering en toont de waarschuwing met de eigen bestandsnaam' {
         $bytes = [Text.Encoding]::GetEncoding(1252).GetBytes($script:List)
-        $entry = $web.Plans[(Add-WebPlan -Context $web -Kind Import -Upload @{ InputPath = @{ FileName = 'wisa.csv'; Bytes = $bytes } })]
+        $entry = $web.Plans[(Add-WebPlan -Context $web -User $admin -Kind Import -Upload @{ InputPath = @{ FileName = 'wisa.csv'; Bytes = $bytes } })]
         $entry.Warnings -join '|' | Should -Match "'wisa.csv' is geen UTF-8"
         $entry.Warnings -join '|' | Should -Not -Match 'leerlingenbeheer-'
         ($entry.Plan.Students | Where-Object InternalNumber -EQ 1001).FirstName | Should -Be 'Chloé'
@@ -479,17 +491,18 @@ Describe 'Webinterface: pagina''s' {
         "@{ SchoolName = '<b>School</b>'; Providers = @{ Fake = @{ Enabled = `$true } } }" | Set-Content $configPath
         $db = Join-Path $TestDrive "state-$([guid]::NewGuid()).sqlite"
         $web = Initialize-WebContext -ConfigPath $configPath -DatabasePath $db -OutputPath (Join-Path $TestDrive "out-$([guid]::NewGuid())")
+        $session = New-WebSession -Context $web -User $admin
         $script:fake = New-FakeProvider -Name 'Fake'
         Mock Initialize-AccountProvider -ModuleName WebLogic { $script:fake }
         $script:List = "Internnummer;Voornaam;Naam;Klas`n1001;<script>alert(1)</script>;Peeters;1AA"
     }
 
     It 'codeert gegevens uit lijst, config en foutmeldingen' {
-        $id = Add-WebPlan -Context $web -Kind Import -Upload @{ InputPath = New-Upload '"><img src=x>.csv' $script:List }
+        $id = Add-WebPlan -Context $web -User $admin -Kind Import -Upload @{ InputPath = New-Upload '"><img src=x>.csv' $script:List }
         $pages = @(
-            ConvertTo-WebPlanPage -Entry $web.Plans[$id] -Token $web.Token
+            ConvertTo-WebPlanPage -Entry $web.Plans[$id] -Session $session
             ConvertTo-WebOverviewPage -Overview (Get-WebOverview -Context $web)
-            ConvertTo-WebImportPage -Token $web.Token -Exception ([Exception]::new('<img src=x>'))
+            ConvertTo-WebImportPage -Session $session -Exception ([Exception]::new('<img src=x>'))
         ) -join ''
         $pages | Should -Not -Match '<script|<img|<b>School'
         $pages | Should -Match '&lt;script&gt;'
@@ -497,10 +510,10 @@ Describe 'Webinterface: pagina''s' {
 
     It 'planpagina: knop enkel als het plan nog uitgevoerd mag worden' {
         $entry = $web.Plans[(Add-ImportPlan)]
-        $page = ConvertTo-WebPlanPage -Entry $entry -Token $web.Token
+        $page = ConvertTo-WebPlanPage -Entry $entry -Session $session
         $page | Should -Match 'Goedkeuren en uitvoeren'
-        $page | Should -Match $web.Token
-        ConvertTo-WebPlanPage -Entry $entry -Token $web.Token -Problem 'verouderd' | Should -Not -Match '<button'
+        $page | Should -Match $session.Token
+        ConvertTo-WebPlanPage -Entry $entry -Session $session -Problem 'verouderd' | Should -Not -Match '<button'
     }
 
     It 'resultaat toont het pad van het exportbestand, nooit een wachtwoord' {
@@ -508,7 +521,7 @@ Describe 'Webinterface: pagina''s' {
         $password = (Import-Csv $entry.PasswordPath -Delimiter ';').Startwachtwoord
         $run = Get-StateRun -Database $db -RunId $entry.RunId -IncludeAudit
         $report = @(Get-SyncReport -Database $db -RunId $entry.RunId)
-        $page = ConvertTo-WebPlanPage -Entry $entry -Token $web.Token -Run $run -Report $report
+        $page = ConvertTo-WebPlanPage -Entry $entry -Session $session -Run $run -Report $report
         $page | Should -Match ([regex]::Escape((Split-Path $entry.PasswordPath -Leaf)))
         $pages = $page + (ConvertTo-WebRunPage -Run $run -Report $report) + (ConvertTo-WebRunListPage -Run $run)
         $pages | Should -Not -Match ([regex]::Escape([Net.WebUtility]::HtmlEncode($password)))

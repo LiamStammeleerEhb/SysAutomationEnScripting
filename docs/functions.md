@@ -126,7 +126,7 @@ $plan.Items | Format-Table Provider, Operation, InternalNumber, Username, ClassC
 ```
 
 ### Invoke-SyncPlan
-`-Plan (pipeline) -Database -Provider[] [-PasswordExportPath] [-ExpectedState] [-WhatIf]`. Run-soort en ingangsdatum komen uit het plan. Geeft de `Run` terug (met audit).
+`-Plan (pipeline) -Database -Provider[] [-PasswordExportPath] [-ExpectedState] [-Initiator] [-WhatIf]`. Run-soort en ingangsdatum komen uit het plan. Geeft de `Run` terug (met audit).
 1. `Start-StateRun` (preview bij `-WhatIf`).
 2. Leerlingen uit het plan opslaan (`Active`).
 3. Items in volgorde `EnsureClass` → `Create` → `MoveClass` → `Disable`; `EnsureClass` krijgt de klascode als target en schrijft geen state; per item `Invoke-ProviderOperation` + auditregel. Bij succes: `Set-StateAccount`. Fout = waarschuwing, volgende item gaat door. Provider niet meegegeven = `Failed` in audit.
@@ -137,6 +137,7 @@ $plan.Items | Format-Table Provider, Operation, InternalNumber, Username, ClassC
 - `-PasswordExportPath`: één startwachtwoord per leerling (alle providers), enkel in geheugen als `SecureString`; na de run (ook bij exception) CSV met `Klas;Naam;Voornaam;Internnummer;Gebruikersnaam;Startwachtwoord`, gesorteerd per klas en naam, voor geslaagde `Create`s. Bestaand bestand = exception vóór de run. Zonder pad: geen wachtwoord meegegeven.
 - Uitvoeringen nemen een exclusief slot (`<database>.lock`): een tweede, ook uit een ander proces, stopt met een exception vóór er een run geregistreerd is. Previews hebben geen slot nodig.
 - `-ExpectedState`: vingerafdruk (`Get-StateFingerprint`) van vóór het plan; verschilt de state, dan exception en geen run. Beide weigeringen hebben `Exception.Data['Refused']`.
+- `-Initiator`: wie de run start; komt in `runs.initiator` (`Run.Initiator`). De webinterface geeft de gebruikersnaam mee, het script de gebruiker van het besturingssysteem. Zonder: leeg, de Runs-pagina's tonen "Onbekend".
 - `Plan.EffectiveDate`: doorgegeven als laatste argument aan `NewAccount`/`MoveClass`/`DisableAccount` (jaarovergang: 1 september).
 ```powershell
 $plan | Invoke-SyncPlan -Database $db -Provider $providers -WhatIf          # preview
@@ -264,17 +265,22 @@ Get-SyncReport -Database $db | Format-Table Provider, Succeeded, Failed, Skipped
 
 `web/server.ps1 [-Port 8090] [-ConfigPath] [-DatabasePath] [-OutputPath]`: Pode-server op `127.0.0.1`, enkel transport. `WebLogic.psm1` (logica) en `WebPage.psm1` (HTML) kennen geen Pode. Geen JavaScript. Pode-limieten staan in `web/server.psd1`.
 
+Elke aanvraag gaat eerst door één middleware: headers, Host-controle, sessie, toegang (`Get-WebAccess`) en bij een POST het token van de sessie. Rol M = Medewerker en Beheerder, B = enkel Beheerder. Een route die niet in de lijst van `WebLogic.psm1` staat, is enkel voor een Beheerder. Een map `web/public` mag niet bestaan: Pode geeft die bestanden vóór de middleware.
+
 | Route | Doel |
 |---|---|
+| `GET/POST /login`, `GET /style.css` | zonder login bereikbaar; `terug` = pad na het aanmelden (enkel op deze server) |
+| `POST /uitloggen`, `GET/POST /wachtwoord` | elke gebruiker, ook met een tijdelijk wachtwoord (dan is de rest dicht) |
+| `GET/POST /gebruikers` | B; `actie` = `toevoegen`, `rol`, `activeren`, `deactiveren`, `ontgrendelen`, `wachtwoord` |
 | `GET /` | actieve leerlingen per klas, afwijkingen per platform, providers, laatste 5 runs |
 | `GET /leerlingen?zoek=&klas=&status=&pagina=` | zoeken en filteren; `status` = `actief` (standaard), `uitgeschreven`, `afwijkend`, `alle`; 100 per pagina |
 | `GET /leerling?nummer=` | detail: toestand per platform, laatste fout, formulieren, geschiedenis |
-| `POST /leerling` | `actie` = `klas`, `uitschrijven` of `keuze` → plan voor die leerling |
+| `POST /leerling` | M; `actie` = `klas`, `uitschrijven` of `keuze` (B) → plan voor die leerling |
 | `GET/POST /leerlingen/toevoegen` | één leerling toevoegen of opnieuw inschrijven → plan |
-| `POST /jaarovergang/keuzes` | beslissingen (`keuze:<internnummer>`: klas, `BLIJVER`, `UITSCHRIJVEN`, of leeg = nog niet beslist) van wachtenden → plan |
-| `GET/POST /import` | lijst opladen (.csv/.xlsx) → plan |
-| `GET/POST /jaarovergang` | ingangsdatum, beslissing per klas (`klas:<klascode>`) en per leerling (`keuze:<internnummer>`), keuze- en blijverslijst (.csv) → plan; wie nog niet beslist is. Voorrang: leerling, lijst, klas |
-| `GET /plan/<id>` | plan, voortgang of rapport, naargelang de status |
+| `POST /jaarovergang/keuzes` | B; beslissingen (`keuze:<internnummer>`: klas, `BLIJVER`, `UITSCHRIJVEN`, of leeg = nog niet beslist) van wachtenden → plan |
+| `GET/POST /import` | B; lijst opladen (.csv/.xlsx) → plan |
+| `GET/POST /jaarovergang` | B; ingangsdatum, beslissing per klas (`klas:<klascode>`) en per leerling (`keuze:<internnummer>`), keuze- en blijverslijst (.csv) → plan; wie nog niet beslist is. Voorrang: leerling, lijst, klas |
+| `GET /plan/<id>` | plan, voortgang of rapport, naargelang de status. M: enkel eigen plannen voor één leerling, anders 404 (ook bij POST) |
 | `POST /plan/<id>` | goedkeuren; uitvoering in een Pode-taak op de achtergrond |
 | `GET /runs`, `GET /runs/<run-id>` | laatste 100 runs; rapport, fouten en alle acties |
 
@@ -282,8 +288,14 @@ Een plan staat enkel in het geheugen van de server: `Open` → `Running` → `Do
 
 | Functie (WebLogic) | Doel |
 |---|---|
-| `Initialize-WebContext` | gedeelde toestand: paden, CSRF-token (nieuw per start), plannen |
-| `Test-WebHost`, `Test-WebToken` | Host-header = `127.0.0.1`/`localhost` met de juiste poort; token op elke POST |
+| `Initialize-WebContext` | gedeelde toestand: paden, sessies, plannen (alles in het geheugen) |
+| `Test-WebHost`, `Test-WebToken` | Host-header = `127.0.0.1`/`localhost` met de juiste poort; token van de sessie op elke POST |
+| `New-WebSession`, `Get-WebSession`, `Remove-WebSession`, `Get-WebCookie` | sessie met willekeurig ID en token, 30 minuten zonder activiteit; leest de gebruiker bij elke aanvraag opnieuw; vervalt bij deactiveren of een nieuw wachtwoord (`SessionVersion`) |
+| `Get-WebAccess` | `Allow`, `Login`, `Password` of `Forbidden` voor een methode en pad |
+| `Connect-WebSession`, `Set-WebOwnPassword` | aanmelden en eigen wachtwoord wijzigen; geven een nieuwe sessie |
+| `Get-WebReturnUrl`, `ConvertTo-WebSecret` | enkel een eigen pad als doel na aanmelden; formulierveld als `SecureString` |
+| `Invoke-WebUserAction` | acties van de pagina Gebruikers |
+| `Get-WebPlan` | plan als deze gebruiker het mag zien en goedkeuren |
 | `Save-WebUpload` | type (extensie + inhoud) en grootte (5 MB) controleren, wegschrijven onder een eigen tijdelijke naam |
 | `Add-WebStudentPlan` | `Move`, `Leave`, `Add` (`New-StudentPlan`) of `Choice` (`New-ClassChoicePlan`); klas moet in `Get-WebClass` staan |
 | `Add-WebPlan` | uploads → `Import-SyncInput` → `New-SyncPlan`; verwijdert de uploads altijd; geeft het plan-ID |
@@ -294,20 +306,35 @@ Een plan staat enkel in het geheugen van de server: `Open` → `Running` → `Do
 | `Get-WebClass`, `Get-WebStudentName`, `Get-WebConfig` | klassen uit config en state; namen bij internnummers; config met ingeschakelde platformen of foutmelding |
 | `Get-WebCurrentRun`, `Get-WebOverview` | voortgang; gegevens voor overzicht en jaarovergang |
 
+### Webgebruikers
+Object `WebUser`: `Id`, `Username`, `DisplayName`, `Role` (`Beheerder`/`Medewerker`), `Active`, `MustChangePassword`, `Locked`, `LockedUntil`, `FailedAttempts`, `SessionVersion`, `LastLoginAt`, `CreatedAt`. Nooit de hash.
+
+| Functie | Export | Doel |
+|---|---|---|
+| `Get-WebUser -Database [-Id] [-Username]` | ja | gebruikers, op naam gesorteerd |
+| `New-WebUser -Database -Username [-DisplayName] -Role [-Password]` | ja | nieuwe gebruiker; zonder `-Password` een tijdelijk wachtwoord in `TemporaryPassword` (`SecureString`), te wijzigen bij de eerste login |
+| `Set-WebUser -Database -Id [-Role] [-Active]` | ja | rol of status; weigert als er geen actieve Beheerder zou overblijven (één SQL-statement) |
+| `Set-WebUserPassword -Database -Id [-Password]` | ja | nieuw (tijdelijk) wachtwoord, heft de blokkering op, beëindigt sessies |
+| `Unlock-WebUser -Database -Id` | ja | heft de blokkering op |
+| `Confirm-WebUserLogin -Database -Username -Password` | ja | gebruiker of niets, zonder reden; 5 fouten = 15 minuten geblokkeerd. Onbekende gebruiker kost evenveel tijd |
+| `ConvertTo-PasswordHash`, `Test-PasswordHash`, `Get-PasswordDigest`, `Assert-WebPassword` | nee | PBKDF2-SHA256, 600.000 iteraties, salt van 16 bytes; formaat `pbkdf2-sha256$<iteraties>$<salt>$<hash>`; minstens 12 tekens |
+
+`scripts/New-WebUser.ps1 [-Username] [-DisplayName] [-Role Beheerder] [-DatabasePath]`: eerste beheerder maken, of een bestaande gebruiker een nieuw wachtwoord geven en ontgrendelen. Vraagt het wachtwoord verborgen. Exitcode 0 of 1.
+
 ## State (SQLite)
 
-Schema: `src/Leerlingenbeheer/State/Sql/NNN-*.sql`. Versie in `PRAGMA user_version`. Wijziging = nieuw bestand, nooit een bestaand aanpassen. Tabellen: `students`, `accounts` (PK internnummer+provider, unieke gebruikersnaam per provider), `runs`, `audit` (geen wachtwoorden, enkel internnummer), `promotions` (v2; PK internnummer+schooljaar, status `Pending`/`Promoted`/`Repeated`/`Graduated`, laatste run).
+Schema: `src/Leerlingenbeheer/State/Sql/NNN-*.sql`. Versie in `PRAGMA user_version`. Wijziging = nieuw bestand, nooit een bestaand aanpassen. Tabellen: `students`, `accounts` (PK internnummer+provider, unieke gebruikersnaam per provider), `runs`, `audit` (geen wachtwoorden, enkel internnummer), `promotions` (v2; PK internnummer+schooljaar, status `Pending`/`Promoted`/`Repeated`/`Graduated`, laatste run), `web_users` (v3; gebruikers van de webinterface). `runs.initiator` (v3) = wie de run startte.
 
 | Functie | Export | Doel |
 |---|---|---|
 | `Initialize-StateDatabase -Path` | ja | Maakt map + database, past ontbrekende migraties toe (elk in een transactie). Idempotent. Geeft het pad terug. |
 | `Get-StateStudent -Database [-InternalNumber] [-Status Active\|Left]` | ja | Student-objecten + `Status`, `UpdatedAt`. |
 | `Get-StateAccount -Database [-Provider] [-InternalNumber]` | ja | Account-objecten, zelfde vorm als provider-`GetState`. |
-| `Get-StateRun -Database [-RunId] [-Last 20] [-IncludeAudit]` | ja | Runs met tellingen, nieuwste eerst. |
+| `Get-StateRun -Database [-RunId] [-Last 20] [-IncludeAudit]` | ja | Runs met tellingen en `Initiator`, nieuwste eerst. |
 | `Get-StudentOverview -Database [-Provider[]] [-InternalNumber]` | ja | Leerlingen met account en afwijking per platform. `-Provider` = ingeschakelde platformen; enkel die tellen als afwijking. Niet live. |
 | `Get-StudentHistory -Database -InternalNumber [-Last 200]` | ja | Uitgevoerde acties van één leerling uit de audit, nieuwste eerst, zonder previews. |
 | `Get-LatestSchoolYear -Database` | nee | Laatste schooljaar in `promotions`. |
-| `Get-StateFingerprint -Database` | ja | SHA-256 over state en uitgevoerde runs; verandert bij elke wijziging, niet door previews. Voor `Invoke-SyncPlan -ExpectedState`. |
+| `Get-StateFingerprint -Database` | ja | SHA-256 over state en uitgevoerde runs; verandert bij elke wijziging, niet door previews of webgebruikers. Voor `Invoke-SyncPlan -ExpectedState`. |
 | `Lock-StateDatabase -Database` | nee | Exclusief slot op `<database>.lock`; `Dispose()` geeft vrij, het besturingssysteem ook bij een crash. |
 | `Get-StatePromotion -Database [-SchoolYear] [-Status] [-RunId]` | ja | Doorschuifregistratie; bv. wie nog op een keuze wacht (`-Status Pending`). |
 | `Set-StatePromotion -Database -RunId -Promotion` | nee | Upsert per leerling+schooljaar (pipeline); `AlreadyDone` overgeslagen. |

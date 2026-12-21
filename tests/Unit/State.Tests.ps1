@@ -13,8 +13,37 @@ Describe 'State-database' {
         It 'is idempotent en zet de schemaversie' {
             { Initialize-StateDatabase -Path $db } | Should -Not -Throw
             InModuleScope Leerlingenbeheer -Parameters @{ db = $db } {
-                (Invoke-StateQuery -Database $db -Query 'PRAGMA user_version').user_version | Should -Be 2
+                (Invoke-StateQuery -Database $db -Query 'PRAGMA user_version').user_version | Should -Be 3
             }
+        }
+
+        It 'werkt een database van versie 2 bij zonder verlies; de vingerafdruk blijft gelijk' {
+            $old = Join-Path $TestDrive 'v2.sqlite'
+            InModuleScope Leerlingenbeheer -Parameters @{ old = $old } {
+                foreach ($file in '001-*.sql', '002-*.sql') {
+                    $sql = Get-Content (Get-ChildItem (Join-Path (Split-Path (Get-Command Initialize-StateDatabase).ScriptBlock.File) 'Sql') -Filter $file).FullName -Raw
+                    Invoke-StateQuery -Database $old -Query "$sql; PRAGMA user_version = $([int]$file.Substring(0, 3));" | Out-Null
+                }
+                Invoke-StateQuery -Database $old -Query @'
+INSERT INTO students (internal_number, first_name, last_name, class_code, created_at, updated_at) VALUES ('1001', 'Sara', 'Peeters', '1AA', '2026-12-01T10:00:00.0000000Z', '2026-12-01T10:00:00.0000000Z');
+INSERT INTO accounts VALUES ('1001', 'AD', 'sara.peeters', '1AA', 1, '2026-12-01T10:00:00.0000000Z');
+INSERT INTO runs VALUES ('oud', 'Import', 0, 'Succeeded', '2026-12-01T10:00:00.0000000Z', '2026-12-01T10:01:00.0000000Z');
+INSERT INTO audit (run_id, timestamp, provider, operation, target, status) VALUES ('oud', '2026-12-01T10:00:00.0000000Z', 'AD', 'NewAccount', '1001', 'Succeeded');
+INSERT INTO promotions VALUES ('1001', '2026-2027', '0A', '1AA', 'Promoted', 'oud', '2026-12-01T10:00:00.0000000Z');
+'@ | Out-Null
+            }
+            $voor = Get-StateFingerprint -Database $old
+            Initialize-StateDatabase -Path $old | Out-Null
+            Get-StateFingerprint -Database $old | Should -Be $voor
+            (Get-StateStudent -Database $old).FirstName | Should -Be 'Sara'
+            (Get-StateAccount -Database $old).Username | Should -Be 'sara.peeters'
+            (Get-StatePromotion -Database $old).Status | Should -Be 'Promoted'
+            $run = Get-StateRun -Database $old -IncludeAudit
+            $run.Succeeded | Should -Be 1
+            $run.Initiator | Should -BeNullOrEmpty
+            Get-WebUser -Database $old | Should -BeNullOrEmpty
+            New-WebUser -Database $old -Username beheer -Role Beheerder | Out-Null
+            Get-StateFingerprint -Database $old | Should -Be $voor
         }
 
         It 'maakt een ontbrekende map aan' {

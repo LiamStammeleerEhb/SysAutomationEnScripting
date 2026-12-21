@@ -5,9 +5,16 @@ Set-StrictMode -Version Latest
 $script:MaxFileSize = 5MB
 $script:PlanLifetime = [timespan]::FromHours(1)
 $script:PageSize = 100
+$script:SessionIdle = [timespan]::FromMinutes(30)
+$script:MaxAnonymous = 1000
+
+# Toegang per route ('METHODE pad'). Wat hier niet staat, is enkel voor een Beheerder: een nieuwe route is dus vanzelf beschermd.
+$script:PublicRoute = '\A(GET /style\.css|(GET|POST) /login)\z'
+$script:OwnAccountRoute = '\A((GET|POST) /wachtwoord|POST /uitloggen)\z'
+$script:StaffRoute = '\A(GET /|GET /leerlingen|(GET|POST) /leerlingen/toevoegen|(GET|POST) /leerling|(GET|POST) /plan/[^/]+|GET /runs(/[^/]+)?)\z'
 
 function Initialize-WebContext {
-    <# .SYNOPSIS Gedeelde toestand van de server: paden, CSRF-token en plannen. #>
+    <# .SYNOPSIS Gedeelde toestand van de server: paden, sessies en plannen. #>
     [CmdletBinding()]
     [OutputType([hashtable])]
     param(
@@ -22,7 +29,9 @@ function Initialize-WebContext {
             DatabasePath = Initialize-StateDatabase -Path $DatabasePath
             OutputPath   = $OutputPath
             Port         = $Port
-            Token        = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+            # Met de poort erbij: browsers delen cookies tussen alle poorten van 127.0.0.1.
+            CookieName   = "leerlingenbeheer-$Port"
+            Sessions     = [hashtable]::Synchronized(@{})
             Plans        = [hashtable]::Synchronized(@{})
         })
 }
@@ -43,13 +52,187 @@ function Test-WebHost {
 }
 
 function Test-WebToken {
-    <# .SYNOPSIS CSRF-token van een POST vergelijken, in constante tijd. #>
+    <# .SYNOPSIS CSRF-token van een POST vergelijken met dat van de sessie, in constante tijd. #>
     [CmdletBinding()]
     [OutputType([bool])]
-    param([Parameter(Mandatory)] [hashtable]$Context, [AllowNull()] [AllowEmptyString()] [string]$Token)
+    param([AllowNull()] [hashtable]$Session, [AllowNull()] [AllowEmptyString()] [string]$Token)
 
+    if (-not $Session) { return $false }
     [Security.Cryptography.CryptographicOperations]::FixedTimeEquals(
-        [Text.Encoding]::UTF8.GetBytes("$Token"), [Text.Encoding]::UTF8.GetBytes($Context.Token))
+        [Text.Encoding]::UTF8.GetBytes("$Token"), [Text.Encoding]::UTF8.GetBytes($Session.Token))
+}
+
+function New-WebSession {
+    <# .SYNOPSIS Nieuwe sessie met een willekeurig ID en CSRF-token. Zonder gebruiker: enkel om het loginformulier te beschermen. #>
+    [CmdletBinding()]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Enkel geheugen van de server.')]
+    [OutputType([hashtable])]
+    param([Parameter(Mandatory)] [hashtable]$Context, [AllowNull()] $User)
+
+    $sessions = $Context.Sessions
+    foreach ($old in @($sessions.Values | Where-Object { $_.LastSeen -lt [datetime]::UtcNow - $script:SessionIdle })) { $sessions.Remove($old.Id) }
+    if (-not $User) {
+        $anonymous = @($sessions.Values | Where-Object { -not $_.UserId } | Sort-Object LastSeen)
+        if ($anonymous.Count -ge $script:MaxAnonymous) { $sessions.Remove($anonymous[0].Id) }
+    }
+    $session = @{
+        Id       = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+        Token    = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+        UserId   = if ($User) { $User.Id }
+        Version  = if ($User) { $User.SessionVersion }
+        LastSeen = [datetime]::UtcNow
+    }
+    $sessions[$session.Id] = $session
+    @{ Id = $session.Id; Token = $session.Token; User = $User }
+}
+
+function Get-WebSession {
+    <# .SYNOPSIS Geldige sessie met de gebruiker zoals die nu in de database staat, of niets. Leest bij elke aanvraag opnieuw. #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param([Parameter(Mandatory)] [hashtable]$Context, [AllowNull()] [AllowEmptyString()] [string]$Id)
+
+    $session = if ($Id) { $Context.Sessions[$Id] }
+    if (-not $session) { return }
+    $user = if ($session.UserId) { Get-WebUser -Database $Context.DatabasePath -Id $session.UserId }
+    $isStale = $session.UserId -and (-not $user -or -not $user.Active -or $user.SessionVersion -ne $session.Version)
+    if ($isStale -or $session.LastSeen -lt [datetime]::UtcNow - $script:SessionIdle) {
+        $Context.Sessions.Remove($Id)
+        return
+    }
+    $session.LastSeen = [datetime]::UtcNow
+    @{ Id = $session.Id; Token = $session.Token; User = $user }
+}
+
+function Remove-WebSession {
+    <# .SYNOPSIS Beëindigt een sessie op de server: het cookie is daarna waardeloos. #>
+    [CmdletBinding()]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Enkel geheugen van de server.')]
+    param([Parameter(Mandatory)] [hashtable]$Context, [AllowNull()] [hashtable]$Session)
+    if ($Session) { $Context.Sessions.Remove($Session.Id) }
+}
+
+function Get-WebCookie {
+    <# .SYNOPSIS Waarde van de Set-Cookie-header voor een sessie; zonder sessie wist ze het cookie. #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)] [hashtable]$Context, [AllowNull()] [hashtable]$Session)
+    "$($Context.CookieName)=$(if ($Session) { $Session.Id }); Path=/; HttpOnly; SameSite=Strict$(if (-not $Session) { '; Max-Age=0' })"
+}
+
+function Get-WebAccess {
+    <# .SYNOPSIS Mag deze aanvraag door: Allow, Login (eerst aanmelden), Password (eerst wachtwoord wijzigen) of Forbidden. #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([AllowNull()] [hashtable]$Session, [Parameter(Mandatory)] [string]$Method, [Parameter(Mandatory)] [string]$Path)
+
+    $route = "$($Method.ToUpperInvariant()) $Path"
+    if ($route -match $script:PublicRoute) { return 'Allow' }
+    if (-not $Session -or -not $Session.User) { return 'Login' }
+    if ($route -match $script:OwnAccountRoute) { return 'Allow' }
+    if ($Session.User.MustChangePassword) { return 'Password' }
+    if ($Session.User.Role -eq 'Beheerder' -or ($Session.User.Role -eq 'Medewerker' -and $route -match $script:StaffRoute)) { return 'Allow' }
+    'Forbidden'
+}
+
+function Get-WebReturnUrl {
+    <# .SYNOPSIS Pagina na het aanmelden: enkel een pad op deze server, anders het overzicht. #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([AllowNull()] [AllowEmptyString()] [string]$Url)
+    # Browsers lezen '//', '/\' en '/<tab>/' als een andere server.
+    if ($Url -match '\A/(?!/)[\x21-\x5B\x5D-\x7E]*\z' -and $Url -notmatch '\A/(login|uitloggen)\b') { $Url } else { '/' }
+}
+
+function ConvertTo-WebSecret {
+    <# .SYNOPSIS Veld uit een formulier als SecureString, zodat het nooit als tekst in een fout of log belandt. #>
+    [CmdletBinding()]
+    [OutputType([securestring])]
+    param([AllowNull()] [AllowEmptyString()] [string]$Text)
+    $secret = [securestring]::new()
+    foreach ($c in "$Text".ToCharArray()) { $secret.AppendChar($c) }
+    $secret
+}
+
+function Connect-WebSession {
+    <# .SYNOPSIS Aanmelden. Geeft een nieuwe sessie (nieuw ID, tegen session fixation) of niets. #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)] [hashtable]$Context,
+        [AllowNull()] [hashtable]$Session,
+        [AllowNull()] [AllowEmptyString()] [string]$Username,
+        [Parameter(Mandatory)] [securestring]$Password
+    )
+    $user = Confirm-WebUserLogin -Database $Context.DatabasePath -Username "$Username" -Password $Password
+    if (-not $user) { return }
+    Remove-WebSession -Context $Context -Session $Session
+    New-WebSession -Context $Context -User $user
+}
+
+function Set-WebOwnPassword {
+    <# .SYNOPSIS Eigen wachtwoord wijzigen. Beëindigt alle sessies van de gebruiker en geeft een nieuwe terug. #>
+    [CmdletBinding()]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'De gebruiker bevestigt met het formulier.')]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)] [hashtable]$Context,
+        [Parameter(Mandatory)] [hashtable]$Session,
+        [Parameter(Mandatory)] [securestring]$Current,
+        [Parameter(Mandatory)] [securestring]$New,
+        [Parameter(Mandatory)] [securestring]$Repeat
+    )
+    $text = { param($Secret) [Net.NetworkCredential]::new('', $Secret).Password }
+    if ((& $text $New) -cne (& $text $Repeat)) { throw 'De twee nieuwe wachtwoorden zijn niet gelijk.' }
+    if ((& $text $New) -ceq (& $text $Current)) { throw 'Kies een ander wachtwoord dan het huidige.' }
+    # Zelfde teller als bij het aanmelden: ook hier is raden begrensd.
+    if (-not (Confirm-WebUserLogin -Database $Context.DatabasePath -Username $Session.User.Username -Password $Current)) {
+        throw 'Het huidige wachtwoord klopt niet, of je account is tijdelijk geblokkeerd.'
+    }
+    $user = Set-WebUserPassword -Database $Context.DatabasePath -Id $Session.User.Id -Password $New -Confirm:$false
+    Remove-WebSession -Context $Context -Session $Session
+    New-WebSession -Context $Context -User $user
+}
+
+function Invoke-WebUserAction {
+    <# .SYNOPSIS Actie van de pagina Gebruikers. Geeft bij een nieuw tijdelijk wachtwoord de gebruiker met TemporaryPassword terug, anders niets. #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [hashtable]$Context, [Parameter(Mandatory)] $User, [Parameter(Mandatory)] [hashtable]$Form)
+
+    Assert-WebAdmin $User
+    $db = @{ Database = $Context.DatabasePath; Confirm = $false }
+    $role = "$($Form['rol'])"
+    if ($Form['actie'] -in 'toevoegen', 'rol' -and $role -notin 'Beheerder', 'Medewerker') { throw 'Kies een rol uit de lijst.' }
+    if ($Form['actie'] -eq 'toevoegen') { return New-WebUser @db -Username "$($Form['gebruikersnaam'])" -DisplayName "$($Form['naam'])" -Role $role }
+
+    $id = 0
+    if (-not [int]::TryParse("$($Form['id'])", [ref]$id)) { throw 'Deze gebruiker bestaat niet.' }
+    switch ("$($Form['actie'])") {
+        'rol' { Set-WebUser @db -Id $id -Role $role }
+        'activeren' { Set-WebUser @db -Id $id -Active $true }
+        'deactiveren' { Set-WebUser @db -Id $id -Active $false }
+        'ontgrendelen' { Unlock-WebUser @db -Id $id }
+        'wachtwoord' {
+            if ($id -eq $User.Id) { throw "Je eigen wachtwoord wijzig je via 'Wachtwoord wijzigen'." }
+            Set-WebUserPassword @db -Id $id
+        }
+        default { throw 'Onbekende actie.' }
+    }
+}
+
+function Assert-WebAdmin {
+    <# .SYNOPSIS Stopt als de gebruiker geen Beheerder is. #>
+    param([Parameter(Mandatory)] $User)
+    if ($User.Role -ne 'Beheerder') { throw [UnauthorizedAccessException]::new('Enkel een beheerder mag dit.') }
+}
+
+function Get-WebPlan {
+    <# .SYNOPSIS Plan dat deze gebruiker mag zien en goedkeuren, of niets. Een medewerker: enkel eigen plannen voor één leerling. #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param([Parameter(Mandatory)] [hashtable]$Context, [Parameter(Mandatory)] [string]$Id, [Parameter(Mandatory)] $User)
+    $entry = $Context.Plans[$Id]
+    if ($entry -and ($User.Role -eq 'Beheerder' -or ($entry.OwnerId -eq $User.Id -and $entry.Plan.Kind -eq 'Manual'))) { $entry }
 }
 
 function Save-WebUpload {
@@ -82,6 +265,7 @@ function Save-WebPlan {
     [OutputType([string])]
     param(
         [Parameter(Mandatory)] [hashtable]$Context,
+        [Parameter(Mandatory)] $User,
         # param($Config, $Providers) -> @{ Plan; Warnings }
         [Parameter(Mandatory)] [scriptblock]$Build,
         [Parameter(Mandatory)] [string]$ReturnUrl,
@@ -105,6 +289,8 @@ function Save-WebPlan {
             Id           = $id
             Status       = 'Open'
             CreatedAt    = [datetime]::UtcNow
+            OwnerId      = $User.Id
+            Initiator    = $null   # wie goedkeurde
             ApprovedAt   = $null
             Source       = $Source
             ReturnUrl    = $ReturnUrl
@@ -136,6 +322,7 @@ function Add-WebPlan {
     [OutputType([string])]
     param(
         [Parameter(Mandatory)] [hashtable]$Context,
+        [Parameter(Mandatory)] $User,
         [Parameter(Mandatory)] [ValidateSet('Import', 'JaarOvergang')] [string]$Kind,
         [hashtable]$Upload = @{},
         [Nullable[datetime]]$EffectiveDate,
@@ -143,6 +330,7 @@ function Add-WebPlan {
         [hashtable]$ClassDecision = @{}
     )
 
+    Assert-WebAdmin $User
     $files = @{}
     $names = @{}
     try {
@@ -171,7 +359,7 @@ function Add-WebPlan {
         if ($Kind -eq 'Import' -and -not $files['InputPath']) { throw 'Kies een leerlingenlijst.' }
 
         $returnUrl = if ($Kind -eq 'Import') { '/import' } else { '/jaarovergang' }
-        Save-WebPlan -Context $Context -Source $names[[string]$files['InputPath']] -ReturnUrl $returnUrl -Build {
+        Save-WebPlan -Context $Context -User $User -Source $names[[string]$files['InputPath']] -ReturnUrl $returnUrl -Build {
             param($Config, $Providers)
             $syncInput = Import-SyncInput -Config $Config -Database $Context.DatabasePath @inputArgs -WarningVariable inputWarnings -WarningAction SilentlyContinue
             $planArgs = $syncInput.PlanArguments
@@ -251,6 +439,7 @@ function Add-WebStudentPlan {
     [OutputType([string])]
     param(
         [Parameter(Mandatory)] [hashtable]$Context,
+        [Parameter(Mandatory)] $User,
         [Parameter(Mandatory)] [ValidateSet('Move', 'Leave', 'Add', 'Choice')] [string]$Action,
         [string]$InternalNumber,
         [string]$ClassCode,
@@ -259,8 +448,9 @@ function Add-WebStudentPlan {
         [string]$ReturnUrl = '/leerlingen'
     )
 
+    if ($Action -eq 'Choice') { Assert-WebAdmin $User }   # hoort bij de jaarovergang
     $request = @{ Action = $Action; InternalNumber = $InternalNumber; ClassCode = $ClassCode; Form = $Form; Choice = $Choice }
-    Save-WebPlan -Context $Context -ReturnUrl $ReturnUrl -Build {
+    Save-WebPlan -Context $Context -User $User -ReturnUrl $ReturnUrl -Build {
         param($Config, $Providers)
         $common = @{ Database = $Context.DatabasePath; Provider = $Providers; Config = $Config; WarningAction = 'SilentlyContinue' }
         if ($request.Action -eq 'Add') { $request.ClassCode = "$($request.Form['ClassCode'])" }
@@ -307,7 +497,7 @@ function Get-WebClass {
     param([hashtable]$Config, [object[]]$Student = @())
 
     $progression = if ($Config -and $Config['ClassProgression']) { $Config['ClassProgression'] } else { @{} }
-    @($progression.Keys) + @($progression.Values | ForEach-Object { $_ }) + @($Student | ForEach-Object { $_.ClassCode }) |
+    @($progression.Keys) + @($progression.Values | ForEach-Object { $_ }) + @($Student | Where-Object { $_ } | ForEach-Object { $_.ClassCode }) |
         Where-Object { $_ } | ForEach-Object { $_.Trim().ToUpperInvariant() } | Sort-Object -Unique
 }
 
@@ -339,11 +529,11 @@ function Approve-WebPlan {
     <# .SYNOPSIS Zet een open plan op Running. $true = deze oproep mag uitvoeren; $false = niet (al gebruikt, geweigerd of onbekend). #>
     [CmdletBinding()]
     [OutputType([bool])]
-    param([Parameter(Mandatory)] [hashtable]$Context, [Parameter(Mandatory)] [string]$Id)
+    param([Parameter(Mandatory)] [hashtable]$Context, [Parameter(Mandatory)] [string]$Id, [Parameter(Mandatory)] $User)
 
     [Threading.Monitor]::Enter($Context.SyncRoot)
     try {
-        $entry = $Context.Plans[$Id]
+        $entry = Get-WebPlan -Context $Context -Id $Id -User $User
         if (-not $entry -or $entry.Status -ne 'Open' -or -not (Test-WebPlanWork -Plan $entry.Plan)) { return $false }
         $problem = Get-WebPlanProblem -Context $Context -Entry $entry
         if ($problem) {
@@ -352,6 +542,7 @@ function Approve-WebPlan {
             return $false
         }
         $entry.ApprovedAt = [datetime]::UtcNow
+        $entry.Initiator = $User.Username
         $entry.Status = 'Running'
         $true
     }
@@ -378,7 +569,7 @@ function Invoke-WebPlan {
         }
         # Foutstroom apart houden: 'uitgevoerd maar state niet bijgewerkt' staat niet in de audit. (-ErrorVariable bevat ook opgevangen fouten.)
         $output = $entry.Plan | Invoke-SyncPlan -Database $Context.DatabasePath -Provider $providers -PasswordExportPath $passwordPath `
-            -ExpectedState $entry.Fingerprint -Confirm:$false -WarningAction SilentlyContinue -ErrorAction Continue 2>&1
+            -ExpectedState $entry.Fingerprint -Initiator $entry.Initiator -Confirm:$false -WarningAction SilentlyContinue -ErrorAction Continue 2>&1
         $runErrors = @($output | Where-Object { $_ -is [Management.Automation.ErrorRecord] })
         $entry.RunId = ($output | Where-Object { $_ -isnot [Management.Automation.ErrorRecord] }).RunId
         if ($runErrors) { $entry.Message = @($runErrors | ForEach-Object { "$_" } | Select-Object -Unique) -join ' ' }
@@ -553,5 +744,6 @@ function Get-WebOverview {
     }
 }
 
-Export-ModuleMember -Function Initialize-WebContext, Get-WebDecision, Test-WebHost, Test-WebToken, Save-WebUpload, Add-WebPlan, Add-WebStudentPlan, Get-WebPlanProblem,
+Export-ModuleMember -Function Initialize-WebContext, Get-WebDecision, Test-WebHost, Test-WebToken, New-WebSession, Get-WebSession, Remove-WebSession, Get-WebCookie,
+Get-WebAccess, Get-WebReturnUrl, ConvertTo-WebSecret, Connect-WebSession, Set-WebOwnPassword, Invoke-WebUserAction, Get-WebPlan, Save-WebUpload, Add-WebPlan, Add-WebStudentPlan, Get-WebPlanProblem,
 Approve-WebPlan, Invoke-WebPlan, Get-WebCurrentRun, Get-WebOverview, Get-WebStudentList, Get-WebStudent, Get-WebStudentName, Get-WebConfig, Get-WebClass

@@ -61,7 +61,8 @@ WERKWIJZE
     Het script scripts/Sync-Students.ps1 doet dit alles in één keer: plan
     tonen, bevestigen ("Doorvoeren? (j/n)", of -Force), uitvoeren, rapport,
     transcript in logs/. De webinterface (web/server.ps1) biedt dezelfde
-    stappen in de browser op deze computer.
+    stappen in de browser op deze computer. Aanmelden is verplicht: maak de
+    eerste beheerder met scripts/New-WebUser.ps1.
 
     Er loopt nooit meer dan één uitvoering tegelijk per database; een tweede
     stopt met een foutmelding.
@@ -167,6 +168,8 @@ SEE ALSO
     New-ClassChoicePlan
     Get-StudentOverview
     Get-StudentHistory
+    New-WebUser
+    Get-WebUser
     docs/functions.md in de repository
 
 KEYWORDS

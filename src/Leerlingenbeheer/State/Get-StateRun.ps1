@@ -53,6 +53,7 @@ SELECT timestamp, provider, operation, target, status, message FROM audit WHERE 
             Kind       = $run.kind
             Preview    = [bool]$run.what_if
             Status     = $run.status
+            Initiator  = $run.initiator
             StartedAt  = [datetime]::Parse($run.started_at, $null, 'RoundtripKind')
             FinishedAt = if ($run.finished_at) { [datetime]::Parse($run.finished_at, $null, 'RoundtripKind') } else { $null }
             Succeeded  = [int]$run.succeeded
