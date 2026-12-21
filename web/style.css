@@ -60,3 +60,18 @@ summary { cursor:pointer; padding:6px 0; color:var(--accent) }
 .account { display:flex; flex-wrap:wrap; gap:4px 12px; align-items:center; margin-left:auto; font-size:15px }
 button.small, input.small { font:inherit; font-weight:600; border-radius:6px; cursor:pointer; margin:0; padding:5px 10px; font-size:14px; background:var(--bg); color:var(--text); border:1px solid var(--line) }
 .actions { display:flex; flex-wrap:wrap; gap:6px }
+input:focus { border-color:var(--accent) }
+/* Aanmelden, setup, wachtwoord: smalle kaart in het midden. */
+main.narrow { max-width:460px; padding-top:min(10vh, 96px) }
+.panel { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:28px 28px 24px; box-shadow:0 1px 2px rgb(0 0 0 / .06), 0 12px 32px rgb(0 0 0 / .08) }
+.panel h1 { margin:0 0 6px; font-size:24px }
+.panel .lead { color:var(--muted); margin:0 0 20px }
+.panel .notice, .panel .error { margin:0 0 20px }
+.panel .notice p + p { margin-top:8px }
+.panel label { margin-top:18px; margin-bottom:6px }
+.panel form input[type=text], .panel form input[type=password] { display:block; width:100%; max-width:none; margin-top:0; padding:10px 12px }
+.panel .hint { color:var(--muted); font-size:14px; margin:6px 0 0 }
+.panel .optional { color:var(--muted); font-weight:400 }
+.panel .timer { font-size:14px; color:var(--muted); background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:8px 12px; margin:0 0 4px }
+button.wide { display:block; width:100%; margin-top:26px; padding:12px 18px }
+.panel .foot { color:var(--muted); font-size:14px; margin:18px 0 0; padding-top:16px; border-top:1px solid var(--line); text-align:center }

@@ -268,9 +268,11 @@ Describe 'Webinterface: eerste beheerder via /setup' {
     }
 
     It 'venster van 30 minuten na de start' {
-        $web.StartedAt = [datetime]::UtcNow.AddMinutes(-29)
+        $web.SetupUntil | Should -BeGreaterThan ([datetime]::UtcNow.AddMinutes(29))
+        $web.SetupUntil | Should -BeLessOrEqual ([datetime]::UtcNow.AddMinutes(30))
+        $web.SetupUntil = [datetime]::UtcNow.AddMinutes(1)
         Get-WebSetupState -Context $web | Should -Be 'Open'
-        $web.StartedAt = [datetime]::UtcNow.AddMinutes(-31)
+        $web.SetupUntil = [datetime]::UtcNow.AddMinutes(-1)
         Get-WebSetupState -Context $web | Should -Be 'Expired'
         { Complete-WebSetup @setup } | Should -Throw '*30 minuten*'
         Get-WebUser -Database $db | Should -BeNullOrEmpty
@@ -286,8 +288,10 @@ Describe 'Webinterface: eerste beheerder via /setup' {
 
     It 'pagina: formulier met token en gecodeerde invoer; na het venster enkel uitleg' {
         $session = New-WebSession -Context $web
-        $page = ConvertTo-WebSetupPage -Session $session -Username '"><img src=x>' -Exception ([Exception]::new('<img src=x>'))
+        $page = ConvertTo-WebSetupPage -Session $session -MinutesLeft 1 -Username '"><img src=x>' -Exception ([Exception]::new('<img src=x>'))
         $page | Should -Match 'action="/setup"'
+        $page | Should -Match 'Nog 1 minuut beschikbaar'
+        ConvertTo-WebSetupPage -Session $session -MinutesLeft 27 | Should -Match 'Nog 27 minuten'
         $page | Should -Match "name=`"token`" value=`"$($session.Token)`""
         $page | Should -Not -Match '<img'
         $expired = ConvertTo-WebSetupPage -Session $session -Expired

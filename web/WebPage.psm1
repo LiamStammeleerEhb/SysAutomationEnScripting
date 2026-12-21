@@ -49,12 +49,13 @@ function ConvertTo-WebTable {
 function ConvertTo-WebLayout {
     <# .SYNOPSIS Volledige pagina rond een HTML-fragment. #>
     [OutputType([string])]
-    param([string]$Title, [string]$Active, [object[]]$Body, [int]$Refresh, [AllowNull()] [hashtable]$Session)
+    # -Narrow: smalle kaart in het midden, voor aanmelden, setup en wachtwoord. -Lead: korte uitleg onder de titel.
+    param([string]$Title, [string]$Active, [object[]]$Body, [int]$Refresh, [AllowNull()] [hashtable]$Session, [switch]$Narrow, [string]$Lead)
 
     # Het menu toont enkel wat mag; de server controleert zelf (Get-WebAccess).
     $user = if ($Session) { $Session.User }
     $items = @(
-        if (-not $user) { , @('/login', 'Aanmelden') }
+        if (-not $user) { }
         elseif (-not $user.MustChangePassword) {
             , @('/', 'Overzicht'); , @('/leerlingen', 'Leerlingen')
             if ($user.Role -eq 'Beheerder') { , @('/import', 'Import'); , @('/jaarovergang', 'Jaarovergang') }
@@ -63,6 +64,7 @@ function ConvertTo-WebLayout {
         }
     )
     $links = foreach ($item in $items) { "<a href=`"$($item[0])`"$(if ($item[0] -eq $Active) { ' aria-current="page"' })>$($item[1])</a>" }
+    $nav = if ($links) { "<nav aria-label=`"Hoofdmenu`">$(-join $links)</nav>" }
     $account = if ($user) {
         "<form class=`"account`" method=`"post`" action=`"/uitloggen`">$(ConvertTo-WebTokenField $Session.Token)<span class=`"muted`">$(ConvertTo-WebText $user.DisplayName) ($(ConvertTo-WebText $user.Role))</span> " +
         "<a href=`"/wachtwoord`">Wachtwoord wijzigen</a> <input type=`"submit`" class=`"small`" value=`"Afmelden`"></form>"
@@ -71,10 +73,12 @@ function ConvertTo-WebLayout {
         '<!DOCTYPE html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
         if ($Refresh) { "<meta http-equiv=`"refresh`" content=`"$Refresh`">" }
         "<title>$(ConvertTo-WebText $Title) - Leerlingenbeheer</title><link rel=`"stylesheet`" href=`"/style.css`"></head><body>"
-        "<header><div><strong>Leerlingenbeheer</strong><nav aria-label=`"Hoofdmenu`">$(-join $links)</nav>$account</div></header><main>"
+        "<header><div><strong>Leerlingenbeheer</strong>$nav$account</div></header>"
+        if ($Narrow) { '<main class="narrow"><div class="panel">' } else { '<main>' }
         "<h1>$(ConvertTo-WebText $Title)</h1>"
+        if ($Lead) { "<p class=`"lead`">$(ConvertTo-WebText $Lead)</p>" }
         $Body
-        '</main></body></html>'
+        if ($Narrow) { '</div></main></body></html>' } else { '</main></body></html>' }
     ) -join "`n"
 }
 
@@ -631,19 +635,16 @@ function ConvertTo-WebLoginPage {
     [OutputType([string])]
     param([Parameter(Mandatory)] [hashtable]$Session, [string]$ReturnUrl = '/', [string]$Username, [switch]$NoUsers, [switch]$Failed)
 
-    ConvertTo-WebLayout -Title 'Aanmelden' -Active '/login' -Body @(
-        if ($NoUsers) {
-            '<div class="notice"><strong>Er zijn nog geen gebruikers.</strong>'
-            ConvertTo-WebSetupHelp
-            '</div>'
-        }
+    $lead = if ($NoUsers) { 'Er zijn nog geen gebruikers.' } else { 'Meld je aan met je account voor Leerlingenbeheer.' }
+    ConvertTo-WebLayout -Narrow -Title 'Aanmelden' -Active '/login' -Lead $lead -Body @(
+        if ($NoUsers) { "<div class=`"notice`">$(-join (ConvertTo-WebSetupHelp))</div>" }
         if ($Failed) { '<div class="error" role="alert"><strong class="bad">Aanmelden mislukt.</strong> De gebruikersnaam of het wachtwoord klopt niet, of het account is niet actief of tijdelijk geblokkeerd. Na 5 mislukte pogingen duurt een blokkering 15 minuten.</div>' }
         if (-not $NoUsers) {
-            "<form class=`"card`" method=`"post`" action=`"/login`">$(ConvertTo-WebTokenField $Session.Token)<input type=`"hidden`" name=`"terug`" value=`"$(ConvertTo-WebText $ReturnUrl)`">"
-            "<label for=`"naam`">Gebruikersnaam</label><input type=`"text`" id=`"naam`" name=`"gebruikersnaam`" value=`"$(ConvertTo-WebText $Username)`" required maxlength=`"64`" autocomplete=`"username`">"
-            '<label for="ww">Wachtwoord</label><input type="password" id="ww" name="wachtwoord" required autocomplete="current-password">'
-            '<div><button>Aanmelden</button></div></form>'
-            '<p class="muted">Wachtwoord vergeten? Een beheerder kan het opnieuw instellen.</p>'
+            "<form method=`"post`" action=`"/login`">$(ConvertTo-WebTokenField $Session.Token)<input type=`"hidden`" name=`"terug`" value=`"$(ConvertTo-WebText $ReturnUrl)`">"
+            "<label for=`"naam`">Gebruikersnaam</label><input type=`"text`" id=`"naam`" name=`"gebruikersnaam`" value=`"$(ConvertTo-WebText $Username)`" required maxlength=`"64`" autocomplete=`"username`"$(if (-not $Username) { ' autofocus' })>"
+            "<label for=`"ww`">Wachtwoord</label><input type=`"password`" id=`"ww`" name=`"wachtwoord`" required autocomplete=`"current-password`"$(if ($Username) { ' autofocus' })>"
+            '<button class="wide">Aanmelden</button></form>'
+            '<p class="foot">Wachtwoord vergeten? Een beheerder kan het opnieuw instellen.</p>'
         }
     )
 }
@@ -652,27 +653,31 @@ function ConvertTo-WebSetupHelp {
     <# .SYNOPSIS Uitleg als het setupvenster voorbij is. #>
     [OutputType([string])]
     param()
-    '<p>Het venster om de eerste beheerder via de website te maken, is voorbij (30 minuten na het starten). Herstart de webinterface en open deze pagina meteen, of maak de beheerder in PowerShell, in de map van het project:</p>'
-    '<p><code>./scripts/New-WebUser.ps1</code></p><p>Met Docker: <code>docker compose run --rm pwsh -File ./scripts/New-WebUser.ps1</code></p>'
+    '<p>De eerste beheerder maken via de website kan tot 30 minuten na het starten. Herstart de webinterface en open deze pagina meteen.</p>'
+    '<p>Of in PowerShell, in de map van het project:</p><p><code>./scripts/New-WebUser.ps1</code></p><p>Met Docker: <code>docker compose run --rm pwsh -File ./scripts/New-WebUser.ps1</code></p>'
 }
 
 function ConvertTo-WebSetupPage {
     <# .SYNOPSIS Eerste beheerder maken, of uitleg als het setupvenster voorbij is. #>
     [CmdletBinding()]
     [OutputType([string])]
-    param([Parameter(Mandatory)] [hashtable]$Session, [switch]$Expired, [string]$Username, [string]$DisplayName, [Exception]$Exception)
+    # -MinutesLeft: resterende minuten van het setupvenster; relatief, dus juist in elke tijdzone (ook in Docker).
+    param([Parameter(Mandatory)] [hashtable]$Session, [switch]$Expired, [int]$MinutesLeft, [string]$Username, [string]$DisplayName, [Exception]$Exception)
 
-    ConvertTo-WebLayout -Title 'Eerste beheerder' -Active '/setup' -Body @(
+    $lead = if ($Expired) { 'Er zijn nog geen gebruikers.' } else { 'Er zijn nog geen gebruikers. Wie dit formulier als eerste invult, wordt beheerder.' }
+    ConvertTo-WebLayout -Narrow -Title 'Eerste beheerder' -Active '/setup' -Lead $lead -Body @(
         if ($Expired) { "<div class=`"notice`">$(-join (ConvertTo-WebSetupHelp))</div>" }
         else {
-            '<p>Er zijn nog geen gebruikers. Wie dit formulier als eerste invult, wordt beheerder. Dat kan tot 30 minuten na het starten van de webinterface.</p>'
+            if ($MinutesLeft -gt 0) { "<p class=`"timer`">Nog $MinutesLeft $(if ($MinutesLeft -eq 1) { 'minuut' } else { 'minuten' }) beschikbaar. Daarna herstart je de webinterface.</p>" }
             ConvertTo-WebErrorBox $Exception -Title 'Geen beheerder gemaakt.'
-            "<form class=`"card`" method=`"post`" action=`"/setup`">$(ConvertTo-WebTokenField $Session.Token)"
-            "<label for=`"naam`">Gebruikersnaam</label><input type=`"text`" id=`"naam`" name=`"gebruikersnaam`" value=`"$(ConvertTo-WebText $Username)`" required maxlength=`"64`" autocomplete=`"username`">"
-            "<label for=`"weergave`">Naam op het scherm (mag leeg)</label><input type=`"text`" id=`"weergave`" name=`"naam`" value=`"$(ConvertTo-WebText $DisplayName)`" maxlength=`"100`" autocomplete=`"name`">"
-            '<label for="nieuw">Wachtwoord</label><input type="password" id="nieuw" name="wachtwoord" required minlength="12" autocomplete="new-password">'
+            "<form method=`"post`" action=`"/setup`">$(ConvertTo-WebTokenField $Session.Token)"
+            "<label for=`"naam`">Gebruikersnaam</label><input type=`"text`" id=`"naam`" name=`"gebruikersnaam`" value=`"$(ConvertTo-WebText $Username)`" required maxlength=`"64`" autocomplete=`"username`" autofocus>"
+            "<label for=`"weergave`">Naam op het scherm <span class=`"optional`">(mag leeg)</span></label><input type=`"text`" id=`"weergave`" name=`"naam`" value=`"$(ConvertTo-WebText $DisplayName)`" maxlength=`"100`" autocomplete=`"name`">"
+            '<label for="nieuw">Wachtwoord</label><input type="password" id="nieuw" name="wachtwoord" required minlength="12" autocomplete="new-password" aria-describedby="ww-hint">'
+            '<p class="hint" id="ww-hint">Minstens 12 tekens.</p>'
             '<label for="herhaal">Herhaal het wachtwoord</label><input type="password" id="herhaal" name="herhaal" required minlength="12" autocomplete="new-password">'
-            '<p class="muted">Minstens 12 tekens. Daarna maak je bij Gebruikers de andere accounts.</p><div><button>Beheerder maken</button></div></form>'
+            '<button class="wide">Beheerder maken</button></form>'
+            '<p class="foot">Daarna maak je bij Gebruikers de andere accounts.</p>'
         }
     )
 }
@@ -683,14 +688,15 @@ function ConvertTo-WebPasswordPage {
     [OutputType([string])]
     param([Parameter(Mandatory)] [hashtable]$Session, [Exception]$Exception)
 
-    ConvertTo-WebLayout -Session $Session -Title 'Wachtwoord wijzigen' -Active '/wachtwoord' -Body @(
+    ConvertTo-WebLayout -Narrow -Session $Session -Title 'Wachtwoord wijzigen' -Active '/wachtwoord' -Lead 'Op andere toestellen en browsers word je daarna afgemeld.' -Body @(
         if ($Session.User.MustChangePassword) { '<p class="notice">Je wachtwoord is tijdelijk. Kies eerst een eigen wachtwoord.</p>' }
         ConvertTo-WebErrorBox $Exception -Title 'Wachtwoord niet gewijzigd.'
-        "<form class=`"card`" method=`"post`" action=`"/wachtwoord`">$(ConvertTo-WebTokenField $Session.Token)"
-        '<label for="huidig">Huidig wachtwoord</label><input type="password" id="huidig" name="huidig" required autocomplete="current-password">'
-        '<label for="nieuw">Nieuw wachtwoord</label><input type="password" id="nieuw" name="nieuw" required minlength="12" autocomplete="new-password">'
+        "<form method=`"post`" action=`"/wachtwoord`">$(ConvertTo-WebTokenField $Session.Token)"
+        '<label for="huidig">Huidig wachtwoord</label><input type="password" id="huidig" name="huidig" required autocomplete="current-password" autofocus>'
+        '<label for="nieuw">Nieuw wachtwoord</label><input type="password" id="nieuw" name="nieuw" required minlength="12" autocomplete="new-password" aria-describedby="ww-hint">'
+        '<p class="hint" id="ww-hint">Minstens 12 tekens.</p>'
         '<label for="herhaal">Herhaal het nieuwe wachtwoord</label><input type="password" id="herhaal" name="herhaal" required minlength="12" autocomplete="new-password">'
-        '<p class="muted">Minstens 12 tekens. Op andere toestellen of browsers word je afgemeld.</p><div><button>Wijzigen</button></div></form>'
+        '<button class="wide">Wachtwoord wijzigen</button></form>'
     )
 }
 

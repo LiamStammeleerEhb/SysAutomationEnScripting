@@ -35,8 +35,8 @@ function Initialize-WebContext {
             # Met de poort erbij: browsers delen cookies tussen alle poorten van 127.0.0.1.
             CookieName   = "leerlingenbeheer-$Port"
             HostNames    = @($HostName | Where-Object { $_ } | ForEach-Object { $_.Trim().ToLowerInvariant() })
-            # Begin van het setupvenster: zonder gebruikers mag de eerste bezoeker tot 30 minuten hierna een beheerder maken.
-            StartedAt    = [datetime]::UtcNow
+            # Einde van het setupvenster: zonder gebruikers mag de eerste bezoeker tot dan een beheerder maken.
+            SetupUntil   = [datetime]::UtcNow + $script:SetupWindow
             Sessions     = [hashtable]::Synchronized(@{})
             Plans        = [hashtable]::Synchronized(@{})
         })
@@ -67,7 +67,7 @@ function Get-WebSetupState {
     param([Parameter(Mandatory)] [hashtable]$Context)
 
     if (Get-WebUser -Database $Context.DatabasePath) { return 'Done' }
-    if ([datetime]::UtcNow -gt $Context.StartedAt + $script:SetupWindow) { return 'Expired' }
+    if ([datetime]::UtcNow -gt $Context.SetupUntil) { return 'Expired' }
     'Open'
 }
 

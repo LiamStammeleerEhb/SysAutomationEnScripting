@@ -144,7 +144,8 @@ Start-PodeServer -Threads 1 -Browse:$Browse {
             $session = New-WebSession -Context $web
             Set-PodeHeader -Name 'Set-Cookie' -Value (Get-WebCookie -Context $web -Session $session)
         }
-        Write-PodeHtmlResponse -Value (ConvertTo-WebSetupPage -Session $session -Expired:($setup -eq 'Expired'))
+        $minutes = [math]::Ceiling(($web.SetupUntil - [datetime]::UtcNow).TotalMinutes)
+        Write-PodeHtmlResponse -Value (ConvertTo-WebSetupPage -Session $session -Expired:($setup -eq 'Expired') -MinutesLeft $minutes)
     }
 
     Add-PodeRoute -Method Post -Path '/setup' -ScriptBlock {
@@ -162,7 +163,8 @@ Start-PodeServer -Threads 1 -Browse:$Browse {
                 Write-PodeHtmlResponse -StatusCode 404 -Value (ConvertTo-WebMessagePage -Session $WebEvent.WebSession -Title 'Pagina niet gevonden' -Message 'Er zijn al gebruikers. Meld aan op de loginpagina.')
                 return
             }
-            Write-PodeHtmlResponse -StatusCode 400 -Value (ConvertTo-WebSetupPage -Session $WebEvent.WebSession -Expired:($setup -eq 'Expired') -Username $name -DisplayName $display -Exception $_.Exception)
+            $minutes = [math]::Ceiling(($web.SetupUntil - [datetime]::UtcNow).TotalMinutes)
+            Write-PodeHtmlResponse -StatusCode 400 -Value (ConvertTo-WebSetupPage -Session $WebEvent.WebSession -Expired:($setup -eq 'Expired') -MinutesLeft $minutes -Username $name -DisplayName $display -Exception $_.Exception)
         }
     }
 
