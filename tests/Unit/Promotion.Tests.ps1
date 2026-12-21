@@ -109,7 +109,50 @@ Describe 'Get-PromotedStudent' {
         (Get-ById $r 1004).Student.ClassCode | Should -Be '6AD'
     }
 
+    It 'ONZEKER blijft actief in de klas en schuift nooit vanzelf door, ook niet bij één doel of een laatste jaar' {
+        function New-Choice($Id, $Class) { [pscustomobject]@{ PSTypeName = 'Leerlingenbeheer.ClassChoice'; InternalNumber = "$Id"; ClassCode = $Class } }
+        $r = Get-PromotedStudent -Database $db -Config $config -SchoolYear 2027-2028 -Choice (New-Choice 1001 'ONZEKER'), (New-Choice 1004 'ONZEKER'), (New-Choice 1005 'BLIJVER')
+        (Get-ById $r 1001).Status | Should -Be 'Pending'
+        (Get-ById $r 1001).Student.ClassCode | Should -Be '1A'
+        (Get-ById $r 1004).Status | Should -Be 'Pending'
+        (Get-ById $r 1004).Student.ClassCode | Should -Be '6AD'
+        (Get-ById $r 1005).Status | Should -Be 'Repeated'
+        Save-TestPromotion $db $r | Out-Null
+
+        $pending = @{}
+        foreach ($p in Get-PendingPromotion -Database $db -Config $config) { $pending[$p.InternalNumber] = $p }
+        $pending.Keys | Sort-Object | Should -Be @('1001', '1002', '1003', '1004')
+        $pending['1004'].FinalYear | Should -BeTrue
+        $pending['1001'].FinalYear | Should -BeFalse
+
+        $again = Get-PromotedStudent -Database $db -Config $config -SchoolYear 2027-2028
+        (Get-ById $again 1001).Status | Should -Be 'Pending'
+        (Get-ById $again 1004).Status | Should -Be 'Pending'
+        $later = Get-PromotedStudent -Database $db -Config $config -SchoolYear 2027-2028 -Choice (New-Choice 1001 '2A'), (New-Choice 1004 'UITSCHRIJVEN')
+        (Get-ById $later 1001).Student.ClassCode | Should -Be '2A'
+        (Get-ById $later 1004).Status | Should -Be 'Graduated'
+    }
+
+    It 'wie er na de jaarovergang bijkwam, schuift niet vanzelf door en wordt niet uitgeschreven' {
+        Save-TestPromotion $db (Get-PromotedStudent -Database $db -Config $config -SchoolYear 2027-2028) | Out-Null
+        Add-TestStudent $db 2001 '1A'
+        Add-TestStudent $db 2002 '6AD'
+        Add-TestStudent $db 2003 '1A'
+        $choice = [pscustomobject]@{ PSTypeName = 'Leerlingenbeheer.ClassChoice'; InternalNumber = '2003'; ClassCode = '2A' }
+        $r = Get-PromotedStudent -Database $db -Config $config -SchoolYear 2027-2028 -Choice $choice -WarningVariable w 3>$null
+        (Get-ById $r 2001).Status | Should -Be 'Pending'
+        (Get-ById $r 2001).Student.ClassCode | Should -Be '1A'
+        (Get-ById $r 2002).Status | Should -Be 'Pending'
+        (Get-ById $r 2003).Status | Should -Be 'Promoted'
+        "$w" | Should -Match '2 leerling\(en\) kwamen erbij.*2001 \(1A\), 2002 \(6AD\)'
+
+        $plan = New-SyncPlan -Student @($r | Where-Object InternalNumber -EQ '2001' | ForEach-Object Student) -InternalNumber 2001 -Promotion $r -Kind JaarOvergang -EffectiveDate '2027-09-01' `
+            -Database $db -Provider (New-FakeProvider -Name 'Fake') -Config $config -WarningAction SilentlyContinue
+        $plan.StateChanges | Should -Be 1   # beslissing 'nog niet beslist' is te bewaren
+    }
+
     It 'faalt bij <Naam>' -ForEach @(
+        @{ Naam = 'uitschrijven buiten een laatste jaar'; Id = '1001'; Klas = 'UITSCHRIJVEN'; Fout = '*enkel in een laatste jaar*' }
         @{ Naam = 'een ongeldige keuze'; Id = '1002'; Klas = '6AD'; Fout = '*ongeldig*5HA of 5AD*' }
         @{ Naam = 'een keuze voor een laatste jaar'; Id = '1004'; Klas = '7AD'; Fout = '*laatste jaar*' }
         @{ Naam = 'een keuze naast het enige doel'; Id = '1001'; Klas = '2B'; Fout = '*ongeldig*' }
@@ -152,6 +195,79 @@ Describe 'Get-PromotedStudent' {
 
         # Ander schooljaar = opnieuw doorschuiven (2A zonder mapping).
         { Get-PromotedStudent -Database $db -Config $config -SchoolYear 2028-2029 } | Should -Throw '*2A (2)*'
+    }
+}
+
+Describe 'Niet dubbel doorschuiven met een andere datum' {
+    BeforeEach {
+        $db = Initialize-StateDatabase -Path (Join-Path $TestDrive "state-$([guid]::NewGuid()).sqlite")
+        # 2A -> 3A -> 4A: een tweede overgang vindt dus altijd een volgende klas.
+        $config = @{ ClassProgression = @{ '1A' = '2A'; '2A' = '3A'; '3A' = '4A'; '4A' = $null; '4HA' = @('5HA', '5AD'); '5HA' = $null; '5AD' = $null } }
+        Add-TestStudent $db 1001 '1A'
+        Add-TestStudent $db 1002 '3A'
+        Add-TestStudent $db 1003 '4HA'
+        Save-TestPromotion $db (Get-PromotedStudent -Database $db -Config $config -SchoolYear 2027-2028) | Out-Null
+        function New-Choice($Id, $Class) { [pscustomobject]@{ PSTypeName = 'Leerlingenbeheer.ClassChoice'; InternalNumber = "$Id"; ClassCode = $Class } }
+        function Set-Today([string]$Date) { $script:Today = [datetime]$Date; Mock Get-Today -ModuleName Leerlingenbeheer { $script:Today } }
+    }
+
+    It 'een schooljaar vóór het laatst geregistreerde is een harde fout' {
+        { Get-PromotedStudent -Database $db -Config $config -SchoolYear 2026-2027 } | Should -Throw '*2026-2027*al verwerkt voor 2027-2028*'
+        { Import-SyncInput -Config ($config + @{ ColumnMap = @{} }) -Database $db -Kind JaarOvergang -EffectiveDate '2026-12-16' } | Should -Throw '*2027-2028*'
+    }
+
+    It 'waarschuwt met aantallen voor een later schooljaar op <Vandaag>' -ForEach @(
+        @{ Vandaag = '2027-08-30' }, @{ Vandaag = '2027-09-02' }, @{ Vandaag = '2028-05-31' }
+    ) {
+        Set-Today $Vandaag
+        $r = Get-PromotedStudent -Database $db -Config $config -SchoolYear 2028-2029 -WarningVariable w 3>$null
+        $r | Should -HaveCount 3
+        $w | Should -HaveCount 1
+        "$w" | Should -Match '2027-2028 loopt nog'
+        "$w" | Should -Match '1 leerling\(en\) opnieuw door'
+        "$w" | Should -Match '1 .*uitgeschreven'
+        "$w" | Should -Match '1 .*wacht'
+    }
+
+    It 'de normale overgang een jaar later geeft geen waarschuwing (<Vandaag>)' -ForEach @(
+        @{ Vandaag = '2028-06-01' }, @{ Vandaag = '2028-08-25' }, @{ Vandaag = '2028-09-03' }
+    ) {
+        Set-Today $Vandaag
+        $r = Get-PromotedStudent -Database $db -Config $config -SchoolYear 2028-2029 -WarningVariable w 3>$null
+        $w | Should -BeNullOrEmpty
+        ($r | Where-Object InternalNumber -EQ '1001').ToClass | Should -Be '3A'
+    }
+
+    It 'standaarddatum = schooljaar van de wachtenden, daarna de eerstvolgende 1 september' {
+        Set-Today '2027-09-02'
+        Get-NextEffectiveDate -Database $db -Config $config | Should -Be ([datetime]'2027-09-01')
+        $done = Get-PromotedStudent -Database $db -Config $config -SchoolYear 2027-2028 -Choice (New-Choice 1003 '5HA')
+        Save-TestPromotion $db $done | Out-Null
+        Get-NextEffectiveDate -Database $db -Config $config | Should -Be ([datetime]'2028-09-01')
+    }
+
+    It 'Get-PendingPromotion geeft naam, schooljaar en geldige doelen' {
+        $p = Get-PendingPromotion -Database $db -Config $config
+        $p | Should -HaveCount 1
+        $p.InternalNumber | Should -Be '1003'
+        $p.LastName | Should -Be 'N1003'
+        $p.SchoolYear | Should -Be '2027-2028'
+        $p.Targets | Should -Be @('5HA', '5AD')
+    }
+
+    It 'een wachtende die intussen al in een doelklas zit, wacht niet meer en schuift niet nog eens door' {
+        Add-TestStudent $db 1003 '5HA'
+        Get-PendingPromotion -Database $db -Config $config | Should -BeNullOrEmpty
+        (Get-PromotedStudent -Database $db -Config $config -SchoolYear 2027-2028 | Where-Object InternalNumber -EQ '1003').Status | Should -Be 'AlreadyDone'
+    }
+
+    It 'een wachtende die naar een andere klas ging, schuift nooit vanzelf door' {
+        Add-TestStudent $db 1003 '2A'
+        $r = Get-PromotedStudent -Database $db -Config $config -SchoolYear 2027-2028
+        ($r | Where-Object InternalNumber -EQ '1003').Status | Should -Be 'Pending'
+        Save-TestPromotion $db $r | Out-Null
+        (Get-PromotedStudent -Database $db -Config $config -SchoolYear 2027-2028 | Where-Object InternalNumber -EQ '1003').Status | Should -Be 'Pending'
+        (Get-PendingPromotion -Database $db -Config $config).Targets | Should -Be '3A'
     }
 }
 

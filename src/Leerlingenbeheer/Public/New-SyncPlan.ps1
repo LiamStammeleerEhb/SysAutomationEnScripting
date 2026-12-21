@@ -7,7 +7,7 @@ function New-SyncPlan {
     .PARAMETER Provider
         Providers waarvoor gepland wordt (Initialize-AccountProvider).
     .PARAMETER Config
-        Schoolconfig; enkel Username (Format, MaxLength) wordt gebruikt.
+        Schoolconfig; gebruikt worden Username (Format, MaxLength) en ClassProgression (waarschuwingen).
     .PARAMETER CompareLive
         Leest ook GetState van elke provider en meldt drift als waarschuwing.
     .PARAMETER IncludeNoChange
@@ -20,6 +20,8 @@ function New-SyncPlan {
         Internnummers van blijvers (enkel JaarOvergang): ze houden hun klas uit de state en worden niet uitgeschreven.
     .PARAMETER Promotion
         Resultaat van Get-PromotedStudent (enkel JaarOvergang); komt op het plan en wordt bij de apply in de state gezet.
+    .PARAMETER InternalNumber
+        Enkel deze leerlingen plannen. Alle anderen blijven volledig buiten het plan, ook met openstaande acties; ontbreken in de lijst betekent dan enkel voor hen uitschrijven.
     .PARAMETER Database
         Pad naar de state-database (bron van het plan).
     .EXAMPLE
@@ -56,13 +58,24 @@ function New-SyncPlan {
         [string[]]$Repeater,
 
         [PSTypeName('Leerlingenbeheer.Promotion')]
-        [object[]]$Promotion = @()
+        [object[]]$Promotion = @(),
+
+        [string[]]$InternalNumber
     )
 
     if ($Kind -eq 'JaarOvergang' -and -not $EffectiveDate) { throw 'Jaarovergang vereist -EffectiveDate.' }
     $Repeater = @($Repeater | Where-Object { $_ -and "$_".Trim() } | ForEach-Object { "$_".Trim() } | Sort-Object -Unique)
     if ($Repeater -and $Kind -ne 'JaarOvergang') { throw 'Blijvers (-Repeater) enkel bij -Kind JaarOvergang.' }
     if ($Promotion -and $Kind -ne 'JaarOvergang') { throw 'Doorschuiven (-Promotion) enkel bij -Kind JaarOvergang.' }
+
+    $scope = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($id in $InternalNumber) { if ("$id".Trim()) { [void]$scope.Add("$id".Trim()) } }
+    if ($PSBoundParameters.ContainsKey('InternalNumber') -and -not $scope.Count) { throw '-InternalNumber is leeg.' }   # nooit stil terugvallen op iedereen
+    if ($scope.Count) {
+        if ($Repeater) { throw '-Repeater en -InternalNumber gaan niet samen.' }
+        $Student = @($Student | Where-Object { $scope.Contains($_.InternalNumber) })
+        $Promotion = @($Promotion | Where-Object { $scope.Contains($_.InternalNumber) })
+    }
 
     $usernameConfig = if ($Config['Username']) { $Config['Username'] } else { @{} }
     $usernameArgs = @{}
@@ -79,6 +92,19 @@ function New-SyncPlan {
     foreach ($a in $accounts) {
         [void]$taken.Add($a.Username)
         if (-not $usernameOf.ContainsKey($a.InternalNumber)) { $usernameOf[$a.InternalNumber] = $a.Username }
+    }
+
+    $stateStudents = @(Get-StateStudent -Database $Database)
+    $stateById = @{}
+    foreach ($s in $stateStudents) { $stateById[$s.InternalNumber] = $s }
+    # Leerlingen die nieuw zijn of van klas of status wijzigen, ook zonder actie op een platform.
+    # Een nieuwe blijver houdt zijn klas, maar de beslissing moet wel bewaard worden.
+    # Zo ook wie voor het eerst als 'nog niet beslist' geregistreerd wordt.
+    $stateChanges = @($Promotion | Where-Object Status -EQ 'Repeated').Count
+    $undecided = @($Promotion | Where-Object Status -EQ 'Pending')
+    if ($undecided) {
+        $registered = @(Get-StatePromotion -Database $Database -SchoolYear $undecided[0].SchoolYear | ForEach-Object InternalNumber)
+        $stateChanges += @($undecided | Where-Object { $_.InternalNumber -notin $registered }).Count
     }
 
     $items = [Collections.Generic.List[object]]::new()
@@ -101,7 +127,7 @@ function New-SyncPlan {
     $repeaters = [Collections.Generic.List[object]]::new()
     if ($Repeater) {
         $activeById = @{}
-        foreach ($s in Get-StateStudent -Database $Database -Status Active) { $activeById[$s.InternalNumber] = $s }
+        foreach ($s in $stateStudents | Where-Object Status -EQ 'Active') { $activeById[$s.InternalNumber] = $s }
         $Student = @($Student)
         foreach ($id in $Repeater) {
             $current = $activeById[$id]
@@ -140,13 +166,14 @@ function New-SyncPlan {
         $warnings.Add("$($pending.Count) leerling(en) wachten op een klaskeuze en blijven voorlopig in hun klas: $perClass.")
     }
 
-    if ($EffectiveDate -and $EffectiveDate.Date -gt [datetime]::Today) {
-        $warnings.Add("Ingangsdatum $($EffectiveDate.ToString('yyyy-MM-dd')) ligt in de toekomst; providers zonder ingangsdatum (AD) voeren alles meteen uit.")
+    $immediate = @($Provider | Where-Object NoEffectiveDate | Select-Object -ExpandProperty Name)
+    if ($immediate -and $EffectiveDate -and $EffectiveDate.Date -gt (Get-Today)) {
+        $warnings.Add("Ingangsdatum $($EffectiveDate.ToString('yyyy-MM-dd')) ligt in de toekomst, maar $($immediate -join ' en ') voert alles meteen uit (kent geen ingangsdatum).")
     }
 
     if ($Kind -eq 'JaarOvergang') {
         # Klassen eerst voorzien (idempotent), enkel bij providers die het ondersteunen.
-        $classes = $Student.ClassCode | Where-Object { $_ } | Sort-Object -Unique
+        $classes = $Student | ForEach-Object ClassCode | Where-Object { $_ } | Sort-Object -Unique
         foreach ($p in $Provider | Where-Object EnsureClass) {
             foreach ($c in $classes) { Add-PlanItem $p.Name 'EnsureClass' $null $null $c 'Klas voorzien' $null }
         }
@@ -161,6 +188,8 @@ function New-SyncPlan {
         }
         $listed[$s.InternalNumber] = $s
         $listedStudents.Add($s)
+        $known = $stateById[$s.InternalNumber]
+        if (-not $known -or $known.Status -ne 'Active' -or $known.ClassCode -ne $s.ClassCode) { $stateChanges++ }
 
         if (-not $usernameOf.ContainsKey($s.InternalNumber)) {
             $name = Get-StudentUsername -Student $s -Existing @($taken) @usernameArgs
@@ -190,12 +219,13 @@ function New-SyncPlan {
     # Uitschrijven: leerlingen in de state die niet meer in de lijst staan. Ook status Left met nog actief
     # account (eerdere Disable mislukt), zodat een volgende run het herstelt.
     $leavers = [Collections.Generic.List[object]]::new()
-    foreach ($s in Get-StateStudent -Database $Database | Where-Object { -not $listed.ContainsKey($_.InternalNumber) }) {
+    $leaveReason = if ($Kind -eq 'Manual') { 'Manueel uitgeschreven' } else { 'Niet meer in lijst' }
+    foreach ($s in $stateStudents | Where-Object { -not $listed.ContainsKey($_.InternalNumber) -and (-not $scope.Count -or $scope.Contains($_.InternalNumber)) }) {
         $planned = $false
         foreach ($p in $Provider) {
             $account = $byKey["$($p.Name)|$($s.InternalNumber)"]
             if ($account -and $account.Enabled) {
-                Add-PlanItem $p.Name 'Disable' $s.InternalNumber $account.Username $account.ClassCode 'Niet meer in lijst' $s
+                Add-PlanItem $p.Name 'Disable' $s.InternalNumber $account.Username $account.ClassCode $leaveReason $s
                 $planned = $true
             }
         }
@@ -203,10 +233,34 @@ function New-SyncPlan {
     }
 
     # Veel uitschrijvingen tegelijk wijst eerder op een onvolledige lijst dan op echte vertrekkers.
-    $active = @(Get-StateStudent -Database $Database -Status Active).Count
-    $leaving = @($leavers | Where-Object Status -EQ 'Active').Count
-    if ($active -ge 10 -and $leaving / $active -gt 0.3) {
-        $warnings.Add("$leaving van $active actieve leerlingen worden uitgeschreven ($([math]::Round(100 * $leaving / $active))%). Is de lijst volledig?")
+    $activeStudents = @($stateStudents | Where-Object Status -EQ 'Active')
+    $activeLeavers = @($leavers | Where-Object Status -EQ 'Active')
+    $stateChanges += $activeLeavers.Count
+    $progression = if ($Config['ClassProgression'] -is [hashtable]) { $Config['ClassProgression'] } else { @{} }
+    if (-not $scope.Count -and $activeLeavers) {
+        $active = $activeStudents.Count
+        $leaving = $activeLeavers.Count
+        $share = $leaving / $active
+        # Onder de 10 leerlingen zegt 30% weinig: daar pas als de meesten vertrekken. Doorschuiven via de mapping vertrekt niet van een lijst.
+        if (($active -ge 10 -and $share -gt 0.3) -or ($share -gt 0.5 -and -not $Promotion)) {
+            $warnings.Add("$leaving van $active actieve leerlingen worden uitgeschreven ($([math]::Round(100 * $share))%). Is de lijst volledig?")
+        }
+
+        # Een volledige klas die verdwijnt is meestal een vergeten klas, behalve laatstejaars bij de jaarovergang.
+        $graduated = [Collections.Generic.HashSet[string]]::new([string[]]@($Promotion | Where-Object Status -EQ 'Graduated' | Select-Object -ExpandProperty InternalNumber))
+        $gone = foreach ($class in $activeLeavers | Where-Object { -not $graduated.Contains($_.InternalNumber) } | Group-Object ClassCode | Sort-Object Name) {
+            $finalYear = $Kind -eq 'JaarOvergang' -and $progression.ContainsKey($class.Name) -and -not (Get-ClassTarget -Config $Config -ClassCode $class.Name)
+            if ($class.Count -ge 2 -and -not $finalYear -and $class.Count -eq @($activeStudents | Where-Object ClassCode -EQ $class.Name).Count) { "$($class.Name) ($($class.Count))" }
+        }
+        if ($gone) { $warnings.Add("Alle leerlingen van deze klassen worden uitgeschreven: $(@($gone) -join ', '). Ontbreken die klassen in de lijst?") }
+    }
+
+    # Een onbekende klas is vaak een tikfout. Zonder mapping is er niets om mee te vergelijken.
+    if ($progression.Count) {
+        $knownClasses = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($class in @($progression.Keys) + @($progression.Values | ForEach-Object { $_ }) + @($stateStudents | Select-Object -ExpandProperty ClassCode)) { if ($class) { [void]$knownClasses.Add($class.Trim()) } }
+        $unknown = @($listedStudents | Where-Object { -not $knownClasses.Contains($_.ClassCode) } | Group-Object ClassCode | Sort-Object Name | ForEach-Object { "$($_.Name) ($($_.Count))" })
+        if ($unknown) { $warnings.Add("Onbekende klassen: $($unknown -join ', '). Ze staan niet in ClassProgression en er zitten nog geen leerlingen in. Tikfout, of nog toe te voegen aan de configuratie?") }
     }
 
     if ($CompareLive) {
@@ -218,7 +272,7 @@ function New-SyncPlan {
             }
             $liveById = @{}
             foreach ($l in @($live.Output)) { if ($l) { $liveById[[string]$l.InternalNumber] = $l } }
-            foreach ($a in $accounts | Where-Object Provider -EQ $p.Name) {
+            foreach ($a in $accounts | Where-Object { $_.Provider -eq $p.Name -and (-not $scope.Count -or $scope.Contains($_.InternalNumber)) }) {
                 $l = $liveById[$a.InternalNumber]
                 if (-not $l) {
                     if ($a.Enabled) { $warnings.Add("[$($p.Name)] Drift: '$($a.InternalNumber)' staat in state maar niet in provider.") }
@@ -229,7 +283,7 @@ function New-SyncPlan {
                 }
                 $liveById.Remove($a.InternalNumber)
             }
-            foreach ($id in $liveById.Keys) {
+            foreach ($id in $liveById.Keys | Where-Object { -not $scope.Count -or $scope.Contains($_) }) {
                 $warnings.Add("[$($p.Name)] Drift: '$id' staat in provider maar niet in state.")
             }
         }
@@ -241,11 +295,13 @@ function New-SyncPlan {
         PSTypeName    = 'Leerlingenbeheer.SyncPlan'
         CreatedAt     = [datetime]::UtcNow
         Kind          = $Kind
+        Scoped        = [bool]$scope.Count   # enkel bepaalde leerlingen (-InternalNumber)
         EffectiveDate = $EffectiveDate
         Providers     = @($Provider.Name)
         Students      = $listedStudents.ToArray()
         Leavers       = $leavers.ToArray()
         Items         = $items.ToArray()
+        StateChanges  = $stateChanges
         Repeaters     = $repeaters.ToArray()
         Promotions    = @($Promotion)
         Warnings      = $warnings.ToArray()

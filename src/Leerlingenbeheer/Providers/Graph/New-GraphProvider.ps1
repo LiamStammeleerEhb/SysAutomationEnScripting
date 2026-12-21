@@ -52,7 +52,7 @@ function New-GraphProvider {
     }
 
     # Geen GetNewClosure(): dat koppelt de scriptblocks los van de module (private functies onzichtbaar).
-    New-AccountProvider -Name 'Graph' -Context $context `
+    New-AccountProvider -Name 'Graph' -Context $context -NoEffectiveDate `
         -GetState {
             param($Context)
             $filter = [uri]::EscapeDataString("employeeType eq '$($Context.EmployeeType -replace "'", "''")'")

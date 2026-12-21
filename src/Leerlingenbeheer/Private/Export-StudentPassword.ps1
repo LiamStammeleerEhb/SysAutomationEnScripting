@@ -1,9 +1,9 @@
 function Export-StudentPassword {
     <#
     .SYNOPSIS
-        Schrijft startwachtwoorden eenmalig naar CSV (InternalNumber, Username, ClassCode, Password). Overschrijft nooit.
+        Schrijft startwachtwoorden eenmalig naar CSV, gesorteerd per klas en naam. Overschrijft nooit.
     .PARAMETER Entry
-        Objecten met InternalNumber, Username, ClassCode en Password (SecureString).
+        Objecten met InternalNumber, FirstName, LastName, ClassCode, Username en Password (SecureString).
     #>
     [CmdletBinding(SupportsShouldProcess)]
     param(
@@ -22,13 +22,16 @@ function Export-StudentPassword {
     $dir = Split-Path $Path -Parent
     if ($dir -and -not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
 
+    # Met BOM: anders toont Excel op Windows namen met accenten verminkt.
     # Enige plek waar een wachtwoord als platte tekst bestaat: dit bestand, voor uitdelen aan leerlingen.
-    $Entry | Sort-Object ClassCode, Username | ForEach-Object {
+    $Entry | Sort-Object ClassCode, LastName, FirstName, InternalNumber | ForEach-Object {
         [pscustomobject]@{
-            InternalNumber = $_.InternalNumber
-            Username       = $_.Username
-            ClassCode      = $_.ClassCode
-            Password       = ConvertFrom-SecureString -SecureString $_.Password -AsPlainText
+            Klas            = $_.ClassCode
+            Naam            = $_.LastName
+            Voornaam        = $_.FirstName
+            Internnummer    = $_.InternalNumber
+            Gebruikersnaam  = $_.Username
+            Startwachtwoord = ConvertFrom-SecureString -SecureString $_.Password -AsPlainText
         }
-    } | Export-Csv -Path $Path -Delimiter ';' -Encoding utf8 -NoTypeInformation
+    } | Export-Csv -Path $Path -Delimiter ';' -Encoding utf8BOM -NoTypeInformation
 }

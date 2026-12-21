@@ -68,7 +68,7 @@ Internnummer;Voornaam;Naam;Klas;Geboortedatum
     It 'faalt op ontbrekende verplichte kolom' {
         $path = Join-Path $TestDrive 'mist.csv'
         "Voornaam;Naam;Klas`nA;B;1A" | Set-Content -Path $path
-        { Import-StudentList -Path $path } | Should -Throw '*InternalNumber*'
+        { Import-StudentList -Path $path } | Should -Throw '*Internnummer*'
     }
 
     It 'leest Excel' {

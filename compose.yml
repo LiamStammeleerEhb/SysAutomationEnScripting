@@ -10,6 +10,22 @@ services:
     entrypoint: ["pwsh", "-NoLogo"]
     profiles: ["tools"]
 
+  # Webinterface op http://127.0.0.1:8090. Luistert enkel op 127.0.0.1, dus host-netwerk (Linux).
+  # De testapp blijft bereikbaar onder dezelfde naam, via haar gepubliceerde poort.
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    working_dir: /work
+    volumes:
+      - ./:/work
+    env_file: .env
+    network_mode: host
+    extra_hosts:
+      - "smartschool-mock:127.0.0.1"
+    entrypoint: ["pwsh", "-NoLogo", "-NonInteractive", "-File", "./web/server.ps1"]
+    profiles: ["tools"]
+
   smartschool-mock:
     build: ./mock/smartschool
     ports:

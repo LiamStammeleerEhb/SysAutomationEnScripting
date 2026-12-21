@@ -7,10 +7,23 @@ PowerShell 7-module die leerlingaccounts synchroniseert vanuit de leerlingenlijs
 Werkwijze **plan → apply**: eerst wordt een plan berekend (aanmaken, klas wijzigen, uitschrijven) en getoond. Pas na bevestiging wordt het uitgevoerd. Elke run komt met audit in een SQLite-statedatabase. Elk platform is een *provider* achter hetzelfde contract (`GetState`, `NewAccount`, `DisableAccount`, `MoveClass`, optioneel `EnsureClass`). Een fout bij één provider stopt de andere niet.
 
 ## Vereisten
-- Docker + Docker Compose. PowerShell, Pester, PSScriptAnalyzer, ImportExcel en PSSQLite zitten in de container.
-- Voor AD: een Windows-machine of lab-VM met RSAT (`ActiveDirectory`-module). In de container bestaat die module niet. Zet daar `AD.Enabled = $false`.
+- Voor gebruik met AD: een Windows-server of beheer-pc met PowerShell 7.2+ en de `ActiveDirectory`-module (op een domeincontroller al aanwezig, anders RSAT).
+- Voor ontwikkeling en demo zonder AD: Docker + Docker Compose. PowerShell, Pester, PSScriptAnalyzer, ImportExcel, PSSQLite en Pode zitten in de container.
+  In de container bestaat de AD-module niet. Zet daar `AD.Enabled = $false`.
 
 ## Installatie
+### Windows Server met AD
+Eén script, in **PowerShell 7** als administrator. Het toont eerst wat er ontbreekt en vraagt dan bevestiging:
+```powershell
+./scripts/Install-Leerlingenbeheer.ps1
+```
+Het installeert de modules, maakt `config/school.psd1` met de gegevens van je domein (enkel AD aan), maakt de OU's `Leerlingen` en `Uitgeschreven`, de klassen uit `ClassProgression`, en een snelkoppeling naar de webinterface.
+
+- **Voorbeeldklassen:** een nieuwe config bevat een voorbeeld van een klasmapping. Het script vraagt apart of die klassen in AD mogen komen. Antwoord op een echte school **n**, vul eerst je eigen `ClassProgression` in en draai het script opnieuw.
+- **Opnieuw draaien mag altijd:** wat al bestaat blijft ongemoeid, ook de config.
+- Enkel kijken: `-WhatIf`. Lab of demo zonder vragen: `-Force -ExampleClasses`.
+
+### Docker (ontwikkeling, demo zonder AD)
 ```bash
 cp .env.example .env
 cp config/school.example.psd1 config/school.psd1
@@ -58,7 +71,8 @@ docker compose run --rm pwsh -File ./scripts/Sync-Students.ps1 -InputPath ./exam
 docker compose run --rm pwsh -NonInteractive -File ./scripts/Sync-Students.ps1 -InputPath ./examples/leerlingen.csv -Force
 ```
 
-- **Startwachtwoorden** komen eenmalig in `out/wachtwoorden-<tijd>.csv`, enkel voor nieuw aangemaakte of geheractiveerde accounts. Bezorg ze en verwijder het bestand daarna. Ze worden nergens anders opgeslagen.
+- **Codering:** een CSV wordt als UTF-8 gelezen (met of zonder BOM). Lukt dat niet, dan als Windows-1252 (zoals Excel vaak bewaart), met een waarschuwing. Geldt voor alle CSV-invoer.
+- **Startwachtwoorden** komen eenmalig in `out/wachtwoorden-<tijd>.csv` (klas, naam, voornaam, internnummer, gebruikersnaam, startwachtwoord; gesorteerd per klas), enkel voor nieuw aangemaakte of geheractiveerde accounts. Bezorg ze en verwijder het bestand daarna. Ze worden nergens anders opgeslagen.
 - **Log**: transcript per run in `logs/`. **State**: `data/state.sqlite`.
 - **Exitcodes**: `0` ok, afgebroken of niets te doen · `1` run (deels) mislukt · `2` config- of invoerfout (bv. een ongeldige rij: de run stopt, anders zou die leerling uitgeschreven worden).
 - `-CompareLive` vergelijkt de state met de providers zelf en toont verschillen (drift) als waarschuwing.
@@ -72,6 +86,7 @@ docker compose run --rm pwsh -File ./scripts/Sync-Students.ps1 -JaarOvergang -Ef
 ```
 - Klas met één doel: automatisch. Laatste jaar (`$null`): uitgeschreven.
 - Klas met meerdere doelen (bv. `'4HA' = @('5HA','5AD')`): de keuze per leerling komt uit een ingevulde CSV (`Internnummer;Klas`, `-ChoicePath`). Wie nog geen keuze heeft, blijft voorlopig in zijn klas en actief. De preview meldt hoeveel leerlingen per klas nog wachten.
+- In de kolom `Klas` mag ook `BLIJVER`, `ONZEKER` (blijft actief in de huidige klas tot je beslist, ook bij één vervolgklas of een laatste jaar) of `UITSCHRIJVEN` (enkel laatstejaars) staan.
 - Draai later opnieuw met de aangevulde keuzelijst: wie al doorgeschoven is, schuift niet opnieuw door (tabel `promotions`). Wie nog wacht: `Get-StatePromotion -Database $db -Status Pending`.
 - Een klas zonder mapping of een keuze die geen geldig doel is, stopt de run (exitcode 2).
 
@@ -81,10 +96,11 @@ docker compose run --rm pwsh -File ./scripts/Sync-Students.ps1 -InputPath ./exam
 ```
 
 Voor beide routes:
-- `-EffectiveDate` is standaard de eerstvolgende 1 september. Smartschool krijgt die als ingangsdatum.
+- `-EffectiveDate` is standaard de eerstvolgende 1 september, of die van leerlingen die nog op een klaskeuze wachten. Smartschool krijgt die als ingangsdatum.
 - Ontbrekende klassen worden aangemaakt via `EnsureClass`. Voor AD zijn dat de klas-OU en eventueel de klasgroep. Bij een gewone import is een ontbrekende klas-OU een fout.
 - AD kent geen ingangsdatum en voert alles meteen uit. **Draai de jaarovergang dus pas eind augustus.** Het plan waarschuwt bij een datum in de toekomst.
-- Het plan waarschuwt ook als meer dan 30% van de actieve leerlingen uitgeschreven zou worden.
+- Niemand schuift ongemerkt twee keer door: een schooljaar vóór het laatst verwerkte is een fout. Een later schooljaar geeft een waarschuwing met aantallen zolang het verwerkte schooljaar nog loopt (tot 1 juni).
+- Het plan (ook van een gewone import) waarschuwt als meer dan 30% van de actieve leerlingen uitgeschreven zou worden (onder de 10 leerlingen: meer dan de helft), als een hele klas verdwijnt (laatstejaars bij een jaarovergang niet), en bij klassen die nergens gekend zijn.
 - **Blijvers** houden hun huidige klas, ook als de lijst iets anders zegt. Geef ze mee met `-RepeaterPath ./examples/blijvers.csv` (kolom `Internnummer`) of `-Repeater 9003,9005`. De preview toont een tabel met blijvers. Een blijver die niet in de lijst staat, blijft actief in zijn klas. Een blijver die niet in de state staat, wordt gemeld.
 - **Rollback:** vlak voor de uitvoering schrijft het script de huidige state weg als `out/rollback-<tijdstip>.csv` (`-RollbackPath`). Terugdraaien is een gewone run met dat bestand:
   ```bash
@@ -92,6 +108,33 @@ Voor beide routes:
   ```
   Klassen gaan terug en uitgeschreven leerlingen worden geheractiveerd (met een nieuw startwachtwoord). Accounts die tijdens de jaarovergang nieuw aangemaakt zijn, worden uitgeschakeld. Het bestand bevat persoonsgegevens: bewaar het veilig en verwijder het na de schoolstart.
   Bij de klasmapping daarna ook de doorschuifregistratie terugzetten (het script toont de regel): `Undo-Promotion -Database ./data/state.sqlite -RunId <run>`.
+
+### Webinterface
+Dezelfde import en jaarovergang in de browser: lijst opladen, plan met waarschuwingen nakijken, goedkeuren, rapport. Toont ook de runs (ook die van het script) en wie nog op een klaskeuze wacht.
+
+**Leerlingen:** zoeken op naam, nummer of gebruikersnaam, filteren op klas en status. Per leerling: toestand per platform, of die afwijkt van de gewenste toestand, de laatste fout en de geschiedenis. Van daaruit kan je:
+- de klas wijzigen, uitschrijven of een leerling toevoegen (een uitgeschreven leerling wordt geheractiveerd);
+- bij de **Jaarovergang** per klas beslissen en daaronder uitzonderingen per leerling aanduiden (gaat door, blijft zitten, nog niet beslist, verlaat de school);
+- beslissen voor wie wacht, per leerling of in bulk bij **Jaarovergang**: een klas, **Blijft zitten**, of **Nog niet beslist** (blijft wachten, komt niet in het plan).
+
+Elke wijziging gaat via een plan dat je goedkeurt en raakt enkel die leerling(en). **Pas ook de lijst in WISA aan:** de volgende import draait een manuele wijziging anders terug. Het overzicht telt apart hoeveel leerlingen op een platform afwijken, bijvoorbeeld na een mislukte actie. Om die opnieuw te proberen: kies op de detailpagina de huidige klas.
+
+**Windows Server:** dubbelklik op de snelkoppeling **Leerlingenbeheer** (zie Installatie), of in de map van het project, in PowerShell 7:
+```powershell
+./web/server.ps1 -Browse
+```
+Staat Smartschool aan, zet dan eerst in datzelfde venster de accesscode: `$env:SMARTSCHOOL_ACCESSCODE = Read-Host 'Accesscode' -MaskInput`.
+**Linux (Docker):**
+```bash
+docker compose run --rm web
+```
+Open http://127.0.0.1:8090. Stoppen met Ctrl+C, niet tijdens een uitvoering.
+
+- Opties: `-Browse` (opent de browser), `-Port`, `-ConfigPath`, `-DatabasePath`, `-OutputPath`. Standaard dezelfde config, database en `out/`-map als het script.
+- Het script en de interface gebruiken de rechten van wie ze start. Start de server dus met een account dat de wijzigingen in AD mag doen.
+- Een goedgekeurd plan wordt één keer uitgevoerd, precies zoals getoond. Was er intussen een andere run, of is de config gewijzigd, dan weigert de server en maak je een nieuw plan. Een plan vervalt na een uur.
+- Startwachtwoorden en rollback-bestand komen in `out/`. De interface toont enkel het pad.
+- **Geen login.** De server luistert enkel op `127.0.0.1`. Iedereen die op die computer kan aanmelden terwijl de server draait, kan de interface gebruiken met de rechten van wie ze startte. Draai ze op een beheerserver en stop ze na gebruik.
 
 ### Vanuit PowerShell
 ```powershell
@@ -103,6 +146,9 @@ $plan = New-SyncPlan -Student (Import-StudentList ./examples/leerlingen.csv) -Da
 $plan | Invoke-SyncPlan -Database $db -Provider $providers -WhatIf
 $plan | Invoke-SyncPlan -Database $db -Provider $providers -PasswordExportPath ./out/pw.csv
 Get-SyncReport -Database $db
+# één leerling, zonder de rest te raken
+New-StudentPlan -Database $db -Provider $providers -Config $config -InternalNumber 9001 -ClassCode 1AB | Invoke-SyncPlan -Database $db -Provider $providers -WhatIf
+Get-StudentOverview -Database $db -Provider Smartschool | Where-Object Deviates
 # jaarovergang via klasmapping
 $keuzes = Import-ClassChoiceList ./examples/keuzes.csv
 Invoke-JaarOvergang -Database $db -Provider $providers -Config $config -EffectiveDate 2027-09-01 -Choice $keuzes -WhatIf
@@ -155,10 +201,11 @@ De ketentest stuurt één lijst naar AD én de testapp, met een storing, een kla
 ## Structuur
 ```
 src/Leerlingenbeheer/   module: Public/ (geëxporteerd), Private/, Providers/<Naam>/
-scripts/                Sync-Students.ps1 (entry), test.ps1
+scripts/                Install-Leerlingenbeheer.ps1, Sync-Students.ps1 (entry), test.ps1
 .github/workflows/      ci.yml (unit + integratie tegen mock)
 config/                 *.example.psd1 (template)
 mock/smartschool/       testapp: Smartschool-webservice nagebootst, met database en webpagina
+web/                    webinterface: server.ps1 (Pode), WebLogic.psm1, WebPage.psm1
 tests/Unit, tests/Integration
 docs/                   functions.md, decisions.md, smartschool-api.md
 ```
@@ -170,9 +217,12 @@ docs/                   functions.md, decisions.md, smartschool-api.md
 - [`docs/smartschool-api.md`](docs/smartschool-api.md): gebruikte Smartschool-methodes en mapping
 
 ## Beperkingen
+- Webinterface: geen login, enkel bruikbaar op de computer waar ze draait. Config aanpassen, terugdraaien met één knop en een jaarovergang via een volledige lijst zitten er niet in (dat laatste kan met het script).
+- Afwijkingen per platform komen uit de eigen registratie (laatste geslaagde actie), niet live. Wie rechtstreeks in AD of Smartschool iets wijzigt, ziet dat enkel met `-CompareLive`.
+- De audit bewaart geen klassen: de geschiedenis toont oude en nieuwe klas enkel bij een jaarovergang via de mapping.
 - Naam- of geboortedatumwijzigingen worden in de state bijgewerkt, maar niet naar de providers gestuurd. De gebruikersnaam blijft bewust gelijk.
 - Bij doorschuiven via de klasmapping wordt de groep (`GroupCode`) leeg; een volgende import vult ze aan.
 - Lege klas-OU's van vorig jaar worden niet opgeruimd. Een rollback verwijdert ook geen klassen die de jaarovergang aangemaakt heeft.
 - Smartschool-klassen worden niet aangemaakt: die komen uit WISA.
 - Graph: geen licentietoewijzing, geen Teams per klas; `department` van uitgeschreven accounts blijft de laatste klas.
-- Nog niet getest tegen een echte AD, de echte Smartschool-API of een M365-tenant. Aannames staan in `docs/smartschool-api.md`.
+- De AD-provider is getest op een lab-domein; het volledige script en de webinterface nog niet met AD aan. Nog niet getest tegen de echte Smartschool-API of een M365-tenant. Aannames staan in `docs/smartschool-api.md`.

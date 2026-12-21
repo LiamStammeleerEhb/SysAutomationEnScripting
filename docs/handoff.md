@@ -1,8 +1,10 @@
-# Handoff — volgende feature: webinterface
+# Handoff — volgende stap: test op de lab-VM met AD aan
 
 Lees eerst `CLAUDE.md`. Daarna enkel wat hieronder nodig is (`docs/functions.md` voor signaturen).
 
-## Status (2026-12-07, na helpfiles)
+## Status (2026-12-21)
+Webinterface v1.1 en installatiescript: goedgekeurd door de gebruiker, PR van `claude/web-ui-345e51` naar `main`. Controleer eerst of die gemerged is (`gh pr list --state all --head claude/web-ui-345e51`); zo ja, start een nieuwe branch vanaf `main`.
+
 Klaar en getest: config, leerlingimport + normalisatie, gebruikersnamen, providercontract + fake provider, SQLite-state, Smartschool SOAP-laag + mock + provider, plan/apply-kern, entry-script `scripts/Sync-Students.ps1` (plan tonen → bevestigen/`-Force` → apply → rapport, transcript in `logs/`, exitcodes 0/1/2), AD-provider `Providers/AD/` (koppeling `employeeID`, klas = OU, optionele klasgroep, idempotente `NewAccount`), jaarovergang (`New-SyncPlan -Kind JaarOvergang -EffectiveDate`, optionele contractoperatie `EnsureClass` (AD: klas-OU + klasgroep), script `-JaarOvergang`, waarschuwingen toekomstige datum en > 30% uitschrijvingen; zie functions.md).
 **Graph-provider** `Providers/Graph/` (REST, certificaat-auth via JWT-assertion, koppeling `employeeId`, afbakening `employeeType`, klas = `department` + optionele klasgroep, uitschrijven = `accountEnabled=false` + sessies intrekken; zie functions.md en decisions.md).
 **Blijvers + rollback**: `New-SyncPlan -Repeater` (klas uit state gaat voor, blijver niet in lijst blijft actief, `plan.Repeaters`), `Import-RepeaterList`, `Export-StateSnapshot` (rollback-bestand = state als leerlingenlijst; terugdraaien = gewone import), script `-Repeater`/`-RepeaterPath`/`-RollbackPath` (snapshot na bevestiging, vóór apply). Voorbeeld `examples/blijvers.csv`.
@@ -10,7 +12,10 @@ Klaar en getest: config, leerlingimport + normalisatie, gebruikersnamen, provide
 **Helpfiles**: `about_Leerlingenbeheer` (`src/Leerlingenbeheer/en-US/`, Nederlandse tekst) + per geëxporteerde functie Synopsis, parameters en `.EXAMPLE`, afgedwongen door `tests/Unit/Help.Tests.ps1`.
 README afgewerkt (installatie, config, gebruik, jaarovergang, tests, beperkingen); fictieve voorbeeldlijsten in `examples/`.
 **Smartschool-testapp** (2026-12-15): mock uitgebreid met SQLite, webpagina, logboek en storingen; zie README. De stage valt na de deadline, dus geen test op de echte Smartschool vóór het indienen.
-Tests: 273 unit (waarvan 73 helptests), 15 integratie (mock) + lab-tests AD en Graph (overgeslagen zonder AD/tenant), lint clean. CI: `.github/workflows/ci.yml` (unit + integratie tegen mock, via `docker compose` met `.env.example`).
+**Webinterface v1** (2026-12-15) `web/`: overzicht, import, jaarovergang via `ClassProgression`, runs; zie README en functions.md. Nieuw in de module: `Import-SyncInput` (invoerlogica uit het script), `Get-NextEffectiveDate`, `Get-StateFingerprint`, `Invoke-SyncPlan -ExpectedState` en een slot tegen gelijktijdige uitvoeringen. Getest in de container tegen de testapp; nog niet met AD aan.
+**Installatiescript** (2026-12-15) `scripts/Install-Leerlingenbeheer.ps1`: modules, config uit het domein, OU's, klassen, snelkoppeling; zie README. Webinterface start op de lab-VM (overzicht gezien, nog zonder config); installatiescript zelf nog niet op Windows gedraaid.
+**Webinterface v1.1** (2026-12-16): pagina Leerlingen (zoeken, filters, afwijkingen), detail met geschiedenis, klas wijzigen/uitschrijven/toevoegen, klaskeuzes per leerling en in bulk. Module: `New-SyncPlan -InternalNumber`, `New-StudentPlan`, `New-ClassChoicePlan`, `Get-PendingPromotion`, `Get-StudentOverview`, `Get-StudentHistory`. Opgelost: dubbel doorschuiven met een andere datum, geen waarschuwing bij een ontbrekende klas, CSV in Windows-codering, overzicht toonde de gewenste toestand als de echte. Geen migratie: bestaande databases werken zonder meer. Wachtwoordbestand heeft nieuwe (Nederlandse) kolommen. Wachtenden: klas, "Blijft zitten" of "Nog niet beslist". Plan toont een samenvatting in aantallen leerlingen (`Get-WebPlanSummary`). Jaarovergang: beslissing per klas met uitzonderingen per leerling (`BLIJVER`, `ONZEKER`, `UITSCHRIJVEN`, ook in de keuzelijst-CSV). Wie na de jaarovergang toegevoegd is, wordt bij een tweede run voor hetzelfde schooljaar `Pending` (module, script en pagina).
+Tests: 414 unit, 24 integratie (mock) + lab-tests AD en Graph (overgeslagen zonder AD/tenant), lint clean. CI: `.github/workflows/ci.yml` (unit + integratie tegen mock, via `docker compose` met `.env.example`).
 
 Demo: `docker compose run --rm pwsh -File ./scripts/Sync-Students.ps1 -InputPath ./examples/leerlingen.csv -WhatIf`
 Jaarovergang (mapping): `... -JaarOvergang -EffectiveDate 2027-09-01 -ChoicePath ./examples/keuzes.csv -RepeaterPath ./examples/blijvers.csv -WhatIf`
@@ -29,11 +34,23 @@ Invoke-JaarOvergang -Database $db -Provider $providers -Config $config -Effectiv
 ```
 
 ## Volgende taak
-1. Op de lab-VM: ketentest en volledig script (door gebruiker).
-2. **Webinterface** (extra 4) bovenop dezelfde cmdlets, Pode: lijst opladen, plan bekijken, goedkeuren, rapport. Eerst voorstel, met wie mag inloggen.
+1. PR nakijken en mergen (gebruiker).
+2. Op de lab-VM (gebruiker draait, Claude lost fouten op), in deze volgorde:
+   1. `./scripts/Install-Leerlingenbeheer.ps1` (nog nooit op Windows gedraaid).
+   2. `./web/server.ps1 -Browse` met AD aan: import en jaarovergang met de lijsten uit `examples/`.
+   3. Pagina Leerlingen: kolom AD, één leerling uitschrijven en heractiveren, klas wijzigen naar een klas zonder OU (faalt bewust: enkel de jaarovergang maakt OU's), namen met accenten in het wachtwoordbestand in Excel.
+   4. `Sync-Students.ps1` en de ketentest `ChainADSmartschool.Tests.ps1`.
+3. Fouten oplossen, elk met een test. Mocks moeten teruggeven wat echte AD teruggeeft.
+
+Bewust niet in v1.1: config aanpassen, rollback via een knop, toegang vanaf andere computers, jaarovergang via een volledige lijst.
 Na de deadline: test op de echte Smartschool (begin met enkel lezen), aannames uit `docs/smartschool-api.md` afvinken.
 
 ## Valkuilen
+- Pode: elke route en taak draait in een eigen runspace. Geef plannen (gegevens) door via `PodeState`, nooit providers: hun scriptblocks horen bij de runspace die ze maakte.
+- Pode bewaart uploads per bestandsnaam en geeft 400 bij twee gelijke of lege namen. De POST-routes met uploads staan daarom op `-ContentType application/octet-stream` en de middleware leest het formulier zelf.
+- `-ErrorVariable` bevat ook fouten die binnenin opgevangen zijn (daarom controleert `Read-CsvFile` UTF-8 zonder uitzondering); gebruik `2>&1` om enkel echte fouten te zien.
+- Nieuwe module in `Dockerfile` (Pode): eerst `docker compose build pwsh web`.
+- `Should -Match` op een lijst eist dat élk element klopt; eerst `-join`.
 - Graph: extensiemethodes (`GetRSAPrivateKey`) werken niet in PS; gebruik `[RSACertificateExtensions]::GetRSAPrivateKey($cert)`.
 - Fakes moeten kopieën teruggeven (`PSObject.Copy()`), anders wijzigt een PATCH het object dat de provider nog vasthoudt.
 - Graph-fouten: `$_.Exception.Data['StatusCode']` (gezet door `Invoke-GraphRequest`).
@@ -59,6 +76,7 @@ Na de deadline: test op de echte Smartschool (begin met enkel lezen), aannames u
 - Providerscriptblocks: parameters die je niet gebruikt (bv. `EffectiveDate` in AD) weglaten, anders lint-warning; extra argumenten vallen in `$args`.
 
 ## Open punten
+- `Import-ListFile` neemt bij meerdere passende kolommen de eerste in het bestand, niet die uit `ColumnMap` (`Import-StudentList` doet dat wel).
 - Graph nog niet tegen een tenant gedraaid: navragen bij de middelbare school (Office 365) of een M365 developer tenant. Dan `LB_GRAPH_*` zetten en `tests/Integration/GraphProvider.Tests.ps1` draaien. Te checken: `employeeType`-filter zonder advanced query, replicatievertraging bij klasgroep.
 - AD draait niet in de container: lokaal demo'en met `AD.Enabled = $false`.
 - Bij ICT-coördinator: internnummer = WISA-nummer? Smartschool-aannames in `docs/smartschool-api.md`.

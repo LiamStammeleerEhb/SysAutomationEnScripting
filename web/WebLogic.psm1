@@ -1,0 +1,557 @@
+Set-StrictMode -Version Latest
+# Logica van de webinterface, zonder Pode (los testbaar). Synchroniseren gebeurt enkel via de cmdlets van Leerlingenbeheer.
+# Een plan leeft in $Context.Plans: Open -> Running -> Done/Failed, of Open -> Refused. Het wordt hoogstens één keer uitgevoerd.
+
+$script:MaxFileSize = 5MB
+$script:PlanLifetime = [timespan]::FromHours(1)
+$script:PageSize = 100
+
+function Initialize-WebContext {
+    <# .SYNOPSIS Gedeelde toestand van de server: paden, CSRF-token en plannen. #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)] [string]$ConfigPath,
+        [Parameter(Mandatory)] [string]$DatabasePath,
+        [Parameter(Mandatory)] [string]$OutputPath,
+        [int]$Port = 8090
+    )
+
+    [hashtable]::Synchronized(@{
+            ConfigPath   = $ConfigPath
+            DatabasePath = Initialize-StateDatabase -Path $DatabasePath
+            OutputPath   = $OutputPath
+            Port         = $Port
+            Token        = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+            Plans        = [hashtable]::Synchronized(@{})
+        })
+}
+
+function Assert-WebConfigFile {
+    <# .SYNOPSIS Duidelijke melding als de config ontbreekt. #>
+    param([Parameter(Mandatory)] [string]$Path)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "Configuratiebestand '$Path' bestaat niet. Kopieer config/school.example.psd1 en pas het aan." }
+}
+
+function Test-WebHost {
+    <# .SYNOPSIS Host-header moet deze machine zijn (tegen DNS-rebinding). #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)] [hashtable]$Context, [AllowNull()] [AllowEmptyString()] [string]$HostHeader)
+
+    $HostHeader -in "127.0.0.1:$($Context.Port)", "localhost:$($Context.Port)"
+}
+
+function Test-WebToken {
+    <# .SYNOPSIS CSRF-token van een POST vergelijken, in constante tijd. #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)] [hashtable]$Context, [AllowNull()] [AllowEmptyString()] [string]$Token)
+
+    [Security.Cryptography.CryptographicOperations]::FixedTimeEquals(
+        [Text.Encoding]::UTF8.GetBytes("$Token"), [Text.Encoding]::UTF8.GetBytes($Context.Token))
+}
+
+function Save-WebUpload {
+    <# .SYNOPSIS Controleert een upload en schrijft hem naar een tijdelijk bestand met een eigen naam. Geeft het pad terug. #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)] [string]$FileName,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [byte[]]$Bytes,
+        [Parameter(Mandatory)] [string[]]$Extension
+    )
+
+    # Enkel de extensie komt uit de opgegeven naam, en die moet in de lijst staan.
+    $type = $Extension | Where-Object { $FileName.EndsWith($_, [StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1
+    if (-not $type) { throw "'$FileName' heeft een ongeldig type. Toegelaten: $($Extension -join ', ')." }
+    if (-not $Bytes.Length) { throw "'$FileName' is leeg." }
+    if ($Bytes.Length -gt $script:MaxFileSize) { throw "'$FileName' is te groot (maximum $($script:MaxFileSize / 1MB) MB)." }
+    $isZip = $Bytes.Length -ge 4 -and $Bytes[0] -eq 0x50 -and $Bytes[1] -eq 0x4B -and $Bytes[2] -eq 3 -and $Bytes[3] -eq 4
+    if ($type -eq '.xlsx' -and -not $isZip) { throw "'$FileName' is geen geldig Excel-bestand." }
+    if ($type -eq '.csv' -and [Array]::IndexOf($Bytes, [byte]0) -ge 0) { throw "'$FileName' is geen CSV-tekstbestand." }
+
+    $path = Join-Path ([IO.Path]::GetTempPath()) "leerlingenbeheer-$([guid]::NewGuid())$type"
+    [IO.File]::WriteAllBytes($path, $Bytes)
+    $path
+}
+
+function Save-WebPlan {
+    <# .SYNOPSIS Maakt een plan met $Build en bewaart het op de server. Geeft het plan-ID terug. Wijzigt niets in state of providers. #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)] [hashtable]$Context,
+        # param($Config, $Providers) -> @{ Plan; Warnings }
+        [Parameter(Mandatory)] [scriptblock]$Build,
+        [Parameter(Mandatory)] [string]$ReturnUrl,
+        [string]$Source
+    )
+
+    # Hash en vingerafdruk vóór het lezen: een wijziging tijdens het plannen wordt dan ook gezien.
+    Assert-WebConfigFile $Context.ConfigPath
+    $configHash = (Get-FileHash -LiteralPath $Context.ConfigPath).Hash
+    $fingerprint = Get-StateFingerprint -Database $Context.DatabasePath
+    $config = Import-SchoolConfig -Path $Context.ConfigPath
+    $providers = @(Initialize-AccountProvider -Config $config -WarningVariable providerWarnings -WarningAction SilentlyContinue)
+    if (-not $providers) { throw 'Geen ingeschakelde providers.' }
+    $result = & $Build $config $providers
+
+    foreach ($old in @($Context.Plans.Values | Where-Object { $_.Status -ne 'Running' -and $_.CreatedAt -lt [datetime]::UtcNow - $script:PlanLifetime })) {
+        $Context.Plans.Remove($old.Id)
+    }
+    $id = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(16)).ToLowerInvariant()
+    $Context.Plans[$id] = [hashtable]::Synchronized(@{
+            Id           = $id
+            Status       = 'Open'
+            CreatedAt    = [datetime]::UtcNow
+            ApprovedAt   = $null
+            Source       = $Source
+            ReturnUrl    = $ReturnUrl
+            Plan         = $result.Plan
+            Warnings     = @(@($result.Warnings) + @($providerWarnings) + @($result.Plan.Warnings) | Where-Object { $_ } | ForEach-Object { "$_" } | Select-Object -Unique)
+            Config       = $config
+            ConfigHash   = $configHash
+            Fingerprint  = $fingerprint
+            RunId        = $null
+            Message      = $null
+            PasswordPath = $null
+            RollbackPath = $null
+        })
+    $id
+}
+
+function Add-WebPlan {
+    <#
+    .SYNOPSIS
+        Maakt een plan uit de uploads. Geeft het plan-ID terug.
+    .PARAMETER Upload
+        Hashtable: InputPath, RepeaterPath, ChoicePath (argumenten van Import-SyncInput) -> @{ FileName; Bytes }.
+    .PARAMETER Choice
+        Jaarovergang: internnummer -> beslissing (klas, BLIJVER, ONZEKER, UITSCHRIJVEN); leeg = zoals de klas.
+    .PARAMETER ClassDecision
+        Jaarovergang: klascode -> beslissing voor de hele klas; leeg = volgens de configuratie.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)] [hashtable]$Context,
+        [Parameter(Mandatory)] [ValidateSet('Import', 'JaarOvergang')] [string]$Kind,
+        [hashtable]$Upload = @{},
+        [Nullable[datetime]]$EffectiveDate,
+        [hashtable]$Choice = @{},
+        [hashtable]$ClassDecision = @{}
+    )
+
+    $files = @{}
+    $names = @{}
+    try {
+        $inputArgs = @{ Kind = $Kind }
+        if ($EffectiveDate) { $inputArgs.EffectiveDate = $EffectiveDate }
+        foreach ($field in 'InputPath', 'RepeaterPath', 'ChoicePath') {
+            $file = $Upload[$field]
+            if (-not $file -or -not $file.FileName) { continue }
+            # Blijvers- en keuzelijst zijn enkel CSV (Import-ListFile).
+            $types = if ($field -eq 'InputPath') { '.csv', '.xlsx' } else { , '.csv' }
+            $files[$field] = Save-WebUpload -FileName $file.FileName -Bytes $file.Bytes -Extension $types
+            $names[$files[$field]] = $file.FileName
+            $inputArgs[$field] = $files[$field]
+        }
+        $choices = @(ConvertTo-WebChoice -Choice $Choice)
+        if ($choices) {
+            # Nooit stil negeren: een beslissing die niet aankomt, zou iemand toch doorschuiven.
+            $active = @(Get-StateStudent -Database $Context.DatabasePath -Status Active | ForEach-Object InternalNumber)
+            $unknown = @($choices.InternalNumber | Where-Object { $_ -notin $active })
+            if ($unknown) { throw "Geen actieve leerling: $($unknown -join ', '). Open de pagina opnieuw." }
+            $inputArgs.Choice = $choices
+        }
+        $classes = @{}
+        foreach ($class in $ClassDecision.Keys) { if ($ClassDecision[$class]) { $classes[$class] = "$($ClassDecision[$class])" } }
+        if ($classes.Count) { $inputArgs.ClassDecision = $classes }
+        if ($Kind -eq 'Import' -and -not $files['InputPath']) { throw 'Kies een leerlingenlijst.' }
+
+        $returnUrl = if ($Kind -eq 'Import') { '/import' } else { '/jaarovergang' }
+        Save-WebPlan -Context $Context -Source $names[[string]$files['InputPath']] -ReturnUrl $returnUrl -Build {
+            param($Config, $Providers)
+            $syncInput = Import-SyncInput -Config $Config -Database $Context.DatabasePath @inputArgs -WarningVariable inputWarnings -WarningAction SilentlyContinue
+            $planArgs = $syncInput.PlanArguments
+            @{
+                Plan     = New-SyncPlan -Database $Context.DatabasePath -Provider $Providers -Config $Config @planArgs -WarningAction SilentlyContinue
+                Warnings = @($inputWarnings | ForEach-Object { ConvertTo-WebUploadMessage -Message "$_" -Name $names })
+            }
+        }
+    }
+    catch {
+        $exception = [InvalidOperationException]::new((ConvertTo-WebUploadMessage -Message $_.Exception.Message -Name $names), $_.Exception)
+        if ($_.Exception.Data['RowErrors']) { $exception.Data['RowErrors'] = $_.Exception.Data['RowErrors'] }
+        throw $exception
+    }
+    finally {
+        foreach ($path in $files.Values) { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+function ConvertTo-WebChoice {
+    <# .SYNOPSIS Ingevulde beslissingen uit een formulier (internnummer -> waarde) als ClassChoice-objecten. #>
+    param([hashtable]$Choice)
+    foreach ($id in $Choice.Keys) {
+        if ($Choice[$id]) { [pscustomobject]@{ PSTypeName = 'Leerlingenbeheer.ClassChoice'; InternalNumber = "$id"; ClassCode = "$($Choice[$id])" } }
+    }
+}
+
+function Get-WebDecision {
+    <# .SYNOPSIS Velden van een formulier die met $Prefix beginnen, zonder dat voorvoegsel. #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param([Parameter(Mandatory)] $Form, [Parameter(Mandatory)] [string]$Prefix)
+    $result = @{}
+    foreach ($key in @($Form.Keys)) { if ("$key".StartsWith($Prefix)) { $result["$key".Substring($Prefix.Length)] = "$($Form[$key])" } }
+    $result
+}
+
+function Get-WebPromotionGroup {
+    <# .SYNOPSIS Per klas wie voor dit schooljaar nog niet verwerkt is en ook niet wacht, met de geldige doelen. #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [hashtable]$Context, [Parameter(Mandatory)] [hashtable]$Config, [Parameter(Mandatory)] [string]$SchoolYear)
+
+    $known = [Collections.Generic.HashSet[string]]::new([string[]]@(Get-StatePromotion -Database $Context.DatabasePath -SchoolYear $SchoolYear | ForEach-Object InternalNumber))
+    $progression = $Config['ClassProgression']
+    foreach ($g in Get-StateStudent -Database $Context.DatabasePath -Status Active | Where-Object { -not $known.Contains($_.InternalNumber) } | Group-Object ClassCode | Sort-Object Name) {
+        $targets = [string[]]@($progression[$g.Name] | Where-Object { $_ } | ForEach-Object { $_.Trim().ToUpperInvariant() })
+        $mapped = $progression.ContainsKey($g.Name)
+        @{
+            ClassCode = $g.Name
+            Targets   = $targets
+            Mapped    = $mapped
+            FinalYear = $mapped -and -not $targets
+            Late      = $known.Count -gt 0
+            Students  = @($g.Group | Sort-Object LastName, FirstName, InternalNumber)
+        }
+    }
+}
+
+function ConvertTo-WebUploadMessage {
+    <# .SYNOPSIS Vervangt tijdelijke paden door de bestandsnaam die de gebruiker kent. #>
+    [OutputType([string])]
+    param([string]$Message, [hashtable]$Name)
+    foreach ($path in $Name.Keys) { $Message = $Message.Replace($path, $Name[$path]) }
+    $Message
+}
+
+function Add-WebStudentPlan {
+    <#
+    .SYNOPSIS
+        Maakt een plan voor één leerling (Move, Leave, Add) of voor klaskeuzes van wachtenden (Choice). Geeft het plan-ID terug.
+    .PARAMETER Form
+        Velden van het formulier bij Add: InternalNumber, FirstName, LastName, ClassCode, BirthDate (yyyy-MM-dd of leeg).
+    .PARAMETER Choice
+        Internnummer -> klas, BLIJVER of UITSCHRIJVEN bij Choice; leeg = nog niet beslist (blijft wachten).
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)] [hashtable]$Context,
+        [Parameter(Mandatory)] [ValidateSet('Move', 'Leave', 'Add', 'Choice')] [string]$Action,
+        [string]$InternalNumber,
+        [string]$ClassCode,
+        [hashtable]$Form = @{},
+        [hashtable]$Choice = @{},
+        [string]$ReturnUrl = '/leerlingen'
+    )
+
+    $request = @{ Action = $Action; InternalNumber = $InternalNumber; ClassCode = $ClassCode; Form = $Form; Choice = $Choice }
+    Save-WebPlan -Context $Context -ReturnUrl $ReturnUrl -Build {
+        param($Config, $Providers)
+        $common = @{ Database = $Context.DatabasePath; Provider = $Providers; Config = $Config; WarningAction = 'SilentlyContinue' }
+        if ($request.Action -eq 'Add') { $request.ClassCode = "$($request.Form['ClassCode'])" }
+        # De keuzelijst is ook op de server de grens: nooit een klas uit een zelfgemaakt formulier.
+        if ($request.Action -in 'Move', 'Add' -and $request.ClassCode -notin @(Get-WebClass -Config $Config -Student (Get-StateStudent -Database $Context.DatabasePath))) {
+            throw 'Kies een klas uit de lijst.'
+        }
+        $plan = switch ($request.Action) {
+            'Move' { New-StudentPlan @common -InternalNumber $request.InternalNumber -ClassCode $request.ClassCode }
+            'Leave' { New-StudentPlan @common -InternalNumber $request.InternalNumber -Leave }
+            'Add' { New-StudentPlan @common -Student (ConvertTo-WebStudent -Form $request.Form) }
+            'Choice' {
+                $choices = @(ConvertTo-WebChoice -Choice $request.Choice)
+                if (-not $choices) { throw 'Beslis voor minstens één leerling.' }
+                New-ClassChoicePlan @common -Choice $choices
+            }
+        }
+        @{ Plan = $plan; Warnings = @() }
+    }
+}
+
+function ConvertTo-WebStudent {
+    <# .SYNOPSIS Leerling uit het formulier 'Leerling toevoegen', met Nederlandse foutmeldingen. #>
+    param([Parameter(Mandatory)] [hashtable]$Form)
+
+    $labels = [ordered]@{ InternalNumber = 'Internnummer'; FirstName = 'Voornaam'; LastName = 'Naam'; ClassCode = 'Klas' }
+    $missing = @($labels.Keys | Where-Object { [string]::IsNullOrWhiteSpace("$($Form[$_])") } | ForEach-Object { $labels[$_] })
+    if ($missing) { throw "Vul nog in: $($missing -join ', ')." }
+    if ("$($Form['InternalNumber'])".Trim() -match '\s') { throw 'Een internnummer mag geen spatie bevatten.' }
+    $studentArgs = @{}
+    foreach ($field in $labels.Keys) { $studentArgs[$field] = "$($Form[$field])" }
+    if ("$($Form['BirthDate'])") {
+        $date = [datetime]::MinValue
+        if (-not [datetime]::TryParseExact("$($Form['BirthDate'])", 'yyyy-MM-dd', [cultureinfo]::InvariantCulture, 'None', [ref]$date)) { throw 'Geef een geldige geboortedatum of laat ze leeg.' }
+        $studentArgs.BirthDate = $date
+    }
+    New-Student @studentArgs
+}
+
+function Get-WebClass {
+    <# .SYNOPSIS Klassen waaruit gekozen mag worden: uit ClassProgression (klassen en doelen) en uit de state. #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([hashtable]$Config, [object[]]$Student = @())
+
+    $progression = if ($Config -and $Config['ClassProgression']) { $Config['ClassProgression'] } else { @{} }
+    @($progression.Keys) + @($progression.Values | ForEach-Object { $_ }) + @($Student | ForEach-Object { $_.ClassCode }) |
+        Where-Object { $_ } | ForEach-Object { $_.Trim().ToUpperInvariant() } | Sort-Object -Unique
+}
+
+function Test-WebPlanWork {
+    <# .SYNOPSIS Is er iets goed te keuren: acties op een platform, of enkel een wijziging in de state (bv. uitschrijven zonder account). #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)] $Plan)
+    [bool]($Plan.Items -or $Plan.StateChanges)
+}
+
+function Get-WebPlanProblem {
+    <# .SYNOPSIS Waarom een open plan niet meer uitgevoerd mag worden, of niets als het nog geldig is. #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)] [hashtable]$Context, [Parameter(Mandatory)] [hashtable]$Entry)
+
+    if (@($Context.Plans.Values | Where-Object Status -EQ 'Running')) { return 'Er loopt al een andere uitvoering. Wacht tot die klaar is en maak een nieuw plan.' }
+    if ($Entry.CreatedAt -lt [datetime]::UtcNow - $script:PlanLifetime) { return 'Dit plan is ouder dan een uur. Maak een nieuw plan.' }
+    if (-not (Test-Path -LiteralPath $Context.ConfigPath) -or (Get-FileHash -LiteralPath $Context.ConfigPath).Hash -ne $Entry.ConfigHash) {
+        return 'De configuratie is gewijzigd sinds dit plan gemaakt werd. Maak een nieuw plan.'
+    }
+    if ((Get-StateFingerprint -Database $Context.DatabasePath) -ne $Entry.Fingerprint) {
+        return 'Er is sinds dit plan een andere run uitgevoerd of de gegevens zijn gewijzigd. Maak een nieuw plan.'
+    }
+}
+
+function Approve-WebPlan {
+    <# .SYNOPSIS Zet een open plan op Running. $true = deze oproep mag uitvoeren; $false = niet (al gebruikt, geweigerd of onbekend). #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)] [hashtable]$Context, [Parameter(Mandatory)] [string]$Id)
+
+    [Threading.Monitor]::Enter($Context.SyncRoot)
+    try {
+        $entry = $Context.Plans[$Id]
+        if (-not $entry -or $entry.Status -ne 'Open' -or -not (Test-WebPlanWork -Plan $entry.Plan)) { return $false }
+        $problem = Get-WebPlanProblem -Context $Context -Entry $entry
+        if ($problem) {
+            $entry.Message = $problem
+            $entry.Status = 'Refused'
+            return $false
+        }
+        $entry.ApprovedAt = [datetime]::UtcNow
+        $entry.Status = 'Running'
+        $true
+    }
+    finally { [Threading.Monitor]::Exit($Context.SyncRoot) }
+}
+
+function Invoke-WebPlan {
+    <# .SYNOPSIS Voert een goedgekeurd plan uit (op de achtergrond) en zet het resultaat op het plan. #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [hashtable]$Context, [Parameter(Mandatory)] [string]$Id)
+
+    $entry = $Context.Plans[$Id]
+    if (-not $entry -or $entry.Status -ne 'Running') { return }
+    # Plan-ID erbij: twee uitvoeringen in dezelfde seconde mogen geen bestandsnaam delen.
+    $stamp = "$(Get-Date -Format 'yyyyMMdd-HHmmss')-$($Id.Substring(0, 6))"
+    $passwordPath = Join-Path $Context.OutputPath "wachtwoorden-$stamp.csv"
+    $status = 'Failed'
+    try {
+        # Providers hier opnieuw laden: hun scriptblocks horen bij de runspace die ze uitvoert.
+        $providers = @(Initialize-AccountProvider -Config $entry.Config -WarningAction SilentlyContinue)
+        if ($entry.Plan.Kind -eq 'JaarOvergang') {
+            $rollbackPath = Join-Path $Context.OutputPath "rollback-$stamp.csv"
+            $entry.RollbackPath = (Export-StateSnapshot -Database $Context.DatabasePath -Path $rollbackPath -ColumnMap $entry.Config.ColumnMap -Confirm:$false).FullName
+        }
+        # Foutstroom apart houden: 'uitgevoerd maar state niet bijgewerkt' staat niet in de audit. (-ErrorVariable bevat ook opgevangen fouten.)
+        $output = $entry.Plan | Invoke-SyncPlan -Database $Context.DatabasePath -Provider $providers -PasswordExportPath $passwordPath `
+            -ExpectedState $entry.Fingerprint -Confirm:$false -WarningAction SilentlyContinue -ErrorAction Continue 2>&1
+        $runErrors = @($output | Where-Object { $_ -is [Management.Automation.ErrorRecord] })
+        $entry.RunId = ($output | Where-Object { $_ -isnot [Management.Automation.ErrorRecord] }).RunId
+        if ($runErrors) { $entry.Message = @($runErrors | ForEach-Object { "$_" } | Select-Object -Unique) -join ' ' }
+        $status = 'Done'
+    }
+    catch {
+        $entry.Message = $_.Exception.Message
+        if ($_.Exception.Data['Refused']) {
+            $status = 'Refused'
+            if ($entry.RollbackPath) { Remove-Item -LiteralPath $entry.RollbackPath -Force; $entry.RollbackPath = $null }
+        }
+        else { $entry.RunId = (Get-WebCurrentRun -Context $Context -Entry $entry).RunId }
+    }
+    finally {
+        if (Test-Path -LiteralPath $passwordPath) { $entry.PasswordPath = (Get-Item -LiteralPath $passwordPath).FullName }
+        $entry.Status = $status   # als laatste: hierna toont de pagina het eindresultaat
+    }
+}
+
+function Get-WebCurrentRun {
+    <# .SYNOPSIS Run die bij een goedgekeurd plan hoort: laatste echte run sinds de goedkeuring. Dient ook voor de voortgang. #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [hashtable]$Context, [Parameter(Mandatory)] [hashtable]$Entry)
+
+    $run = Get-StateRun -Database $Context.DatabasePath -Last 5 |
+        Where-Object { -not $_.Preview -and $_.StartedAt.ToUniversalTime() -ge $Entry.ApprovedAt } | Select-Object -First 1
+    if ($run) { $run } else { [pscustomobject]@{ RunId = $null; Succeeded = 0; Failed = 0; Skipped = 0 } }
+}
+
+function Get-WebConfig {
+    <# .SYNOPSIS Config en namen van de ingeschakelde platformen, of de foutmelding. Pagina's die enkel lezen, blijven werken met een kapotte config. #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param([Parameter(Mandatory)] [hashtable]$Context)
+
+    $result = @{ Config = $null; Error = $null; Platforms = [string[]]@() }
+    try {
+        Assert-WebConfigFile $Context.ConfigPath
+        $result.Config = Import-SchoolConfig -Path $Context.ConfigPath
+        $result.Platforms = [string[]]@($result.Config.Providers.Keys | Where-Object { $result.Config.Providers[$_].Enabled } | Sort-Object)
+    }
+    catch { $result.Error = $_.Exception.Message }
+    $result
+}
+
+function Get-WebPending {
+    <# .SYNOPSIS Wie nog op een klaskeuze wacht, met geldige doelen. #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [hashtable]$Context, [AllowNull()] [hashtable]$Config)
+    Get-PendingPromotion -Database $Context.DatabasePath -Config $(if ($Config) { $Config } else { @{} }) | Sort-Object ClassCode, LastName, FirstName, InternalNumber
+}
+
+function Get-WebStudentName {
+    <# .SYNOPSIS Internnummer -> naam, voor rapporten (de audit bevat enkel internnummers). #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param([Parameter(Mandatory)] [hashtable]$Context)
+    $names = @{}
+    foreach ($s in Get-StateStudent -Database $Context.DatabasePath) { $names[$s.InternalNumber] = "$($s.FirstName) $($s.LastName)" }
+    $names
+}
+
+function ConvertTo-WebSearchText {
+    <# .SYNOPSIS Kleine letters zonder accenten, om op te zoeken. #>
+    [OutputType([string])]
+    param([AllowNull()] [string]$Text)
+    ("$Text".Normalize([Text.NormalizationForm]::FormD) -replace '\p{Mn}', '').ToLowerInvariant()
+}
+
+function Get-WebStudentList {
+    <# .SYNOPSIS Eén pagina leerlingen na zoeken (naam, nummer, gebruikersnaam) en filteren, met de keuzes voor de filters. #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)] [hashtable]$Context,
+        [AllowNull()] [string]$Search,
+        [AllowNull()] [string]$ClassCode,
+        [AllowNull()] [string]$Status,
+        [AllowNull()] [string]$Page
+    )
+
+    if ($Status -notin 'actief', 'uitgeschreven', 'afwijkend', 'alle') { $Status = 'actief' }
+    $web = Get-WebConfig -Context $Context
+    $all = @(Get-StudentOverview -Database $Context.DatabasePath -Provider $web.Platforms)
+    # Elk woord moet ergens voorkomen: 'peeters sara' vindt ook Sara Peeters.
+    $words = @((ConvertTo-WebSearchText $Search) -split '\s+' | Where-Object { $_ })
+    $found = foreach ($s in $all) {
+        $keep = switch ($Status) { 'actief' { $s.Status -eq 'Active' } 'uitgeschreven' { $s.Status -eq 'Left' } 'afwijkend' { $s.Deviates } default { $true } }
+        if (-not $keep -or ($ClassCode -and $s.ClassCode -ne $ClassCode)) { continue }
+        if ($words) {
+            $text = ConvertTo-WebSearchText "$($s.FirstName) $($s.LastName) $($s.InternalNumber) $(@($s.Accounts | ForEach-Object { $_.Username }) -join ' ')"
+            if (@($words | Where-Object { -not $text.Contains($_) })) { continue }
+        }
+        $s
+    }
+    $found = @($found | Sort-Object LastName, FirstName, InternalNumber)
+    $pages = [math]::Max(1, [int][math]::Ceiling($found.Count / $script:PageSize))
+    $number = 1
+    if (-not [int]::TryParse($Page, [ref]$number)) { $number = 1 }
+    $number = [math]::Clamp($number, 1, $pages)
+
+    @{
+        ConfigError = $web.Error
+        Platforms   = @($all | Select-Object -First 1 | ForEach-Object { $_.Accounts } | ForEach-Object { $_.Provider })
+        Classes     = @($all | ForEach-Object { $_.ClassCode } | Sort-Object -Unique)
+        Search      = "$Search".Trim()
+        ClassCode   = $ClassCode
+        Status      = $Status
+        Total       = $found.Count
+        Page        = $number
+        PageCount   = $pages
+        Students    = @($found | Select-Object -Skip (($number - 1) * $script:PageSize) -First $script:PageSize)
+    }
+}
+
+function Get-WebStudent {
+    <# .SYNOPSIS Alles voor de detailpagina van één leerling, of niets als het nummer onbekend is. #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param([Parameter(Mandatory)] [hashtable]$Context, [AllowNull()] [string]$InternalNumber)
+
+    if (-not $InternalNumber) { return }
+    $web = Get-WebConfig -Context $Context
+    $student = Get-StudentOverview -Database $Context.DatabasePath -Provider $web.Platforms -InternalNumber $InternalNumber
+    if (-not $student) { return }
+    $history = @(Get-StudentHistory -Database $Context.DatabasePath -InternalNumber $InternalNumber)
+    $lastError = $null
+    $solved = [Collections.Generic.HashSet[string]]::new()
+    foreach ($h in $history) {   # nieuwste eerst: een latere geslaagde actie op hetzelfde platform heeft de fout opgelost
+        if ($h.Status -eq 'Failed') { $lastError = @{ Entry = $h; Solved = $solved.Contains($h.Provider) }; break }
+        if ($h.Status -eq 'Succeeded') { [void]$solved.Add($h.Provider) }
+    }
+    @{
+        ConfigError = $web.Error
+        Student     = $student
+        History     = $history
+        LastError   = $lastError
+        Pending     = Get-WebPending -Context $Context -Config $web.Config | Where-Object InternalNumber -EQ $student.InternalNumber
+        Classes     = @(Get-WebClass -Config $web.Config -Student (Get-StateStudent -Database $Context.DatabasePath))
+    }
+}
+
+function Get-WebOverview {
+    <# .SYNOPSIS Gegevens voor het overzicht en het formulier van de jaarovergang. #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param([Parameter(Mandatory)] [hashtable]$Context)
+
+    $db = $Context.DatabasePath
+    $web = Get-WebConfig -Context $Context
+    $config = $web.Config
+    $all = @(Get-StudentOverview -Database $db -Provider $web.Platforms)
+    $students = @($all | Where-Object Status -EQ 'Active')
+    $deviations = @($all | ForEach-Object { $_.Accounts } | Where-Object { $_ -and $_.Deviation })
+    $date = Get-NextEffectiveDate -Database $db -Config $(if ($config) { $config } else { @{} })
+    $hasMapping = [bool]($config -and $config['ClassProgression'])
+
+    @{
+        SchoolName     = if ($config) { $config.SchoolName } else { 'Leerlingenbeheer' }
+        ConfigError    = $web.Error
+        Providers      = @(if ($config) { foreach ($name in $config.Providers.Keys | Sort-Object) { @{ Name = $name; Enabled = $config.Providers[$name].Enabled } } })
+        StudentCount   = $students.Count
+        Classes        = @($students | Group-Object ClassCode | Sort-Object Name)
+        DeviatingCount = @($all | Where-Object Deviates).Count
+        Deviations     = @($deviations | Group-Object Provider, Deviation | Sort-Object Name | ForEach-Object { @{ Provider = $_.Group[0].Provider; Deviation = $_.Group[0].Deviation; Count = $_.Count } })
+        Runs           = @(Get-StateRun -Database $db -Last 5)
+        EffectiveDate  = $date
+        HasMapping     = $hasMapping
+        SchoolYear     = Get-SchoolYear $date
+        Promotable     = @(if ($hasMapping) { Get-WebPromotionGroup -Context $Context -Config $config -SchoolYear (Get-SchoolYear $date) })
+        Pending        = @(Get-WebPending -Context $Context -Config $config)
+    }
+}
+
+Export-ModuleMember -Function Initialize-WebContext, Get-WebDecision, Test-WebHost, Test-WebToken, Save-WebUpload, Add-WebPlan, Add-WebStudentPlan, Get-WebPlanProblem,
+Approve-WebPlan, Invoke-WebPlan, Get-WebCurrentRun, Get-WebOverview, Get-WebStudentList, Get-WebStudent, Get-WebStudentName, Get-WebConfig, Get-WebClass

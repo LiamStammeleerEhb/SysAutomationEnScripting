@@ -49,9 +49,20 @@ WERKWIJZE
     als meer dan 30% van de actieve leerlingen zou vertrekken: de lijst is
     dan waarschijnlijk onvolledig.
 
+    Ook een klas die volledig verdwijnt, geeft een waarschuwing.
+
+    Eén leerling wijzigen zonder de rest te raken: New-StudentPlan (klas,
+    uitschrijven, toevoegen). Pas dan ook de lijst in WISA aan, anders
+    draait de volgende import de wijziging terug. Get-StudentOverview toont
+    wie op een platform afwijkt, Get-StudentHistory de acties per leerling.
+
     Het script scripts/Sync-Students.ps1 doet dit alles in één keer: plan
     tonen, bevestigen ("Doorvoeren? (j/n)", of -Force), uitvoeren, rapport,
-    transcript in logs/.
+    transcript in logs/. De webinterface (web/server.ps1) biedt dezelfde
+    stappen in de browser op deze computer.
+
+    Er loopt nooit meer dan één uitvoering tegelijk per database; een tweede
+    stopt met een foutmelding.
 
 JAAROVERGANG
     Via de klasmapping (Invoke-JaarOvergang of het script met -JaarOvergang
@@ -65,7 +76,11 @@ JAAROVERGANG
     Import-ClassChoiceList. Wie nog geen keuze heeft, blijft voorlopig in
     zijn klas en actief (status Pending). Draai later opnieuw met de
     aangevulde lijst: wie al doorgeschoven is, schuift niet opnieuw door.
-    Wie nog wacht: Get-StatePromotion -Status Pending.
+    Wie nog wacht: Get-PendingPromotion. Enkel hun keuzes verwerken:
+    New-ClassChoicePlan.
+
+    Een schooljaar vóór het laatst verwerkte is een fout. Een later
+    schooljaar geeft tot 1 juni een waarschuwing.
 
     Blijvers (-Repeater of Import-RepeaterList) houden hun klas.
 
@@ -73,7 +88,8 @@ JAAROVERGANG
     de klasindeling van volgend schooljaar. Voor uitzonderingen zoals een
     herindeling.
 
-    De ingangsdatum (-EffectiveDate, standaard 1 september) bepaalt het
+    De ingangsdatum (-EffectiveDate, standaard 1 september, of die van wie
+    nog wacht) bepaalt het
     schooljaar. AD kent geen ingangsdatum: draai de jaarovergang pas eind
     augustus.
 
@@ -144,6 +160,11 @@ SEE ALSO
     Export-StateSnapshot
     Undo-Promotion
     Get-StatePromotion
+    Get-PendingPromotion
+    New-StudentPlan
+    New-ClassChoicePlan
+    Get-StudentOverview
+    Get-StudentHistory
     docs/functions.md in de repository
 
 KEYWORDS

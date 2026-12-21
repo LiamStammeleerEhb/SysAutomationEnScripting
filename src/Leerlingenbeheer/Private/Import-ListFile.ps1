@@ -16,10 +16,7 @@ function Import-ListFile {
         [hashtable]$ColumnMap = @{}
     )
 
-    $header = Get-Content -Path $Path -TotalCount 1 -Encoding utf8
-    if (-not $header) { return $null }
-    $delimiter = if (($header -split ';').Count -ge ($header -split ',').Count) { ';' } else { ',' }
-    $rows = @(Import-Csv -Path $Path -Delimiter $delimiter -Encoding utf8)
+    $rows = @(Read-CsvFile -Path $Path)
     if (-not $rows) { return $null }
 
     $defaults = Get-DefaultColumnMap

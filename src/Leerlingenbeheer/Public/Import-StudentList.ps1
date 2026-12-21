@@ -22,13 +22,7 @@ function Import-StudentList {
     )
 
     $rows = switch -Regex ([IO.Path]::GetExtension($Path)) {
-        '^\.csv$' {
-            if (-not $Delimiter) {
-                $header = Get-Content -Path $Path -TotalCount 1
-                $Delimiter = if (($header -split ';').Count -ge ($header -split ',').Count) { ';' } else { ',' }
-            }
-            Import-Csv -Path $Path -Delimiter $Delimiter -Encoding utf8
-        }
+        '^\.csv$' { Read-CsvFile -Path $Path -Delimiter $Delimiter }
         '^\.xlsx$' { Import-Excel -Path $Path }
         default { throw "Bestandstype niet ondersteund: '$Path' (enkel .csv of .xlsx)." }
     }
@@ -45,7 +39,7 @@ function Import-StudentList {
     }
     $required = 'InternalNumber', 'FirstName', 'LastName', 'ClassCode'
     $missing = $required | Where-Object { -not $resolved.ContainsKey($_) }
-    if ($missing) { throw "Verplichte kolommen niet gevonden in '$Path': $($missing -join ', ')." }
+    if ($missing) { throw "Verplichte kolommen niet gevonden in '$Path': $((Get-FieldLabel $missing) -join ', ')." }
 
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $rowNumber = 1   # rij 1 = header
@@ -71,7 +65,12 @@ function Import-StudentList {
 
         $empty = $required | Where-Object { -not $params.ContainsKey($_) }
         if ($empty) {
-            Write-Error -Message "Rij ${rowNumber}: lege verplichte velden: $($empty -join ', ')." -TargetObject $row -Category InvalidData
+            Write-Error -Message "Rij ${rowNumber}: lege verplichte velden: $((Get-FieldLabel $empty) -join ', ')." -TargetObject $row -Category InvalidData
+            continue
+        }
+
+        if ("$($params.InternalNumber)".Trim() -match '\s') {
+            Write-Error -Message "Rij ${rowNumber}: internnummer '$("$($params.InternalNumber)".Trim())' bevat een spatie." -TargetObject $row -Category InvalidData
             continue
         }
 
