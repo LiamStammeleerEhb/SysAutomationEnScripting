@@ -26,7 +26,7 @@ BeforeAll {
     $cookieName = "leerlingenbeheer-$port"
     $log = Join-Path $TestDrive 'server.log'
     $server = Start-WebServer -Port $port -ConfigPath $config -DatabasePath $db -OutputPath (Join-Path $TestDrive 'out') -Log $log
-    $emptyLogin = (Invoke-WebRequest "$base/login").Content   # nog zonder gebruikers
+    $emptyLogin = Invoke-WebRequest "$base/login" -MaximumRedirection 0 -SkipHttpErrorCheck -ErrorAction SilentlyContinue   # nog zonder gebruikers
 
     $adminPassword = New-TestUser -Database $db -Username beheer -Role Beheerder
     $staffPassword = New-TestUser -Database $db -Username medewerker -Role Medewerker
@@ -77,7 +77,8 @@ Describe 'Elke route is beschermd' {
     It 'anoniem: <Method> <Route>' -ForEach $routes {
         $response = Invoke-Raw $Path $Method
         if ("$Method $Route" -in 'Get /login', 'Get /style.css') { $response.StatusCode | Should -Be 200 }
-        elseif ("$Method $Route" -eq 'Post /login') { $response.StatusCode | Should -Be 403 }   # geen token
+        elseif ("$Method $Route" -in 'Post /login', 'Post /setup') { $response.StatusCode | Should -Be 403 }   # geen token
+        elseif ("$Method $Route" -eq 'Get /setup') { $response.StatusCode | Should -Be 404 }   # er zijn al gebruikers
         else {
             $response.StatusCode | Should -Be 302
             "$($response.Headers.Location)" | Should -Match '^/login(\?|$)'
@@ -86,7 +87,7 @@ Describe 'Elke route is beschermd' {
     }
 
     It 'medewerker: <Method> <Route>' -ForEach $routes {
-        $allowed = 'Get /style.css', 'Get /login', 'Post /login', 'Get /wachtwoord', 'Post /wachtwoord', 'Post /uitloggen', 'Get /', 'Get /leerlingen',
+        $allowed = 'Get /style.css', 'Get /login', 'Post /login', 'Get /setup', 'Post /setup', 'Get /wachtwoord', 'Post /wachtwoord', 'Post /uitloggen', 'Get /', 'Get /leerlingen',
         'Get /leerlingen/toevoegen', 'Post /leerlingen/toevoegen', 'Get /leerling', 'Post /leerling', 'Get /plan/:id', 'Post /plan/:id', 'Get /runs', 'Get /runs/:id'
         $response = Invoke-Raw $Path $Method $staff   # zonder token: een toegelaten POST strandt daar, een verboden POST op de rol
         if ("$Method $Route" -notin $allowed) {
@@ -108,9 +109,9 @@ Describe 'Elke route is beschermd' {
 }
 
 Describe 'Login en sessie' {
-    It 'zonder gebruikers legt de loginpagina het script uit' {
-        $emptyLogin | Should -Match 'New-WebUser\.ps1'
-        $emptyLogin | Should -Not -Match 'type="password"'
+    It 'zonder gebruikers stuurt de loginpagina naar /setup; daarna niet meer' {
+        $emptyLogin.StatusCode | Should -Be 302
+        "$($emptyLogin.Headers.Location)" | Should -Be '/setup'
         (Invoke-WebRequest "$base/login").Content | Should -Match 'type="password"'
     }
 
@@ -253,5 +254,60 @@ Describe 'Rollen en gebruikers' {
             $response.Content | Should -Match 'laatste actieve beheerder'
         }
         (Invoke-Raw '/gebruikers' Get $admin).StatusCode | Should -Be 200
+    }
+}
+
+Describe 'Eerste beheerder via /setup' {
+    BeforeAll {
+        $setupDb = Join-Path $TestDrive 'setup.sqlite'
+        $setupPort = 18093
+        $setupBase = "http://127.0.0.1:$setupPort"
+        $setupLog = Join-Path $TestDrive 'setup.log'
+        $setupServer = Start-WebServer -Port $setupPort -ConfigPath $config -DatabasePath $setupDb -OutputPath (Join-Path $TestDrive 'setup-out') -Log $setupLog -Extra '-HostName', 'leerlingen.test'
+        $password = "Test-$([guid]::NewGuid())"
+        function Invoke-Setup([string]$Path, [string]$Method = 'Get', $Session, [hashtable]$Body) {
+            $arguments = @{ Uri = "$setupBase$Path"; Method = $Method; MaximumRedirection = 0; SkipHttpErrorCheck = $true; ErrorAction = 'SilentlyContinue'; WebSession = $Session }
+            if ($Body) { $arguments.Body = $Body }
+            Invoke-WebRequest @arguments
+        }
+    }
+    AfterAll { if ($setupServer -and -not $setupServer.HasExited) { $setupServer.Kill() } }
+
+    It 'de eerste bezoeker maakt een beheerder en is meteen aangemeld; daarna is /setup weg' {
+        $visitor = [Microsoft.PowerShell.Commands.WebRequestSession]::new()
+        "$((Invoke-Setup '/login' -Session $visitor).Headers.Location)" | Should -Be '/setup'
+        (Invoke-Setup '/' -Session $visitor).StatusCode | Should -Be 302
+        $page = Invoke-Setup '/setup' -Session $visitor
+        $page.StatusCode | Should -Be 200
+        $token = Get-PageToken $page.Content
+        $form = @{ token = $token; gebruikersnaam = 'eerste'; naam = 'Eerste Beheerder'; wachtwoord = $password; herhaal = 'iets-anders-dan-dit' }
+        $wrong = Invoke-Setup '/setup' Post $visitor $form
+        $wrong.StatusCode | Should -Be 400
+        $wrong.Content | Should -Match 'niet gelijk'
+        $wrong.Content | Should -Not -Match ([regex]::Escape($password))
+        Get-WebUser -Database $setupDb | Should -BeNullOrEmpty
+
+        $form.herhaal = $password
+        $done = Invoke-Setup '/setup' Post $visitor $form
+        $done.StatusCode | Should -Be 302
+        "$($done.Headers.Location)" | Should -Be '/'
+        $overview = Invoke-Setup '/' -Session $visitor
+        $overview.StatusCode | Should -Be 200
+        $overview.Content | Should -Match 'Eerste Beheerder \(Beheerder\)'
+        (Invoke-Setup '/gebruikers' -Session $visitor).StatusCode | Should -Be 200
+
+        $other = [Microsoft.PowerShell.Commands.WebRequestSession]::new()
+        (Invoke-Setup '/setup' -Session $other).StatusCode | Should -Be 404
+        $login = Invoke-Setup '/login' -Session $other
+        $login.Content | Should -Match 'type="password"'
+        $again = Invoke-Setup '/setup' Post $other @{ token = Get-PageToken $login.Content; gebruikersnaam = 'tweede'; wachtwoord = $password; herhaal = $password }
+        $again.StatusCode | Should -Be 404
+        @(Get-WebUser -Database $setupDb).Count | Should -Be 1
+        Get-Content $setupLog, "$setupLog.err" -Raw | Should -Not -Match ([regex]::Escape($password))
+    }
+
+    It 'aanvaardt de ingestelde naam als Host-header, andere niet' {
+        (Invoke-WebRequest "$setupBase/style.css" -Headers @{ Host = "leerlingen.test:$setupPort" } -SkipHttpErrorCheck).StatusCode | Should -Be 200
+        (Invoke-WebRequest "$setupBase/style.css" -Headers @{ Host = "evil.test:$setupPort" } -SkipHttpErrorCheck).StatusCode | Should -Be 403
     }
 }

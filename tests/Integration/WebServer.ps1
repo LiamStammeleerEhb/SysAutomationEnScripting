@@ -1,9 +1,9 @@
 # Hulpfuncties voor tests tegen de echte webserver (Pode) in een eigen proces.
-function Start-WebServer([int]$Port, [string]$ConfigPath, [string]$DatabasePath, [string]$OutputPath, [string]$Log) {
+function Start-WebServer([int]$Port, [string]$ConfigPath, [string]$DatabasePath, [string]$OutputPath, [string]$Log, [string[]]$Extra = @()) {
     $root = Resolve-Path "$PSScriptRoot/../.."
     $process = Start-Process pwsh -PassThru -RedirectStandardOutput $Log -RedirectStandardError "$Log.err" -ArgumentList @(
         '-NoLogo', '-NonInteractive', '-File', "`"$root/web/server.ps1`"", '-Port', $Port, '-ConfigPath', "`"$ConfigPath`"",
-        '-DatabasePath', "`"$DatabasePath`"", '-OutputPath', "`"$OutputPath`"")
+        '-DatabasePath', "`"$DatabasePath`"", '-OutputPath', "`"$OutputPath`"" + $Extra)
     foreach ($try in 1..60) {
         try { Invoke-WebRequest "http://127.0.0.1:$Port/login" -TimeoutSec 2 | Out-Null; return $process } catch { Start-Sleep -Milliseconds 500 }
     }

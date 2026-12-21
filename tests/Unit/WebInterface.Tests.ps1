@@ -36,6 +36,12 @@ Describe 'Webinterface: logica' {
         foreach ($bad in 'evil.test:8090', '127.0.0.1', 'localhost:80', '127.0.0.1:8090.evil.test', '', $null) { Test-WebHost -Context $web -HostHeader $bad | Should -BeFalse }
     }
 
+    It 'aanvaardt ook de ingestelde namen, met of zonder poort' {
+        $named = Initialize-WebContext -ConfigPath $configPath -DatabasePath $db -OutputPath (Join-Path $dir 'out') -Port 8090 -HostName ' Leerlingen.School.Local ', '10.0.0.5', ''
+        foreach ($ok in 'leerlingen.school.local', 'LEERLINGEN.school.local:8090', '10.0.0.5:8090', '10.0.0.5', '127.0.0.1:8090') { Test-WebHost -Context $named -HostHeader $ok | Should -BeTrue }
+        foreach ($bad in 'leerlingen.school.local:80', 'evil.test', '10.0.0.6:8090', 'school.local', '', ':8090') { Test-WebHost -Context $named -HostHeader $bad | Should -BeFalse }
+    }
+
     It 'aanvaardt enkel het eigen token' {
         $session.Token.Length | Should -Be 64
         Test-WebToken -Session $session -Token $session.Token | Should -BeTrue

@@ -2,10 +2,14 @@
 #Requires -Modules @{ ModuleName = 'Pode'; ModuleVersion = '2.10' }
 <#
 .SYNOPSIS
-    Webinterface van Leerlingenbeheer, enkel bereikbaar op deze computer (127.0.0.1). Zie README en docs/functions.md.
+    Webinterface van Leerlingenbeheer, standaard enkel bereikbaar op deze computer (127.0.0.1). Zie README en docs/functions.md.
     Dit bestand is enkel transport: logica staat in WebLogic.psm1, HTML in WebPage.psm1.
 .PARAMETER Port
-    Poort op 127.0.0.1 (standaard 8090).
+    Poort (standaard 8090).
+.PARAMETER Address
+    IP-adres waarop de server luistert (standaard 127.0.0.1). 0.0.0.0 = alle netwerkkaarten; zet er dan een HTTPS-reverse proxy voor.
+.PARAMETER HostName
+    Namen of adressen waarmee de browser de server aanspreekt, naast 127.0.0.1 en localhost (bv. leerlingen.school.local). Andere Host-headers worden geweigerd.
 .PARAMETER ConfigPath
     Schoolconfig (standaard config/school.psd1).
 .PARAMETER DatabasePath
@@ -20,6 +24,8 @@
 [CmdletBinding()]
 param(
     [ValidateRange(1, 65535)] [int]$Port = 8090,
+    [ipaddress]$Address = '127.0.0.1',
+    [string[]]$HostName = @(),
     [string]$ConfigPath = "$PSScriptRoot/../config/school.psd1",
     [string]$DatabasePath = "$PSScriptRoot/../data/state.sqlite",
     [string]$OutputPath = "$PSScriptRoot/../out",
@@ -32,16 +38,23 @@ Import-Module $module
 Import-Module "$PSScriptRoot/WebLogic.psm1"
 $contextArgs = @{
     Port         = $Port
+    HostName     = @($HostName; if (-not [ipaddress]::IsLoopback($Address) -and -not $Address.Equals([ipaddress]::Any) -and -not $Address.Equals([ipaddress]::IPv6Any)) { "$Address" })
     ConfigPath   = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($ConfigPath)
     DatabasePath = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($DatabasePath)
     OutputPath   = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($OutputPath)
 }
 $context = Initialize-WebContext @contextArgs
 $style = Get-Content -LiteralPath "$PSScriptRoot/style.css" -Raw
-Write-Information "Webinterface: http://127.0.0.1:$Port (stoppen met Ctrl+C)" -InformationAction Continue
+Write-Information "Webinterface: http://$(if ([ipaddress]::IsLoopback($Address)) { '127.0.0.1' } else { $context.HostNames + '127.0.0.1' | Select-Object -First 1 }):$Port (stoppen met Ctrl+C)" -InformationAction Continue
+if (-not [ipaddress]::IsLoopback($Address)) {
+    Write-Warning "Bereikbaar via het netwerk op $Address. Verkeer is onversleuteld (HTTP): zet er een HTTPS-reverse proxy voor."
+}
+if ((Get-WebSetupState -Context $context) -eq 'Open') {
+    Write-Information 'Nog geen gebruikers: de eerste bezoeker kan de komende 30 minuten via /setup een beheerder maken.' -InformationAction Continue
+}
 
 Start-PodeServer -Threads 1 -Browse:$Browse {
-    Add-PodeEndpoint -Address 127.0.0.1 -Port $Port -Protocol Http
+    Add-PodeEndpoint -Address "$Address" -Port $Port -Protocol Http
     New-PodeLoggingMethod -Terminal | Enable-PodeErrorLogging
     foreach ($path in $module, "$PSScriptRoot/WebLogic.psm1", "$PSScriptRoot/WebPage.psm1") { Import-PodeModule -Path $path }
     Set-PodeState -Name 'web' -Value $context | Out-Null
@@ -109,11 +122,48 @@ Start-PodeServer -Threads 1 -Browse:$Browse {
         $web = Get-PodeState -Name 'web'
         $session = $WebEvent.WebSession
         if ($session -and $session.User) { Move-PodeResponseUrl -Url '/'; return }
+        $setup = Get-WebSetupState -Context $web
+        if ($setup -eq 'Open') { Move-PodeResponseUrl -Url '/setup'; return }
         if (-not $session) {
             $session = New-WebSession -Context $web
             Set-PodeHeader -Name 'Set-Cookie' -Value (Get-WebCookie -Context $web -Session $session)
         }
-        Write-PodeHtmlResponse -Value (ConvertTo-WebLoginPage -Session $session -ReturnUrl (Get-WebReturnUrl -Url "$($WebEvent.Query['terug'])") -NoUsers:(-not (Get-WebUser -Database $web.DatabasePath)))
+        Write-PodeHtmlResponse -Value (ConvertTo-WebLoginPage -Session $session -ReturnUrl (Get-WebReturnUrl -Url "$($WebEvent.Query['terug'])") -NoUsers:($setup -ne 'Done'))
+    }
+
+    # Eerste beheerder zonder terminal: enkel zolang er geen gebruikers zijn, en tot 30 minuten na de start (Get-WebSetupState).
+    Add-PodeRoute -Method Get -Path '/setup' -ScriptBlock {
+        $web = Get-PodeState -Name 'web'
+        $setup = Get-WebSetupState -Context $web
+        if ($setup -eq 'Done') {
+            Write-PodeHtmlResponse -StatusCode 404 -Value (ConvertTo-WebMessagePage -Session $WebEvent.WebSession -Title 'Pagina niet gevonden' -Message 'Er zijn al gebruikers. Meld aan op de loginpagina.')
+            return
+        }
+        $session = $WebEvent.WebSession
+        if (-not $session) {
+            $session = New-WebSession -Context $web
+            Set-PodeHeader -Name 'Set-Cookie' -Value (Get-WebCookie -Context $web -Session $session)
+        }
+        Write-PodeHtmlResponse -Value (ConvertTo-WebSetupPage -Session $session -Expired:($setup -eq 'Expired'))
+    }
+
+    Add-PodeRoute -Method Post -Path '/setup' -ScriptBlock {
+        $web = Get-PodeState -Name 'web'
+        $name = "$($WebEvent.Data['gebruikersnaam'])"
+        $display = "$($WebEvent.Data['naam'])"
+        try {
+            $session = Complete-WebSetup -Context $web -Session $WebEvent.WebSession -Username $name -DisplayName $display -Password (ConvertTo-WebSecret "$($WebEvent.Data['wachtwoord'])") -Repeat (ConvertTo-WebSecret "$($WebEvent.Data['herhaal'])")
+            Set-PodeHeader -Name 'Set-Cookie' -Value (Get-WebCookie -Context $web -Session $session)
+            Move-PodeResponseUrl -Url '/'
+        }
+        catch {
+            $setup = Get-WebSetupState -Context $web
+            if ($setup -eq 'Done') {
+                Write-PodeHtmlResponse -StatusCode 404 -Value (ConvertTo-WebMessagePage -Session $WebEvent.WebSession -Title 'Pagina niet gevonden' -Message 'Er zijn al gebruikers. Meld aan op de loginpagina.')
+                return
+            }
+            Write-PodeHtmlResponse -StatusCode 400 -Value (ConvertTo-WebSetupPage -Session $WebEvent.WebSession -Expired:($setup -eq 'Expired') -Username $name -DisplayName $display -Exception $_.Exception)
+        }
     }
 
     Add-PodeRoute -Method Post -Path '/login' -ScriptBlock {

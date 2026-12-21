@@ -82,8 +82,9 @@ Describe 'Webinterface: login en rollen' {
 
     It 'toegang: anoniem enkel login en stijl, onbekende routes enkel voor een beheerder' {
         $as = { param($User) @{ User = $User } }
-        foreach ($path in '/login', '/style.css') { Get-WebAccess -Session $null -Method get -Path $path | Should -Be 'Allow' }
-        foreach ($path in '/', '/login/x', '/style.css/x', '/xlogin', '/import', '/nieuw') {
+        foreach ($path in '/login', '/style.css', '/setup') { Get-WebAccess -Session $null -Method get -Path $path | Should -Be 'Allow' }
+        Get-WebAccess -Session $null -Method post -Path '/setup' | Should -Be 'Allow'
+        foreach ($path in '/', '/login/x', '/style.css/x', '/xlogin', '/import', '/nieuw', '/setup/x') {
             Get-WebAccess -Session $null -Method get -Path $path | Should -Be 'Login'
             Get-WebAccess -Session (& $as $null) -Method post -Path $path | Should -Be 'Login'
         }
@@ -108,7 +109,7 @@ Describe 'Webinterface: login en rollen' {
         @{ Url = '/leerlingen?zoek=chlo%C3%A9&klas=1AA'; Ok = $true }, @{ Url = '/runs/abc'; Ok = $true }, @{ Url = ''; Ok = $false }, @{ Url = $null; Ok = $false }
         @{ Url = '//evil.test'; Ok = $false }, @{ Url = '/\evil.test'; Ok = $false }, @{ Url = 'https://evil.test'; Ok = $false }, @{ Url = 'evil.test'; Ok = $false }
         @{ Url = "/`t/evil.test"; Ok = $false }, @{ Url = "/x`r`nSet-Cookie: a=b"; Ok = $false }, @{ Url = "/x`n"; Ok = $false }, @{ Url = 'javascript:alert(1)'; Ok = $false }
-        @{ Url = '/login'; Ok = $false }, @{ Url = '/uitloggen'; Ok = $false }
+        @{ Url = '/login'; Ok = $false }, @{ Url = '/uitloggen'; Ok = $false }, @{ Url = '/setup'; Ok = $false }
     ) { Get-WebReturnUrl -Url $Url | Should -Be $(if ($Ok) { $Url } else { '/' }) }
 
     It 'eigen wachtwoord wijzigen: huidig nodig, andere sessies stoppen, zelfde blokkering' {
@@ -223,5 +224,74 @@ Describe 'Webinterface: login en rollen' {
         $list | Should -Match '<td>&lt;i&gt;an&lt;/i&gt;</td>'
         $list | Should -Match '<td>Onbekend</td>'
         ($runs | ForEach-Object { ConvertTo-WebRunPage -Run $_ }) -join '' | Should -Match 'Gestart door Onbekend op'
+    }
+}
+
+Describe 'Webinterface: eerste beheerder via /setup' {
+    BeforeEach {
+        $dir = Join-Path $TestDrive ([guid]::NewGuid())
+        New-Item -ItemType Directory $dir | Out-Null
+        $db = Join-Path $dir 'state.sqlite'
+        $web = Initialize-WebContext -ConfigPath (Join-Path $dir 'school.psd1') -DatabasePath $db -OutputPath (Join-Path $dir 'out')
+        $secret = ConvertTo-WebSecret 'Juist-paard-batterij'
+        $setup = @{ Context = $web; Username = 'eerste'; DisplayName = 'Eerste'; Password = $secret; Repeat = $secret }
+    }
+
+    It 'open zonder gebruikers; maakt een beheerder met eigen wachtwoord en meldt aan' {
+        Get-WebSetupState -Context $web | Should -Be 'Open'
+        $anonymous = New-WebSession -Context $web
+        $session = Complete-WebSetup @setup -Session $anonymous
+        $session.Id | Should -Not -Be $anonymous.Id
+        Get-WebSession -Context $web -Id $anonymous.Id | Should -BeNullOrEmpty
+        $user = (Get-WebSession -Context $web -Id $session.Id).User
+        $user.Role | Should -Be 'Beheerder'
+        $user.DisplayName | Should -Be 'Eerste'
+        $user.MustChangePassword | Should -BeFalse
+        Confirm-WebUserLogin -Database $db -Username eerste -Password $secret | Should -Not -BeNullOrEmpty
+        Get-WebSetupState -Context $web | Should -Be 'Done'
+    }
+
+    It 'daarna nooit meer, ook niet na een herstart' {
+        Complete-WebSetup @setup | Out-Null
+        { Complete-WebSetup @setup -Username tweede } | Should -Throw '*al een gebruiker*'
+        $restarted = Initialize-WebContext -ConfigPath (Join-Path $dir 'school.psd1') -DatabasePath $db -OutputPath (Join-Path $dir 'out')
+        Get-WebSetupState -Context $restarted | Should -Be 'Done'
+        { Complete-WebSetup @setup -Context $restarted -Username tweede } | Should -Throw '*al een gebruiker*'
+        @(Get-WebUser -Database $db).Count | Should -Be 1
+    }
+
+    It 'een niet-actieve gebruiker telt ook: geen tweede setup' {
+        $staff = New-WebUser -Database $db -Username oud -Role Medewerker -Password $secret
+        Set-WebUser -Database $db -Id $staff.Id -Active $false -Confirm:$false | Out-Null
+        (Get-WebUser -Database $db -Id $staff.Id).Active | Should -BeFalse
+        Get-WebSetupState -Context $web | Should -Be 'Done'
+    }
+
+    It 'venster van 30 minuten na de start' {
+        $web.StartedAt = [datetime]::UtcNow.AddMinutes(-29)
+        Get-WebSetupState -Context $web | Should -Be 'Open'
+        $web.StartedAt = [datetime]::UtcNow.AddMinutes(-31)
+        Get-WebSetupState -Context $web | Should -Be 'Expired'
+        { Complete-WebSetup @setup } | Should -Throw '*30 minuten*'
+        Get-WebUser -Database $db | Should -BeNullOrEmpty
+    }
+
+    It 'zelfde regels als elders: gelijke wachtwoorden, 12 tekens, geldige naam' {
+        { Complete-WebSetup @setup -Repeat (ConvertTo-WebSecret 'Ander-paard-batterij') } | Should -Throw '*niet gelijk*'
+        $short = ConvertTo-WebSecret 'kort'
+        { Complete-WebSetup @setup -Password $short -Repeat $short } | Should -Throw '*12 tekens*'
+        { Complete-WebSetup @setup -Username 'met spatie' } | Should -Throw '*gebruikersnaam*'
+        Get-WebSetupState -Context $web | Should -Be 'Open'
+    }
+
+    It 'pagina: formulier met token en gecodeerde invoer; na het venster enkel uitleg' {
+        $session = New-WebSession -Context $web
+        $page = ConvertTo-WebSetupPage -Session $session -Username '"><img src=x>' -Exception ([Exception]::new('<img src=x>'))
+        $page | Should -Match 'action="/setup"'
+        $page | Should -Match "name=`"token`" value=`"$($session.Token)`""
+        $page | Should -Not -Match '<img'
+        $expired = ConvertTo-WebSetupPage -Session $session -Expired
+        $expired | Should -Match 'New-WebUser\.ps1'
+        $expired | Should -Not -Match 'type="password"'
     }
 }

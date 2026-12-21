@@ -263,13 +263,14 @@ Get-SyncReport -Database $db | Format-Table Provider, Succeeded, Failed, Skipped
 
 ## Webinterface (web/)
 
-`web/server.ps1 [-Port 8090] [-ConfigPath] [-DatabasePath] [-OutputPath]`: Pode-server op `127.0.0.1`, enkel transport. `WebLogic.psm1` (logica) en `WebPage.psm1` (HTML) kennen geen Pode. Geen JavaScript. Pode-limieten staan in `web/server.psd1`.
+`web/server.ps1 [-Port 8090] [-Address 127.0.0.1] [-HostName] [-ConfigPath] [-DatabasePath] [-OutputPath]`: Pode-server, standaard op `127.0.0.1`, enkel transport. `-HostName`: extra toegelaten Host-headers (met of zonder poort); een niet-lokaal `-Address` wordt er vanzelf aan toegevoegd. Een ander adres dan 127.0.0.1 geeft een waarschuwing (geen HTTPS). `WebLogic.psm1` (logica) en `WebPage.psm1` (HTML) kennen geen Pode. Geen JavaScript. Pode-limieten staan in `web/server.psd1`.
 
 Elke aanvraag gaat eerst door één middleware: headers, Host-controle, sessie, toegang (`Get-WebAccess`) en bij een POST het token van de sessie. Rol M = Medewerker en Beheerder, B = enkel Beheerder. Een route die niet in de lijst van `WebLogic.psm1` staat, is enkel voor een Beheerder. Een map `web/public` mag niet bestaan: Pode geeft die bestanden vóór de middleware.
 
 | Route | Doel |
 |---|---|
 | `GET/POST /login`, `GET /style.css` | zonder login bereikbaar; `terug` = pad na het aanmelden (enkel op deze server) |
+| `GET/POST /setup` | zonder login; eerste beheerder maken zolang er geen gebruikers zijn (30 minuten na de start), anders 404. `/login` stuurt hierheen zolang het kan |
 | `POST /uitloggen`, `GET/POST /wachtwoord` | elke gebruiker, ook met een tijdelijk wachtwoord (dan is de rest dicht) |
 | `GET/POST /gebruikers` | B; `actie` = `toevoegen`, `rol`, `activeren`, `deactiveren`, `ontgrendelen`, `wachtwoord` |
 | `GET /` | actieve leerlingen per klas, afwijkingen per platform, providers, laatste 5 runs |
@@ -289,7 +290,8 @@ Een plan staat enkel in het geheugen van de server: `Open` → `Running` → `Do
 | Functie (WebLogic) | Doel |
 |---|---|
 | `Initialize-WebContext` | gedeelde toestand: paden, sessies, plannen (alles in het geheugen) |
-| `Test-WebHost`, `Test-WebToken` | Host-header = `127.0.0.1`/`localhost` met de juiste poort; token van de sessie op elke POST |
+| `Test-WebHost`, `Test-WebToken` | Host-header = `127.0.0.1`/`localhost` met de juiste poort, of een naam uit `-HostName`; token van de sessie op elke POST |
+| `Get-WebSetupState`, `Complete-WebSetup` | `Open` (geen gebruikers, < 30 min na start), `Expired` of `Done`; eerste beheerder maken met eigen wachtwoord en meteen aanmelden (nieuwe sessie) |
 | `New-WebSession`, `Get-WebSession`, `Remove-WebSession`, `Get-WebCookie` | sessie met willekeurig ID en token, 30 minuten zonder activiteit; leest de gebruiker bij elke aanvraag opnieuw; vervalt bij deactiveren of een nieuw wachtwoord (`SessionVersion`) |
 | `Get-WebAccess` | `Allow`, `Login`, `Password` of `Forbidden` voor een methode en pad |
 | `Connect-WebSession`, `Set-WebOwnPassword` | aanmelden en eigen wachtwoord wijzigen; geven een nieuwe sessie |

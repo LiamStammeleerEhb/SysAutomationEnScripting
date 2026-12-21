@@ -119,7 +119,7 @@ Voor beide routes:
 ### Webinterface
 Dezelfde import en jaarovergang in de browser: lijst opladen, plan met waarschuwingen nakijken, goedkeuren, rapport. Toont ook de runs (ook die van het script) en wie nog op een klaskeuze wacht.
 
-**Aanmelden:** maak eerst een beheerder. Er is geen standaardwachtwoord; het script vraagt er een (minstens 12 tekens):
+**Aanmelden:** er is geen standaardwachtwoord. Zolang er geen gebruikers zijn, opent de interface de pagina **Eerste beheerder** (`/setup`): wie die als eerste invult, wordt beheerder (wachtwoord minstens 12 tekens). Dat kan tot 30 minuten na het starten; daarna herstart je de server of gebruik je het script. Zodra er een gebruiker is, bestaat `/setup` niet meer. Open de interface dus meteen na de eerste start. Zonder browser, of later voor een vergeten wachtwoord:
 ```bash
 ./scripts/New-WebUser.ps1                                        # Windows, in PowerShell 7
 docker compose run --rm pwsh -File ./scripts/New-WebUser.ps1     # Linux (Docker)
@@ -151,11 +151,11 @@ docker compose run --rm web
 ```
 Open http://127.0.0.1:8090. Stoppen met Ctrl+C, niet tijdens een uitvoering.
 
-- Opties: `-Browse` (opent de browser), `-Port`, `-ConfigPath`, `-DatabasePath`, `-OutputPath`. Standaard dezelfde config, database en `out/`-map als het script.
+- Opties: `-Browse` (opent de browser), `-Port`, `-Address`, `-HostName`, `-ConfigPath`, `-DatabasePath`, `-OutputPath`. Standaard dezelfde config, database en `out/`-map als het script.
 - Het script en de interface gebruiken de rechten van wie ze start. Start de server dus met een account dat de wijzigingen in AD mag doen.
 - Een goedgekeurd plan wordt één keer uitgevoerd, precies zoals getoond. Was er intussen een andere run, of is de config gewijzigd, dan weigert de server en maak je een nieuw plan. Een plan vervalt na een uur.
 - Startwachtwoorden en rollback-bestand komen in `out/`. De interface toont enkel het pad.
-- De server luistert enkel op `127.0.0.1`, zonder HTTPS. Acties in AD gebeuren met de rechten van wie de server startte, niet met die van de aangemelde gebruiker. Wie op die computer bij `data/state.sqlite` kan, kan ook gebruikers wijzigen: bescherm die map en stop de server na gebruik.
+- De server luistert standaard enkel op `127.0.0.1`, zonder HTTPS. Vanaf een andere computer: `-Address 0.0.0.0 -HostName leerlingen.school.local` (de naam in de adresbalk; andere namen worden geweigerd tegen DNS-rebinding). Wachtwoorden gaan dan onversleuteld over het netwerk: zet er een HTTPS-reverse proxy voor (IIS, nginx) en laat de server zelf op `127.0.0.1`. Acties in AD gebeuren met de rechten van wie de server startte, niet met die van de aangemelde gebruiker. Wie op die computer bij `data/state.sqlite` kan, kan ook gebruikers wijzigen: bescherm die map en stop de server na gebruik.
 
 ### Vanuit PowerShell
 ```powershell

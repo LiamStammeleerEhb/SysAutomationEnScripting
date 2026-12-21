@@ -7,9 +7,10 @@ $script:PlanLifetime = [timespan]::FromHours(1)
 $script:PageSize = 100
 $script:SessionIdle = [timespan]::FromMinutes(30)
 $script:MaxAnonymous = 1000
+$script:SetupWindow = [timespan]::FromMinutes(30)
 
 # Toegang per route ('METHODE pad'). Wat hier niet staat, is enkel voor een Beheerder: een nieuwe route is dus vanzelf beschermd.
-$script:PublicRoute = '\A(GET /style\.css|(GET|POST) /login)\z'
+$script:PublicRoute = '\A(GET /style\.css|(GET|POST) /(login|setup))\z'
 $script:OwnAccountRoute = '\A((GET|POST) /wachtwoord|POST /uitloggen)\z'
 $script:StaffRoute = '\A(GET /|GET /leerlingen|(GET|POST) /leerlingen/toevoegen|(GET|POST) /leerling|(GET|POST) /plan/[^/]+|GET /runs(/[^/]+)?)\z'
 
@@ -21,7 +22,9 @@ function Initialize-WebContext {
         [Parameter(Mandatory)] [string]$ConfigPath,
         [Parameter(Mandatory)] [string]$DatabasePath,
         [Parameter(Mandatory)] [string]$OutputPath,
-        [int]$Port = 8090
+        [int]$Port = 8090,
+        # Extra namen of adressen waarmee de browser de server aanspreekt (Host-header), naast 127.0.0.1 en localhost.
+        [string[]]$HostName = @()
     )
 
     [hashtable]::Synchronized(@{
@@ -31,6 +34,9 @@ function Initialize-WebContext {
             Port         = $Port
             # Met de poort erbij: browsers delen cookies tussen alle poorten van 127.0.0.1.
             CookieName   = "leerlingenbeheer-$Port"
+            HostNames    = @($HostName | Where-Object { $_ } | ForEach-Object { $_.Trim().ToLowerInvariant() })
+            # Begin van het setupvenster: zonder gebruikers mag de eerste bezoeker tot 30 minuten hierna een beheerder maken.
+            StartedAt    = [datetime]::UtcNow
             Sessions     = [hashtable]::Synchronized(@{})
             Plans        = [hashtable]::Synchronized(@{})
         })
@@ -48,7 +54,46 @@ function Test-WebHost {
     [OutputType([bool])]
     param([Parameter(Mandatory)] [hashtable]$Context, [AllowNull()] [AllowEmptyString()] [string]$HostHeader)
 
-    $HostHeader -in "127.0.0.1:$($Context.Port)", "localhost:$($Context.Port)"
+    $allowed = @("127.0.0.1:$($Context.Port)", "localhost:$($Context.Port)")
+    # Een eigen naam ook zonder poort: achter een reverse proxy op 80 of 443.
+    foreach ($name in $Context.HostNames) { $allowed += $name, "${name}:$($Context.Port)" }
+    "$HostHeader".ToLowerInvariant() -in $allowed
+}
+
+function Get-WebSetupState {
+    <# .SYNOPSIS Kan de eerste beheerder via de website: Open, Expired (venster van 30 minuten voorbij) of Done (er zijn al gebruikers). #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)] [hashtable]$Context)
+
+    if (Get-WebUser -Database $Context.DatabasePath) { return 'Done' }
+    if ([datetime]::UtcNow -gt $Context.StartedAt + $script:SetupWindow) { return 'Expired' }
+    'Open'
+}
+
+function Complete-WebSetup {
+    <# .SYNOPSIS Maakt de eerste beheerder met een zelf gekozen wachtwoord en meldt die aan. Enkel zolang Get-WebSetupState 'Open' geeft. #>
+    [CmdletBinding()]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'De gebruiker bevestigt met het formulier.')]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)] [hashtable]$Context,
+        [AllowNull()] [hashtable]$Session,
+        [AllowNull()] [AllowEmptyString()] [string]$Username,
+        [AllowNull()] [AllowEmptyString()] [string]$DisplayName,
+        [Parameter(Mandatory)] [securestring]$Password,
+        [Parameter(Mandatory)] [securestring]$Repeat
+    )
+    # Vlak voor het maken nog eens nagaan; de server verwerkt één aanvraag tegelijk (-Threads 1), dus twee bezoekers kunnen niet allebei.
+    switch (Get-WebSetupState -Context $Context) {
+        'Done' { throw [InvalidOperationException]::new('Er is al een gebruiker. Meld aan op de loginpagina.') }
+        'Expired' { throw [InvalidOperationException]::new('Het setupvenster van 30 minuten is voorbij. Herstart de webinterface en probeer opnieuw.') }
+    }
+    $text = { param($Secret) [Net.NetworkCredential]::new('', $Secret).Password }
+    if ((& $text $Password) -cne (& $text $Repeat)) { throw 'De twee wachtwoorden zijn niet gelijk.' }
+    $user = New-WebUser -Database $Context.DatabasePath -Username "$Username" -DisplayName "$DisplayName" -Role Beheerder -Password $Password -Confirm:$false
+    Remove-WebSession -Context $Context -Session $Session
+    New-WebSession -Context $Context -User $user
 }
 
 function Test-WebToken {
@@ -141,7 +186,7 @@ function Get-WebReturnUrl {
     [OutputType([string])]
     param([AllowNull()] [AllowEmptyString()] [string]$Url)
     # Browsers lezen '//', '/\' en '/<tab>/' als een andere server.
-    if ($Url -match '\A/(?!/)[\x21-\x5B\x5D-\x7E]*\z' -and $Url -notmatch '\A/(login|uitloggen)\b') { $Url } else { '/' }
+    if ($Url -match '\A/(?!/)[\x21-\x5B\x5D-\x7E]*\z' -and $Url -notmatch '\A/(login|uitloggen|setup)\b') { $Url } else { '/' }
 }
 
 function ConvertTo-WebSecret {
@@ -744,6 +789,6 @@ function Get-WebOverview {
     }
 }
 
-Export-ModuleMember -Function Initialize-WebContext, Get-WebDecision, Test-WebHost, Test-WebToken, New-WebSession, Get-WebSession, Remove-WebSession, Get-WebCookie,
+Export-ModuleMember -Function Initialize-WebContext, Get-WebDecision, Test-WebHost, Get-WebSetupState, Complete-WebSetup, Test-WebToken, New-WebSession, Get-WebSession, Remove-WebSession, Get-WebCookie,
 Get-WebAccess, Get-WebReturnUrl, ConvertTo-WebSecret, Connect-WebSession, Set-WebOwnPassword, Invoke-WebUserAction, Get-WebPlan, Save-WebUpload, Add-WebPlan, Add-WebStudentPlan, Get-WebPlanProblem,
 Approve-WebPlan, Invoke-WebPlan, Get-WebCurrentRun, Get-WebOverview, Get-WebStudentList, Get-WebStudent, Get-WebStudentName, Get-WebConfig, Get-WebClass
