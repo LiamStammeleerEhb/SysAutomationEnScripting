@@ -204,6 +204,12 @@ Describe 'Webinterface: login en rollen' {
         ConvertTo-WebPasswordPage -Session (New-WebSession -Context $web -User $changed) | Should -Match 'tijdelijk'
     }
 
+    It 'schoolnaam uit de config; niets bij een ontbrekende config' {
+        Get-WebSchoolName -Context $web | Should -Be 'Test'
+        $missing = Initialize-WebContext -ConfigPath (Join-Path $dir 'bestaat-niet.psd1') -DatabasePath $db -OutputPath (Join-Path $dir 'out')
+        Get-WebSchoolName -Context $missing | Should -BeNullOrEmpty
+    }
+
     It 'medewerker ziet geen klaskeuze op de leerlingpagina' {
         $id = Add-WebPlan -Context $web -User $admin -Kind JaarOvergang -EffectiveDate '2027-09-01'
         Approve-WebPlan -Context $web -Id $id -User $admin | Should -BeTrue
@@ -292,6 +298,8 @@ Describe 'Webinterface: eerste beheerder via /setup' {
         $page | Should -Match 'action="/setup"'
         $page | Should -Match 'Nog 1 minuut beschikbaar'
         ConvertTo-WebSetupPage -Session $session -MinutesLeft 27 | Should -Match 'Nog 27 minuten'
+        ConvertTo-WebSetupPage -Session $session -SchoolName '<b>School</b>' | Should -Match '<p class="eyebrow">&lt;b&gt;School&lt;/b&gt;</p>'
+        ConvertTo-WebSetupPage -Session $session | Should -Not -Match 'eyebrow'
         $page | Should -Match "name=`"token`" value=`"$($session.Token)`""
         $page | Should -Not -Match '<img'
         $expired = ConvertTo-WebSetupPage -Session $session -Expired

@@ -660,6 +660,15 @@ function Get-WebConfig {
     $result
 }
 
+function Get-WebSchoolName {
+    <# .SYNOPSIS Naam van de school voor de aanmeldpagina's; niets bij een ontbrekende of kapotte config. #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)] [hashtable]$Context)
+    $config = (Get-WebConfig -Context $Context).Config
+    if ($config) { "$($config.SchoolName)" }
+}
+
 function Get-WebPending {
     <# .SYNOPSIS Wie nog op een klaskeuze wacht, met geldige doelen. #>
     [CmdletBinding()]
@@ -791,4 +800,4 @@ function Get-WebOverview {
 
 Export-ModuleMember -Function Initialize-WebContext, Get-WebDecision, Test-WebHost, Get-WebSetupState, Complete-WebSetup, Test-WebToken, New-WebSession, Get-WebSession, Remove-WebSession, Get-WebCookie,
 Get-WebAccess, Get-WebReturnUrl, ConvertTo-WebSecret, Connect-WebSession, Set-WebOwnPassword, Invoke-WebUserAction, Get-WebPlan, Save-WebUpload, Add-WebPlan, Add-WebStudentPlan, Get-WebPlanProblem,
-Approve-WebPlan, Invoke-WebPlan, Get-WebCurrentRun, Get-WebOverview, Get-WebStudentList, Get-WebStudent, Get-WebStudentName, Get-WebConfig, Get-WebClass
+Approve-WebPlan, Invoke-WebPlan, Get-WebCurrentRun, Get-WebOverview, Get-WebStudentList, Get-WebStudent, Get-WebStudentName, Get-WebSchoolName, Get-WebConfig, Get-WebClass

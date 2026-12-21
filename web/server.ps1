@@ -128,7 +128,7 @@ Start-PodeServer -Threads 1 -Browse:$Browse {
             $session = New-WebSession -Context $web
             Set-PodeHeader -Name 'Set-Cookie' -Value (Get-WebCookie -Context $web -Session $session)
         }
-        Write-PodeHtmlResponse -Value (ConvertTo-WebLoginPage -Session $session -ReturnUrl (Get-WebReturnUrl -Url "$($WebEvent.Query['terug'])") -NoUsers:($setup -ne 'Done'))
+        Write-PodeHtmlResponse -Value (ConvertTo-WebLoginPage -Session $session -ReturnUrl (Get-WebReturnUrl -Url "$($WebEvent.Query['terug'])") -NoUsers:($setup -ne 'Done') -SchoolName (Get-WebSchoolName -Context (Get-PodeState -Name 'web')))
     }
 
     # Eerste beheerder zonder terminal: enkel zolang er geen gebruikers zijn, en tot 30 minuten na de start (Get-WebSetupState).
@@ -145,7 +145,7 @@ Start-PodeServer -Threads 1 -Browse:$Browse {
             Set-PodeHeader -Name 'Set-Cookie' -Value (Get-WebCookie -Context $web -Session $session)
         }
         $minutes = [math]::Ceiling(($web.SetupUntil - [datetime]::UtcNow).TotalMinutes)
-        Write-PodeHtmlResponse -Value (ConvertTo-WebSetupPage -Session $session -Expired:($setup -eq 'Expired') -MinutesLeft $minutes)
+        Write-PodeHtmlResponse -Value (ConvertTo-WebSetupPage -Session $session -Expired:($setup -eq 'Expired') -MinutesLeft $minutes -SchoolName (Get-WebSchoolName -Context (Get-PodeState -Name 'web')))
     }
 
     Add-PodeRoute -Method Post -Path '/setup' -ScriptBlock {
@@ -164,7 +164,7 @@ Start-PodeServer -Threads 1 -Browse:$Browse {
                 return
             }
             $minutes = [math]::Ceiling(($web.SetupUntil - [datetime]::UtcNow).TotalMinutes)
-            Write-PodeHtmlResponse -StatusCode 400 -Value (ConvertTo-WebSetupPage -Session $WebEvent.WebSession -Expired:($setup -eq 'Expired') -MinutesLeft $minutes -Username $name -DisplayName $display -Exception $_.Exception)
+            Write-PodeHtmlResponse -StatusCode 400 -Value (ConvertTo-WebSetupPage -Session $WebEvent.WebSession -Expired:($setup -eq 'Expired') -MinutesLeft $minutes -Username $name -DisplayName $display -Exception $_.Exception -SchoolName (Get-WebSchoolName -Context (Get-PodeState -Name 'web')))
         }
     }
 
@@ -174,7 +174,7 @@ Start-PodeServer -Threads 1 -Browse:$Browse {
         $returnUrl = Get-WebReturnUrl -Url "$($WebEvent.Data['terug'])"
         $session = Connect-WebSession -Context $web -Session $WebEvent.WebSession -Username $name -Password (ConvertTo-WebSecret "$($WebEvent.Data['wachtwoord'])")
         if (-not $session) {
-            Write-PodeHtmlResponse -StatusCode 401 -Value (ConvertTo-WebLoginPage -Session $WebEvent.WebSession -ReturnUrl $returnUrl -Username $name -Failed)
+            Write-PodeHtmlResponse -StatusCode 401 -Value (ConvertTo-WebLoginPage -Session $WebEvent.WebSession -ReturnUrl $returnUrl -Username $name -Failed -SchoolName (Get-WebSchoolName -Context (Get-PodeState -Name 'web')))
             return
         }
         Set-PodeHeader -Name 'Set-Cookie' -Value (Get-WebCookie -Context $web -Session $session)
@@ -189,7 +189,7 @@ Start-PodeServer -Threads 1 -Browse:$Browse {
     }
 
     Add-PodeRoute -Method Get -Path '/wachtwoord' -ScriptBlock {
-        Write-PodeHtmlResponse -Value (ConvertTo-WebPasswordPage -Session $WebEvent.WebSession)
+        Write-PodeHtmlResponse -Value (ConvertTo-WebPasswordPage -Session $WebEvent.WebSession -SchoolName (Get-WebSchoolName -Context (Get-PodeState -Name 'web')))
     }
 
     Add-PodeRoute -Method Post -Path '/wachtwoord' -ScriptBlock {
@@ -201,7 +201,7 @@ Start-PodeServer -Threads 1 -Browse:$Browse {
             Set-PodeHeader -Name 'Set-Cookie' -Value (Get-WebCookie -Context $web -Session $session)
             Move-PodeResponseUrl -Url '/'
         }
-        catch { Write-PodeHtmlResponse -StatusCode 400 -Value (ConvertTo-WebPasswordPage -Session $WebEvent.WebSession -Exception $_.Exception) }
+        catch { Write-PodeHtmlResponse -StatusCode 400 -Value (ConvertTo-WebPasswordPage -Session $WebEvent.WebSession -Exception $_.Exception -SchoolName (Get-WebSchoolName -Context (Get-PodeState -Name 'web'))) }
     }
 
     Add-PodeRoute -Method Get -Path '/gebruikers' -ScriptBlock {

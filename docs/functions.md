@@ -292,6 +292,7 @@ Een plan staat enkel in het geheugen van de server: `Open` → `Running` → `Do
 | `Initialize-WebContext` | gedeelde toestand: paden, sessies, plannen (alles in het geheugen) |
 | `Test-WebHost`, `Test-WebToken` | Host-header = `127.0.0.1`/`localhost` met de juiste poort, of een naam uit `-HostName`; token van de sessie op elke POST |
 | `Get-WebSetupState`, `Complete-WebSetup` | `Open` (geen gebruikers, < 30 min na start), `Expired` of `Done`; eerste beheerder maken met eigen wachtwoord en meteen aanmelden (nieuwe sessie) |
+| `Get-WebSchoolName` | schoolnaam boven de aanmeldkaart; niets bij een ontbrekende of kapotte config |
 | `New-WebSession`, `Get-WebSession`, `Remove-WebSession`, `Get-WebCookie` | sessie met willekeurig ID en token, 30 minuten zonder activiteit; leest de gebruiker bij elke aanvraag opnieuw; vervalt bij deactiveren of een nieuw wachtwoord (`SessionVersion`) |
 | `Get-WebAccess` | `Allow`, `Login`, `Password` of `Forbidden` voor een methode en pad |
 | `Connect-WebSession`, `Set-WebOwnPassword` | aanmelden en eigen wachtwoord wijzigen; geven een nieuwe sessie |

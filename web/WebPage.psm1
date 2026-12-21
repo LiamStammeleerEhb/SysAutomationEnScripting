@@ -50,7 +50,7 @@ function ConvertTo-WebLayout {
     <# .SYNOPSIS Volledige pagina rond een HTML-fragment. #>
     [OutputType([string])]
     # -Narrow: smalle kaart in het midden, voor aanmelden, setup en wachtwoord. -Lead: korte uitleg onder de titel.
-    param([string]$Title, [string]$Active, [object[]]$Body, [int]$Refresh, [AllowNull()] [hashtable]$Session, [switch]$Narrow, [string]$Lead)
+    param([string]$Title, [string]$Active, [object[]]$Body, [int]$Refresh, [AllowNull()] [hashtable]$Session, [switch]$Narrow, [string]$Lead, [string]$SchoolName)
 
     # Het menu toont enkel wat mag; de server controleert zelf (Get-WebAccess).
     $user = if ($Session) { $Session.User }
@@ -75,6 +75,7 @@ function ConvertTo-WebLayout {
         "<title>$(ConvertTo-WebText $Title) - Leerlingenbeheer</title><link rel=`"stylesheet`" href=`"/style.css`"></head><body>"
         "<header><div><strong>Leerlingenbeheer</strong>$nav$account</div></header>"
         if ($Narrow) { '<main class="narrow"><div class="panel">' } else { '<main>' }
+        if ($Narrow -and $SchoolName) { "<p class=`"eyebrow`">$(ConvertTo-WebText $SchoolName)</p>" }
         "<h1>$(ConvertTo-WebText $Title)</h1>"
         if ($Lead) { "<p class=`"lead`">$(ConvertTo-WebText $Lead)</p>" }
         $Body
@@ -633,10 +634,10 @@ function ConvertTo-WebLoginPage {
     <# .SYNOPSIS Aanmelden, of uitleg als er nog geen gebruikers zijn. #>
     [CmdletBinding()]
     [OutputType([string])]
-    param([Parameter(Mandatory)] [hashtable]$Session, [string]$ReturnUrl = '/', [string]$Username, [switch]$NoUsers, [switch]$Failed)
+    param([Parameter(Mandatory)] [hashtable]$Session, [string]$ReturnUrl = '/', [string]$Username, [switch]$NoUsers, [switch]$Failed, [string]$SchoolName)
 
     $lead = if ($NoUsers) { 'Er zijn nog geen gebruikers.' } else { 'Meld je aan met je account voor Leerlingenbeheer.' }
-    ConvertTo-WebLayout -Narrow -Title 'Aanmelden' -Active '/login' -Lead $lead -Body @(
+    ConvertTo-WebLayout -Narrow -Title 'Aanmelden' -Active '/login' -Lead $lead -SchoolName $SchoolName -Body @(
         if ($NoUsers) { "<div class=`"notice`">$(-join (ConvertTo-WebSetupHelp))</div>" }
         if ($Failed) { '<div class="error" role="alert"><strong class="bad">Aanmelden mislukt.</strong> De gebruikersnaam of het wachtwoord klopt niet, of het account is niet actief of tijdelijk geblokkeerd. Na 5 mislukte pogingen duurt een blokkering 15 minuten.</div>' }
         if (-not $NoUsers) {
@@ -662,10 +663,10 @@ function ConvertTo-WebSetupPage {
     [CmdletBinding()]
     [OutputType([string])]
     # -MinutesLeft: resterende minuten van het setupvenster; relatief, dus juist in elke tijdzone (ook in Docker).
-    param([Parameter(Mandatory)] [hashtable]$Session, [switch]$Expired, [int]$MinutesLeft, [string]$Username, [string]$DisplayName, [Exception]$Exception)
+    param([Parameter(Mandatory)] [hashtable]$Session, [switch]$Expired, [int]$MinutesLeft, [string]$Username, [string]$DisplayName, [Exception]$Exception, [string]$SchoolName)
 
     $lead = if ($Expired) { 'Er zijn nog geen gebruikers.' } else { 'Er zijn nog geen gebruikers. Wie dit formulier als eerste invult, wordt beheerder.' }
-    ConvertTo-WebLayout -Narrow -Title 'Eerste beheerder' -Active '/setup' -Lead $lead -Body @(
+    ConvertTo-WebLayout -Narrow -Title 'Eerste beheerder' -Active '/setup' -Lead $lead -SchoolName $SchoolName -Body @(
         if ($Expired) { "<div class=`"notice`">$(-join (ConvertTo-WebSetupHelp))</div>" }
         else {
             if ($MinutesLeft -gt 0) { "<p class=`"timer`">Nog $MinutesLeft $(if ($MinutesLeft -eq 1) { 'minuut' } else { 'minuten' }) beschikbaar. Daarna herstart je de webinterface.</p>" }
@@ -686,9 +687,9 @@ function ConvertTo-WebPasswordPage {
     <# .SYNOPSIS Eigen wachtwoord wijzigen; verplicht na een tijdelijk wachtwoord. #>
     [CmdletBinding()]
     [OutputType([string])]
-    param([Parameter(Mandatory)] [hashtable]$Session, [Exception]$Exception)
+    param([Parameter(Mandatory)] [hashtable]$Session, [Exception]$Exception, [string]$SchoolName)
 
-    ConvertTo-WebLayout -Narrow -Session $Session -Title 'Wachtwoord wijzigen' -Active '/wachtwoord' -Lead 'Op andere toestellen en browsers word je daarna afgemeld.' -Body @(
+    ConvertTo-WebLayout -Narrow -Session $Session -SchoolName $SchoolName -Title 'Wachtwoord wijzigen' -Active '/wachtwoord' -Lead 'Op andere toestellen en browsers word je daarna afgemeld.' -Body @(
         if ($Session.User.MustChangePassword) { '<p class="notice">Je wachtwoord is tijdelijk. Kies eerst een eigen wachtwoord.</p>' }
         ConvertTo-WebErrorBox $Exception -Title 'Wachtwoord niet gewijzigd.'
         "<form method=`"post`" action=`"/wachtwoord`">$(ConvertTo-WebTokenField $Session.Token)"
