@@ -225,4 +225,4 @@ docs/                   functions.md, decisions.md, smartschool-api.md
 - Lege klas-OU's van vorig jaar worden niet opgeruimd. Een rollback verwijdert ook geen klassen die de jaarovergang aangemaakt heeft.
 - Smartschool-klassen worden niet aangemaakt: die komen uit WISA.
 - Graph: geen licentietoewijzing, geen Teams per klas; `department` van uitgeschreven accounts blijft de laatste klas.
-- Nog niet getest tegen een echte AD, de echte Smartschool-API of een M365-tenant. Aannames staan in `docs/smartschool-api.md`.
+- De AD-provider is getest op een lab-domein; het volledige script en de webinterface nog niet met AD aan. Nog niet getest tegen de echte Smartschool-API of een M365-tenant. Aannames staan in `docs/smartschool-api.md`.
