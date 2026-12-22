@@ -118,7 +118,7 @@ a.item { text-decoration:none }
 /* Formulier van een extensie. */
 fieldset { margin:20px 0 8px; padding:12px 16px 16px; border:1px solid var(--line); border-radius:8px }
 legend { padding:0 6px; font-weight:600 }
-.fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px 16px; margin-top:8px }
+.fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:16px; margin-top:8px }
 .fields label { margin:0 0 4px; font-size:14px }
 .fields input[type=text] { max-width:none; margin-top:0 }
 /* Smal scherm: elke rij van een tabel met actiemenu wordt een blok, met het menu rechtsboven. */
@@ -131,3 +131,5 @@ legend { padding:0 6px; font-weight:600 }
   .menus td:first-child { font-weight:600 }
   .menus td:has(> .row-menu) { position:absolute; top:6px; right:0 }
 }
+.fields p { font-size:14px }
+.fields select { width:100%; margin-top:0 }

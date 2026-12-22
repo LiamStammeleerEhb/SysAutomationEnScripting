@@ -7,12 +7,19 @@ BeforeDiscovery {
                 Initialize-AccountProvider -Config @{ Providers = @{ CsvExport = @{ Enabled = $true; Path = "$Folder/lijst.csv" } } }
             }
         }
+        @{ Name = 'RestApi'; New = { param($Folder)
+                $null = $Folder
+                Connect-FakeMemberApi (New-MemberStore -PageSize 1) | Out-Null
+                Initialize-AccountProvider -Config @{ Providers = @{ RestApi = @{ Enabled = $true; Url = 'https://leden.test'; Secret = 'proef'; ListPath = '/members'; ListField = 'data'; NextField = 'next'; CreatePath = '/members'; UpdatePath = '/members/{id}' } } }
+            }
+        }
     )
 }
 
 BeforeAll {
     Import-Module "$PSScriptRoot/../../src/Leerlingenbeheer/Leerlingenbeheer.psd1" -Force
     . "$PSScriptRoot/Fakes/New-FakeProvider.ps1"
+    . "$PSScriptRoot/Fakes/Connect-FakeMemberApi.ps1"
 
     function Invoke-Operation($Operation, $Arguments = @()) {
         $result = Invoke-ProviderOperation -Provider $provider -Operation $Operation -ArgumentList $Arguments

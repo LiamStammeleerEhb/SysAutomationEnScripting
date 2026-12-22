@@ -16,6 +16,7 @@ Voorstel: `docs/voorstel.md` (enkel lezen als scope-vraag; niet standaard laden)
 - `config/*.example.psd1` = template; echte config niet committen.
 - `tests/Unit` (fake providers, draait in CI) · `tests/Integration`: tests tegen de mock-container (`SmartschoolMock`, `SmartschoolProvider`, `SyncSmartschool`), AD- en ketentests (`ChainADSmartschool`) enkel op lab-VM, nooit in CI.
 - `web/` webinterface (Pode): `server.ps1` enkel transport, `WebLogic.psm1` logica, `WebPage.psm1` HTML. Geen synchronisatielogica hier.
+- `mock/rest/` test-API voor de extensie REST API (`docker compose up -d rest-mock`, poort 8081).
 - `mock/smartschool/` lokale testapp (mock) van de Smartschool-webservice, met SQLite en webpagina. API + mapping: `docs/smartschool-api.md` (bovenste tabel volstaat meestal).
 
 ## Conventies

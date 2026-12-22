@@ -855,7 +855,7 @@ function ConvertTo-WebExtensionField {
             "<fieldset><legend>$label</legend>$help<div class=`"fields`">"
             foreach ($f in $Field.Fields) {
                 $current = if ($Value -and "$($Value[$f.Name])") { $Value[$f.Name] } else { $f.Default }
-                "<div><label for=`"${id}:$($f.Name)`">$(ConvertTo-WebText $f.Default)</label><input type=`"text`" id=`"${id}:$($f.Name)`" name=`"${id}:$($f.Name)`" value=`"$(ConvertTo-WebText $current)`" maxlength=`"100`"></div>"
+                "<div><label for=`"${id}:$($f.Name)`">$(ConvertTo-WebText $(if ($f['Label']) { $f.Label } else { $f.Default }))</label><input type=`"text`" id=`"${id}:$($f.Name)`" name=`"${id}:$($f.Name)`" value=`"$(ConvertTo-WebText $current)`" maxlength=`"100`"></div>"
             }
             '</div></fieldset>'
         }
@@ -894,9 +894,23 @@ function ConvertTo-WebExtensionPage {
                 "$tokenField<input type=`"hidden`" name=`"soort`" value=`"$(ConvertTo-WebText $Type.Type)`">"
                 "<label for=`"naam`">Naam</label><input type=`"text`" id=`"naam`" name=`"naam`" value=`"$(ConvertTo-WebText $Name)`" required maxlength=`"40`" autocomplete=`"off`"><p class=`"muted`">Bijvoorbeeld Refter. Ligt daarna vast: accounts en historiek staan op deze naam.</p>"
             }
-            foreach ($field in $Type.Settings) { ConvertTo-WebExtensionField -Field $field -Value $values[$field.Name] }
-            if ($Extension) { '<p class="muted">Een bestaand bestand wordt mee omgezet naar de nieuwe naam, het scheidingsteken en de kolommen.</p><div><button name="actie" value="bewaren">Opslaan</button></div>' }
-            else { '<p class="muted">De extensie begint uitgeschakeld. Zet ze aan in de lijst als alles klopt.</p><div><button name="actie" value="toevoegen">Toevoegen</button></div>' }
+            # Opeenvolgende velden met dezelfde Group staan samen in een kader.
+            $group = ''
+            foreach ($field in $Type.Settings | Where-Object Kind -NE 'Secret') {
+                if ($field.Group -ne $group) {
+                    if ($group) { '</div></fieldset>' }
+                    $group = $field.Group
+                    if ($group) { "<fieldset><legend>$(ConvertTo-WebText $group)</legend><div class=`"fields`">" }
+                }
+                $html = ConvertTo-WebExtensionField -Field $field -Value $values[$field.Name]
+                if ($group) { "<div>$html</div>" } else { $html }
+            }
+            if ($group) { '</div></fieldset>' }
+            if ($Extension) {
+                if ($Extension.File) { '<p class="muted">Een bestaand bestand wordt mee omgezet naar de nieuwe naam, het scheidingsteken en de kolommen.</p>' }
+                '<div><button name="actie" value="bewaren">Opslaan</button></div>'
+            }
+            else { "<p class=`"muted`">$(if ($Type.Settings | Where-Object Kind -EQ 'Secret') { 'In de volgende stap vul je het geheim in. ' })De extensie begint uitgeschakeld: test ze en zet ze aan in de lijst.</p><div><button name=`"actie`" value=`"toevoegen`">Toevoegen</button></div>" }
             '</form>'
         }
         else {
@@ -912,7 +926,7 @@ function ConvertTo-WebExtensionPage {
             $state = if ($s.IsSet) { "<span class=`"ok`">Ingesteld</span> op $(ConvertTo-WebTime $s.UpdatedAt) door $(ConvertTo-WebText $s.UpdatedBy)." }
             elseif ($s.Fallback) { "Komt nu uit $(ConvertTo-WebText $s.Fallback). Wat je hier invult, gaat voor." }
             else { '<span class="bad">Nog niet ingesteld.</span>' }
-            "<h2>$(ConvertTo-WebText $s.Label)</h2><div class=`"card`"><p>$state</p>"
+            "<h2 id=`"geheim`">$(ConvertTo-WebText $s.Label)</h2><div class=`"card`"><p>$state</p>"
             if ($Secure) {
                 $verb = if ($s.IsSet) { 'Vervangen' } else { 'Instellen' }
                 "<form method=`"post`" action=`"/extensies`">$hidden<input type=`"hidden`" name=`"sleutel`" value=`"$key`"><label for=`"geheim-$key`">Nieuwe waarde</label>" +

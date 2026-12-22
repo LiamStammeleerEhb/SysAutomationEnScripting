@@ -36,5 +36,22 @@ services:
     environment:
       SMARTSCHOOL_ACCESSCODE: ${SMARTSCHOOL_ACCESSCODE}
 
+  # Verzonnen programma met een JSON-API, om de extensie REST API te proberen. Adres voor de website en in de browser:
+  # http://127.0.0.1:8081. Het script bereikt haar enkel met host-netwerk (zie README).
+  rest-mock:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "127.0.0.1:8081:8081"
+    volumes:
+      - ./mock/rest:/mock/rest:ro
+      - rest-data:/mock/data
+    environment:
+      REST_MOCK_KEY: ${REST_MOCK_KEY:-mock-sleutel}
+    entrypoint: ["pwsh", "-NoLogo", "-NonInteractive", "-File", "/mock/rest/server.ps1", "-Address", "*", "-DataPath", "/mock/data/leden.json"]
+    profiles: ["tools"]
+
 volumes:
+  rest-data:
   smartschool-data:

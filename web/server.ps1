@@ -265,7 +265,11 @@ Start-PodeServer -Threads 1 -Browse:$Browse {
         try {
             $message = Invoke-WebExtensionAction -Context $web -User $WebEvent.WebSession.User -Form $form -Secret (ConvertTo-WebSecret "$($WebEvent.Data['geheim'])") -Secure $secure
             if ($message) { Write-PodeHtmlResponse -Value (ConvertTo-WebExtensionListPage -Session $WebEvent.WebSession -Page (Get-WebExtensionPage -Context $web) -Message $message) }
-            else { Move-PodeResponseUrl -Url $(if ($form['actie'] -like 'geheim*') { "/extensies/bewerken?naam=$([uri]::EscapeDataString($form['naam']))" } else { '/extensies' }) }
+            else {
+                # Een nieuwe extensie met een geheim: meteen naar de plaats waar je het invult.
+                $toDetail = $form['actie'] -like 'geheim*' -or ($form['actie'] -eq 'toevoegen' -and @((Get-WebExtensionPage -Context $web).Extensions | Where-Object Name -EQ $form['naam'].Trim() | ForEach-Object { $_.Secrets }).Count)
+                Move-PodeResponseUrl -Url $(if ($toDetail) { "/extensies/bewerken?naam=$([uri]::EscapeDataString($form['naam'].Trim()))#geheim" } else { '/extensies' })
+            }
         }
         catch {
             $exception = $_.Exception

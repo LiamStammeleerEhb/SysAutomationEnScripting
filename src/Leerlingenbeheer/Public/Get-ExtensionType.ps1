@@ -32,7 +32,7 @@ function Get-ExtensionType {
                         if ($kind -eq 'File' -and "$($s['Extension'])" -notmatch '^\.[A-Za-z0-9]+$') { throw "'$($s.Name)' heeft geen geldige Extension." }
                         @{
                             Name = $s.Name; Label = $(if ($s['Label']) { $s.Label } else { $s.Name }); Kind = $kind; Required = [bool]$s['Required']
-                            Default = $s['Default']; Help = "$($s['Help'])"; Options = @($s['Options']); Fields = @($s['Fields']); Extension = $s['Extension']
+                            Group = "$($s['Group'])"; Default = $s['Default']; Help = "$($s['Help'])"; Options = @($s['Options']); Fields = @($s['Fields']); Extension = $s['Extension']
                         }
                     })
                 $result.Described = $true

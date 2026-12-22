@@ -457,7 +457,7 @@ PrivateData = @{ Leerlingenbeheer = @{
 | `Map` | groep tekstvelden, bewaard als hashtable | `Fields = @(@{ Name; Default })` |
 | `Secret` | geheim; komt als `SecureString` in de settings | |
 
-Elk veld kan ook `Label`, `Required`, `Default` en `Help` hebben.
+Elk veld kan ook `Label`, `Required`, `Default`, `Help` en `Group` hebben (opeenvolgende velden met dezelfde `Group` staan samen in een kader). `Fields` kent ook `Label`.
 
 Een provider draait met de rechten van wie de sync start: plaats enkel code die je vertrouwt.
 
@@ -471,6 +471,26 @@ Eén CSV met alle leerlingen, UTF-8 met BOM, gesorteerd per klas en naam.
 | `Columns` | Nederlandse namen | veld → kolomnaam, voor `InternalNumber`, `Username`, `LastName`, `FirstName`, `ClassCode`, `Status` |
 
 `NewAccount` = rij toevoegen of vervangen (`Actief`); `MoveClass` = klas aanpassen; `DisableAccount` = `Inactief`; `GetState` = bestand lezen. Schrijft via `<Path>.tmp` en vervangt dan. Ontbreken er kolommen of is het geen UTF-8, dan mislukt de operatie en blijft het bestand ongewijzigd.
+
+### New-RestApiProvider
+Koppelt met een programma dat een JSON-API heeft, volledig via instellingen (`providers/RestApi`). Zonder wachtwoorden en zonder ingangsdatum.
+
+| Sleutel | Standaard | Betekenis |
+|---|---|---|
+| `Url` | — (verplicht) | adres zonder `?`; enkel HTTPS, behalve localhost |
+| `Auth`, `AuthName`, `Secret` | `Bearer` | `Bearer`, `Header` (naam in `AuthName`, standaard `X-Api-Key`) of `Basic` (`AuthName` = gebruikersnaam) |
+| `ListPath`, `ListField` | `/users`, leeg | GET van alle leerlingen; veld met de lijst (leeg = het antwoord zelf) |
+| `NextField` of `PageParameter` | leeg | adres van de volgende pagina in het antwoord, of paginanummer tot een lege pagina. Een `Link`-header (`rel="next"`) wordt vanzelf gevolgd |
+| `CreateMethod`, `CreatePath` | `POST`, `/users` | aanmaken; `{internnummer}` mag in het pad |
+| `UpdateMethod`, `UpdatePath` | `PATCH`, `/users/{id}` | klas wijzigen, uitschakelen, heractiveren. `PUT` stuurt het hele record mee, ook velden die wij niet beheren |
+| `DisablePath` | leeg | aparte POST om uit te schakelen, bv. `/users/{id}/deactivate` |
+| `Fields` | `id`, `external_id`, `username`, `first_name`, `last_name`, `class`, `active` | veldnamen; punt = niveau dieper; `-` = niet gekend (enkel `Username`, `FirstName`, `LastName`) |
+| `ActiveValue`, `InactiveValue` | `true`, `false` | statuswaarden; `true`/`false` als boolean, de rest als tekst |
+
+- Koppeling op het internnummer. De lijst wordt één keer per uitvoering gelezen; bestaat het nummer al, dan wordt het account bijgewerkt in plaats van aangemaakt. Accounts zonder internnummer (bv. leerkrachten) blijven ongemoeid.
+- Liever stoppen dan dubbel aanmaken: fout bij een onvolledige lijst (`total` groter dan gelezen), pagina's in een lus, een ontbrekend veld voor het internnummer of een dubbel nummer. Een nieuw account wordt nagekeken in het antwoord, of anders in de lijst.
+- 429 (te veel aanvragen) wordt tot 3 keer herhaald, met `Retry-After`. Redirects worden niet gevolgd. Het geheim wordt uit foutmeldingen gehaald.
+- Niet mogelijk: OAuth-aanmelding, meerdere aanroepen per leerling, een klas als intern nummer van het programma, verwijderen (`DELETE`). Daarvoor: een eigen module.
 
 ## AD (Providers/AD)
 

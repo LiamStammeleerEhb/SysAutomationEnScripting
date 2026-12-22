@@ -136,7 +136,24 @@ Na 5 foute pogingen is een account 15 minuten geblokkeerd (een beheerder kan ont
 **Extensies** (in het menu onder je naam, enkel Beheerder): de platformen waar leerlingen naartoe gaan. Voeg een extensie toe (bv. een CSV-export voor de refter), wijzig ze, zet ze aan of uit, test ze (leest enkel) en download het bestand. Een nieuwe extensie begint uitgeschakeld. AD, Smartschool en Graph stel je in `school.psd1` in; de accesscode van Smartschool kun je ook hier invullen. Wat hier staat, gaat voor op `school.psd1` en geldt ook voor het script.
 - Geheimen staan versleuteld in de database en worden nooit getoond. De sleutel staat in `config/school.key`: **neem dat bestand mee in je back-up, apart van de database**, en geef enkel het serveraccount toegang. Is het weg, vul dan de geheimen opnieuw in.
 - Invullen kan enkel op de server zelf (`127.0.0.1`) of via een reverse proxy met HTTPS die `X-Forwarded-Proto: https` meestuurt.
+- Twee soorten: **CSV-export** (een bestand dat je zelf in het programma oplaadt) en **REST API** (rechtstreekse koppeling, zie hieronder).
 - Een nieuwe *soort* extensie plaats je op de server in `providers/`; opladen via de website kan bewust niet. Zelf maken: [`docs/functions.md`](docs/functions.md), "Extra providers".
+
+**Een programma koppelen via zijn API:** kies **REST API** bij *Extensie toevoegen* en vul in wat in de API-documentatie van het programma staat: adres, manier van aanmelden, paden en veldnamen. Vul daarna het token in, kies **Testen** en dan **Aanzetten**; de volgende import maakt de accounts. Het programma moet het internnummer kunnen bewaren. Betekenis van elk veld: [`docs/functions.md`](docs/functions.md), "New-RestApiProvider".
+
+Proberen kan met de test-API (een verzonnen ledenprogramma):
+```bash
+docker compose up -d rest-mock
+```
+| Veld | Waarde |
+|---|---|
+| Adres van de API | `http://127.0.0.1:8081` |
+| Pad (GET), Aanmaken: pad | `/members` |
+| Veld met de lijst · volgende pagina | `data` · `next` |
+| Wijzigen: pad | `/members/{id}` |
+| Token (Bearer) | `mock-sleutel` |
+
+De rest blijft zoals ingevuld. Op http://127.0.0.1:8081 zie je de leden en de aanvragen. Alles wissen: `curl -X POST http://127.0.0.1:8081/_mock/reset`. Het script bereikt de test-API enkel met host-netwerk: `docker compose run --rm --entrypoint pwsh web -File ./scripts/Sync-Students.ps1 ...`.
 
 **Leerlingen:** zoeken op naam, nummer of gebruikersnaam, filteren op klas en status. Per leerling: toestand per platform, of die afwijkt van de gewenste toestand, de laatste fout en de geschiedenis. Van daaruit kan je:
 - de klas wijzigen, uitschrijven of een leerling toevoegen (een uitgeschreven leerling wordt geheractiveerd);
@@ -232,6 +249,7 @@ scripts/                Install-Leerlingenbeheer.ps1, Sync-Students.ps1 (entry),
 .github/workflows/      ci.yml (unit + integratie tegen mock)
 config/                 *.example.psd1 (template)
 mock/smartschool/       testapp: Smartschool-webservice nagebootst, met database en webpagina
+mock/rest/              test-API: verzonnen ledenprogramma voor de extensie REST API
 web/                    webinterface: server.ps1 (Pode), WebLogic.psm1, WebPage.psm1
 tests/Unit, tests/Integration
 docs/                   functions.md, decisions.md, smartschool-api.md
@@ -250,6 +268,7 @@ docs/                   functions.md, decisions.md, smartschool-api.md
 - Naam- of geboortedatumwijzigingen worden in de state bijgewerkt, maar niet naar de providers gestuurd. De gebruikersnaam blijft bewust gelijk.
 - Bij doorschuiven via de klasmapping wordt de groep (`GroupCode`) leeg; een volgende import vult ze aan.
 - CSV-export: 'geslaagd' betekent dat het bestand klopt, niet dat het platform bijgewerkt is. Het bestand wordt per leerling herschreven (ongeveer 20 s voor 1000 nieuwe leerlingen). Is het verwijderd, dan mislukken klaswissels en uitschrijvingen tot je een kopie terugzet.
+- REST API: geen OAuth-aanmelding, geen API's met meerdere stappen per leerling, geen wachtwoorden. Nog niet tegen een echt programma getest.
 - Lege klas-OU's van vorig jaar worden niet opgeruimd. Een rollback verwijdert ook geen klassen die de jaarovergang aangemaakt heeft.
 - Smartschool-klassen worden niet aangemaakt: die komen uit WISA.
 - Graph: geen licentietoewijzing, geen Teams per klas; `department` van uitgeschreven accounts blijft de laatste klas.
