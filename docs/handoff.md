@@ -44,6 +44,12 @@ Invoke-JaarOvergang -Database $db -Provider $providers -Config $config -Effectiv
    5. Rollback: rollback-bestand importeren en `Undo-Promotion`.
 3. Fouten oplossen, elk met een test. Mocks moeten teruggeven wat echte AD teruggeeft.
 4. Daarna, elk met eerst een voorstel: bestaande accounts koppelen in plaats van aanmaken (een platform met accounts die niet in de state staan krijgt nu `Create`; Smartschool kan zo gebruikersnaam en wachtwoord overschrijven), provider beschrijft zijn instellingen, optionele operaties (gegevens wijzigen, wachtwoord resetten), MCP-server. WISA wordt een bron met een eigen contract, geen provider.
+5. **Gepland: pagina Extensies** (nog geen ok om te bouwen; enkel Beheerder, in het menu onder de naam). Extensies = providers uit `providers/`, zoals Bibliotheek (CsvExport).
+   - Provider beschrijft zijn instellingen in zijn manifest (`PrivateData`: naam, label, soort veld, verplicht, standaard, uitleg). De website maakt daaruit het formulier, dus een nieuwe extensie vraagt geen webcode.
+   - Instellingen in de state-database (migratie 004), samengevoegd met `school.psd1`. Script en website gebruiken dezelfde functie. Eerste keer: bestaande blokken overnemen. AD, Smartschool en Graph blijven in `school.psd1`, enkel te bekijken.
+   - Acties: toevoegen, wijzigen, aan/uit, testen (`GetState`, wijzigt niets), CSV downloaden. Naam ligt vast na toevoegen (accounts en audit staan erop); verwijderen enkel zonder accounts of historiek, anders uitzetten.
+   - Veilig: geen code opladen via de website, geen secrets in formulier of database, bestandspad enkel binnen `out/`. Wijziging maakt open plannen ongeldig (nu telt enkel de hash van `school.psd1`) en komt met naam in een logboek.
+   - Zelfde basis (instellingen in de database) is nodig voor klassen en overgangen bewerken.
 
 Bewust niet in v1.1: config aanpassen, rollback via een knop, toegang vanaf andere computers, jaarovergang via een volledige lijst.
 Na de deadline: test op de echte Smartschool (begin met enkel lezen), aannames uit `docs/smartschool-api.md` afvinken.
@@ -66,7 +72,8 @@ Na de deadline: test op de echte Smartschool (begin met enkel lezen), aannames u
 - Scriptblocks van providers nooit met `GetNewClosure()` (verliest module-scope).
 - SOAP-parameters: `[ordered]@{}` meegeven; type in signatures is `[IDictionary]` (Pester).
 - Tests altijd met `-NonInteractive`.
-- Integratietests wissen de testapp. Demo-gegevens sparen: apart project, `SMARTSCHOOL_MOCK_PORT=18080 docker compose -p lbtest ...`.
+- Website in Docker zonder accesscode gestart: import faalt met "geen AccessCode". Starten met `docker compose run -d --name eindwerk-web -e SMARTSCHOOL_ACCESSCODE=mock-accesscode web`.
+- Integratietests wissen de testapp. Een nieuwe import herstelt dat niet (de sync vergelijkt met de database, niet met het platform). Demo-gegevens sparen: apart project, `SMARTSCHOOL_MOCK_PORT=18080 docker compose -p lbtest ...`.
 - `.env` is geblokkeerd voor Claude. Mock moet met accesscode starten, anders falen álle integratietests met "AccessCode ... empty string":
   `SMARTSCHOOL_ACCESSCODE=mock-accesscode docker compose up -d --force-recreate --wait smartschool-mock`
   en testcontainer met `-e SMARTSCHOOL_ACCESSCODE=mock-accesscode -e SMARTSCHOOL_URL=http://smartschool-mock:8080/Webservices/V3`.
