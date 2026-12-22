@@ -191,7 +191,11 @@ Describe 'Webinterface: login en rollen' {
         $staffSession = New-WebSession -Context $web -User $staff
         $overview = Get-WebOverview -Context $web
         $page = ConvertTo-WebOverviewPage -Session $adminSession -Overview $overview
-        $page | Should -Match 'href="/gebruikers"'
+        $page | Should -Match '(?s)class="account-menu">.*href="/gebruikers">Gebruikers</a>.*href="/wachtwoord"'
+        [regex]::Match($page, '(?s)<nav.*?</nav>').Value | Should -Not -Match '/gebruikers'
+        ConvertTo-WebUserPage -Session $adminSession | Should -Match '(?s)<details class="account current">.*href="/gebruikers" aria-current="page"'
+        $temporary = New-WebUser -Database $db -Username tijdelijk -Role Beheerder
+        ConvertTo-WebPasswordPage -Session (New-WebSession -Context $web -User $temporary) | Should -Not -Match 'href="/gebruikers"'
         $page | Should -Match '<summary aria-label="Account van &lt;b&gt;Beheer&lt;/b&gt;">&lt;b&gt;Beheer&lt;/b&gt;</summary>'
         $page | Should -Match '<strong>&lt;b&gt;Beheer&lt;/b&gt;</strong><span class="muted">Beheerder</span>'
         $page | Should -Match 'href="/leerlingen" data-label="Leerlingen">'

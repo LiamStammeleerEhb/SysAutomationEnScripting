@@ -61,7 +61,6 @@ function ConvertTo-WebLayout {
             , @('/', 'Overzicht'); , @('/leerlingen', 'Leerlingen')
             if ($user.Role -eq 'Beheerder') { , @('/import', 'Import'); , @('/jaarovergang', 'Jaarovergang') }
             , @('/runs', 'Runs')
-            if ($user.Role -eq 'Beheerder') { , @('/gebruikers', 'Gebruikers') }
         }
     )
     # data-label: de vette tekst neemt al plaats in (style.css), zodat het menu niet verspringt bij het actieve item.
@@ -70,9 +69,13 @@ function ConvertTo-WebLayout {
     # Accountmenu zonder JavaScript: <details> klapt open en dicht.
     $account = if ($user) {
         $name = ConvertTo-WebText $user.DisplayName
-        "<details class=`"account`"><summary aria-label=`"Account van $name`">$name</summary><div class=`"account-menu`">" +
+        # Beheer van de website zelf staat hier, niet in het hoofdmenu.
+        $admin = if ($user.Role -eq 'Beheerder' -and -not $user.MustChangePassword) {
+            "<a href=`"/gebruikers`"$(if ($Active -eq '/gebruikers') { ' aria-current="page"' })>Gebruikers</a><hr>"
+        }
+        "<details class=`"account$(if ($Active -in '/gebruikers', '/wachtwoord') { ' current' })`"><summary aria-label=`"Account van $name`">$name</summary><div class=`"account-menu`">" +
         "<p><strong>$name</strong><span class=`"muted`">$(ConvertTo-WebText $user.Role)</span></p>" +
-        "<a href=`"/wachtwoord`">Wachtwoord wijzigen</a>" +
+        "$admin<a href=`"/wachtwoord`"$(if ($Active -eq '/wachtwoord') { ' aria-current="page"' })>Wachtwoord wijzigen</a>" +
         "<form method=`"post`" action=`"/uitloggen`">$(ConvertTo-WebTokenField $Session.Token)<input type=`"submit`" value=`"Afmelden`"></form></div></details>"
     }
     @(
