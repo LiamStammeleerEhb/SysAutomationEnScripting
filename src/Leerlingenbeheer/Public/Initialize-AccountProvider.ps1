@@ -26,21 +26,7 @@ function Initialize-AccountProvider {
         }
 
         $type = if ($settings['Type']) { $settings['Type'] } else { $name }
-        if ($type -notmatch '^[A-Za-z][A-Za-z0-9]*$') { throw "Provider '$name': ongeldig type '$type'." }
-        $factoryName = "New-${type}Provider"
-        # Ingebouwd gaat voor: een map kan een ingebouwde provider niet vervangen.
-        $factory = Get-Command -Name $factoryName -CommandType Function -ErrorAction Ignore
-        if (-not $factory) {
-            $manifest = Join-Path $ProviderPath $type "$type.psd1"
-            if (-not (Test-Path -LiteralPath $manifest)) {
-                # Stoppen, niet overslaan: anders lijkt de sync geslaagd terwijl een platform ontbreekt.
-                throw "Provider '$name' is ingeschakeld, maar type '$type' bestaat niet: geen ingebouwde '$factoryName' en geen '$manifest'."
-            }
-            $module = Import-Module -Name $manifest -PassThru -ErrorAction Stop
-            $factory = $module.ExportedFunctions[$factoryName]
-            if (-not $factory) { throw "Provider '$name': '$manifest' exporteert geen '$factoryName'." }
-        }
-
+        $factory = Get-ProviderFactory -Type $type -Name $name -ProviderPath $ProviderPath
         $provider = & $factory -Settings $settings
         $provider.Name = $name   # naam uit de config: hetzelfde type kan meermaals voorkomen
         $provider

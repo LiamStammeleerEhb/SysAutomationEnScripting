@@ -13,11 +13,11 @@ Describe 'State-database' {
         It 'is idempotent en zet de schemaversie' {
             { Initialize-StateDatabase -Path $db } | Should -Not -Throw
             InModuleScope Leerlingenbeheer -Parameters @{ db = $db } {
-                (Invoke-StateQuery -Database $db -Query 'PRAGMA user_version').user_version | Should -Be 3
+                (Invoke-StateQuery -Database $db -Query 'PRAGMA user_version').user_version | Should -Be 4
             }
         }
 
-        It 'werkt een database van versie 2 bij zonder verlies; de vingerafdruk blijft gelijk' {
+        It 'werkt een database van versie 2 bij zonder verlies' {
             $old = Join-Path $TestDrive 'v2.sqlite'
             InModuleScope Leerlingenbeheer -Parameters @{ old = $old } {
                 foreach ($file in '001-*.sql', '002-*.sql') {
@@ -32,9 +32,7 @@ INSERT INTO audit (run_id, timestamp, provider, operation, target, status) VALUE
 INSERT INTO promotions VALUES ('1001', '2026-2027', '0A', '1AA', 'Promoted', 'oud', '2026-12-01T10:00:00.0000000Z');
 '@ | Out-Null
             }
-            $voor = Get-StateFingerprint -Database $old
             Initialize-StateDatabase -Path $old | Out-Null
-            Get-StateFingerprint -Database $old | Should -Be $voor
             (Get-StateStudent -Database $old).FirstName | Should -Be 'Sara'
             (Get-StateAccount -Database $old).Username | Should -Be 'sara.peeters'
             (Get-StatePromotion -Database $old).Status | Should -Be 'Promoted'
@@ -42,6 +40,7 @@ INSERT INTO promotions VALUES ('1001', '2026-2027', '0A', '1AA', 'Promoted', 'ou
             $run.Succeeded | Should -Be 1
             $run.Initiator | Should -BeNullOrEmpty
             Get-WebUser -Database $old | Should -BeNullOrEmpty
+            $voor = Get-StateFingerprint -Database $old
             New-WebUser -Database $old -Username beheer -Role Beheerder | Out-Null
             Get-StateFingerprint -Database $old | Should -Be $voor
         }

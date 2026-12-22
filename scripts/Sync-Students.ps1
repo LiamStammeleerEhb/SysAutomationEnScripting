@@ -69,8 +69,8 @@ function Invoke-Sync {
     param($InputPath, $ConfigPath, $DatabasePath, $PasswordExportPath, [bool]$CompareLive, [bool]$Force, [bool]$Preview,
         $Kind, $EffectiveDate, [string[]]$Repeater, $RepeaterPath, $ChoicePath, $RollbackPath)
     try {
-        $config = Import-SchoolConfig -Path $ConfigPath
         $db = $DatabasePath
+        $config = Import-SchoolConfig -Path $ConfigPath -Database $db
         if ($Kind -eq 'JaarOvergang' -and -not $EffectiveDate) {
             $EffectiveDate = Get-NextEffectiveDate -Database (Initialize-StateDatabase -Path $db) -Config $config
         }

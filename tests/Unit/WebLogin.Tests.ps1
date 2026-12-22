@@ -201,7 +201,7 @@ Describe 'Webinterface: login en rollen' {
         $page | Should -Match 'href="/leerlingen" data-label="Leerlingen">'
         $page | Should -Match 'action="/uitloggen"'
         $page | Should -Not -Match "<b>Beheer|$($adminSession.Id)"
-        ConvertTo-WebOverviewPage -Session $staffSession -Overview $overview | Should -Not -Match 'href="/(import|jaarovergang|gebruikers)"'
+        ConvertTo-WebOverviewPage -Session $staffSession -Overview $overview | Should -Not -Match 'href="/(import|jaarovergang|gebruikers|extensies)"'
 
         $changed = Invoke-WebUserAction -Context $web -User $admin -Form @{ actie = 'wachtwoord'; id = "$($staff.Id)" }
         $encoded = [regex]::Escape([Net.WebUtility]::HtmlEncode((ConvertFrom-Secret $changed.TemporaryPassword)))

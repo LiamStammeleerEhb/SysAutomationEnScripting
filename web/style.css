@@ -114,3 +114,20 @@ td:has(> .row-menu) { width:1%; text-align:right; padding-right:0 }
 .sub-form p { margin:0 0 10px; font-size:14px }
 .sub-form p.muted { margin:10px 0 0; font-size:13px }
 .danger { color:var(--bad) !important; border-color:var(--bad) !important }
+a.item { text-decoration:none }
+/* Formulier van een extensie. */
+fieldset { margin:20px 0 8px; padding:12px 16px 16px; border:1px solid var(--line); border-radius:8px }
+legend { padding:0 6px; font-weight:600 }
+.fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px 16px; margin-top:8px }
+.fields label { margin:0 0 4px; font-size:14px }
+.fields input[type=text] { max-width:none; margin-top:0 }
+/* Smal scherm: elke rij van een tabel met actiemenu wordt een blok, met het menu rechtsboven. */
+@media (max-width:700px) {
+  .menus thead { display:none }
+  .menus tr { display:block; position:relative; padding:10px 44px 10px 0; border-top:1px solid var(--line) }
+  .menus tr:first-child { border-top:0 }
+  .menus td { display:block; width:auto; padding:1px 0; border:0 }
+  .menus td:empty { display:none }
+  .menus td:first-child { font-weight:600 }
+  .menus td:has(> .row-menu) { position:absolute; top:6px; right:0 }
+}

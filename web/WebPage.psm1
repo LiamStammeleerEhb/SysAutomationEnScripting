@@ -71,9 +71,10 @@ function ConvertTo-WebLayout {
         $name = ConvertTo-WebText $user.DisplayName
         # Beheer van de website zelf staat hier, niet in het hoofdmenu.
         $admin = if ($user.Role -eq 'Beheerder' -and -not $user.MustChangePassword) {
+            "<a href=`"/extensies`"$(if ($Active -eq '/extensies') { ' aria-current="page"' })>Extensies</a>" +
             "<a href=`"/gebruikers`"$(if ($Active -eq '/gebruikers') { ' aria-current="page"' })>Gebruikers</a><hr>"
         }
-        "<details class=`"account$(if ($Active -in '/gebruikers', '/wachtwoord') { ' current' })`"><summary aria-label=`"Account van $name`">$name</summary><div class=`"account-menu`">" +
+        "<details class=`"account$(if ($Active -in '/extensies', '/gebruikers', '/wachtwoord') { ' current' })`"><summary aria-label=`"Account van $name`">$name</summary><div class=`"account-menu`">" +
         "<p><strong>$name</strong><span class=`"muted`">$(ConvertTo-WebText $user.Role)</span></p>" +
         "$admin<a href=`"/wachtwoord`"$(if ($Active -eq '/wachtwoord') { ' aria-current="page"' })>Wachtwoord wijzigen</a>" +
         "<form method=`"post`" action=`"/uitloggen`">$(ConvertTo-WebTokenField $Session.Token)<input type=`"submit`" value=`"Afmelden`"></form></div></details>"
@@ -774,5 +775,157 @@ function ConvertTo-WebMessagePage {
     ConvertTo-WebLayout -Session $Session -Title $Title -Active '' -Body "<p>$(ConvertTo-WebText $Message)</p>"
 }
 
-Export-ModuleMember -Function ConvertTo-WebText, Get-WebPlanSummary, ConvertTo-WebStudentListPage, ConvertTo-WebStudentPage, ConvertTo-WebStudentAddPage, ConvertTo-WebOverviewPage, ConvertTo-WebImportPage, ConvertTo-WebPromotionPage, ConvertTo-WebPlanPage,
+function ConvertTo-WebExtensionListPage {
+    <# .SYNOPSIS Alle platformen met hun acties, de soorten om toe te voegen en het logboek. #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)] [hashtable]$Session, [Parameter(Mandatory)] [hashtable]$Page, [string]$Message, [Exception]$Exception)
+
+    $tokenField = ConvertTo-WebTokenField $Session.Token
+    $rows = @(foreach ($e in $Page.Extensions) {
+            $name = ConvertTo-WebText $e.Name
+            $link = [uri]::EscapeDataString($e.Name)
+            $hidden = "$tokenField<input type=`"hidden`" name=`"naam`" value=`"$name`">"
+            $button = { param($Action, $Label) "<form method=`"post`" action=`"/extensies`">$hidden<button class=`"item`" name=`"actie`" value=`"$Action`">$Label</button></form>" }
+            $status = if ($e.Enabled) { '<span class="ok">Aan</span>' } else { '<span class="muted">Uit</span>' }
+            if ($e.Error) { $status += "<br><span class=`"bad`">$(ConvertTo-WebText $e.Error)</span>" }
+            $editLabel = if ($e.Editable) { 'Wijzigen' } else { 'Instellingen' }
+            $items = @(
+                "<a class=`"item`" href=`"/extensies/bewerken?naam=$link`">$editLabel</a>"
+                & $button 'testen' 'Testen'
+                if ($e.File) { "<a class=`"item`" href=`"/extensies/bestand?naam=$link`">Bestand downloaden</a>" }
+                if ($e.Source -ne 'Builtin') { if ($e.Enabled) { & $button 'uit' 'Uitzetten' } else { & $button 'aan' 'Aanzetten' } }
+                if ($e.Source -eq 'Database' -and -not $e.InConfig -and -not $e.HasHistory) {
+                    "<hr><details class=`"sub`"><summary class=`"item danger-text`">Verwijderen…</summary><form class=`"sub-form`" method=`"post`" action=`"/extensies`">$hidden" +
+                    "<p>Extensie <strong>$name</strong> definitief verwijderen? Dit kan niet ongedaan worden.</p><button class=`"small danger`" name=`"actie`" value=`"verwijderen`">Definitief verwijderen</button></form></details>"
+                }
+            ) -join ''
+            $menu = "<details class=`"row-menu`"><summary aria-label=`"Acties voor $name`" title=`"Acties`">⋯</summary><div class=`"row-menu-list`">$items</div></details>"
+            $origin = switch ($e.Source) { 'Builtin' { 'Ingebouwd' } 'Config' { 'school.psd1' } default { 'Deze pagina' } }
+            , @($e.Name, $e.TypeLabel, $origin, @{ Html = $status }, @{ Html = $menu })
+        })
+    ConvertTo-WebLayout -Session $Session -Title 'Extensies' -Active '/extensies' -Body @(
+        '<p>De platformen waar leerlingen naartoe gaan. Een extensie voegt een platform toe; wat aanstaat, doet mee met de volgende import of jaarovergang.</p>'
+        ConvertTo-WebErrorBox $Page.Error -Title 'Configuratie niet bruikbaar.'
+        ConvertTo-WebErrorBox $Exception -Title 'Niet gelukt.'
+        if ($Message) { "<div class=`"notice`" role=`"status`">$(ConvertTo-WebText $Message)</div>" }
+        if ($rows) { ConvertTo-WebTable -Class 'card menus' -Head 'Naam', 'Soort', 'Beheerd in', 'Status', @{ Html = '<span class="visually-hidden">Acties</span>' } -Row $rows }
+        '<p class="muted">Een wijziging hier maakt open plannen ongeldig. Uitzetten verandert niets aan de accounts op dat platform. Verwijderen kan enkel zolang een extensie nooit gebruikt is.</p>'
+        '<h2>Extensie toevoegen</h2>'
+        if ($Page.Types) {
+            '<div class="grid">'
+            foreach ($t in $Page.Types) {
+                "<section class=`"card`"><h3>$(ConvertTo-WebText $t.Label)</h3><p class=`"muted`">$(ConvertTo-WebText $t.Description)</p>"
+                if ($t.Error) { "<p class=`"bad`">$(ConvertTo-WebText $t.Error)</p>" }
+                elseif ($t.Described) { "<a class=`"button`" href=`"/extensies/toevoegen?soort=$([uri]::EscapeDataString($t.Type))`">Toevoegen</a>" }
+                else { '<p class="muted">Beschrijft haar instellingen niet; stel ze in via school.psd1.</p>' }
+                '</section>'
+            }
+            '</div>'
+        }
+        else { '<p>Geen extensies gevonden in de map providers.</p>' }
+        '<p class="muted">Een nieuwe soort installeer je op de server zelf, in de map <code>providers</code>. Ze verschijnt dan vanzelf hier.</p>'
+        if ($Page.Log) {
+            '<h2>Laatste wijzigingen</h2>'
+            ConvertTo-WebTable -Head 'Tijdstip', 'Wie', 'Platform', 'Wijziging' -Row @(foreach ($l in $Page.Log) { , @((ConvertTo-WebTime $l.LoggedAt), $l.Username, $l.Provider, $l.Action) })
+        }
+    )
+}
+
+function ConvertTo-WebExtensionField {
+    <# .SYNOPSIS Formulierveld voor één instelling uit het manifest van een extensie. #>
+    [OutputType([string])]
+    param([Parameter(Mandatory)] [hashtable]$Field, [AllowNull()] $Value)
+
+    $id = ConvertTo-WebText "veld:$($Field.Name)"
+    $label = ConvertTo-WebText $Field.Label
+    $required = if ($Field.Required) { ' required' }
+    $help = if ($Field.Help) { "<p class=`"muted`">$(ConvertTo-WebText $Field.Help)</p>" }
+    if ($null -eq $Value -and $Field.Kind -ne 'Map') { $Value = $Field.Default }
+    switch ($Field.Kind) {
+        'Secret' { }
+        'Boolean' { "<label><input type=`"checkbox`" name=`"$id`" value=`"1`"$(if ($Value) { ' checked' })> $label</label>$help" }
+        'Choice' {
+            $options = @(foreach ($o in $Field.Options) { , @($o.Value, $o.Label) })
+            # Een waarde uit school.psd1 die niet in de lijst staat, mag blijven.
+            if ("$Value" -and "$Value" -cnotin @($Field.Options.Value)) { $options += , @("$Value", "$Value") }
+            "<label for=`"$id`">$label</label>$(ConvertTo-WebSelect -Name "veld:$($Field.Name)" -Id "veld:$($Field.Name)" -Selected "$Value" -Option $options)$help"
+        }
+        'Map' {
+            "<fieldset><legend>$label</legend>$help<div class=`"fields`">"
+            foreach ($f in $Field.Fields) {
+                $current = if ($Value -and "$($Value[$f.Name])") { $Value[$f.Name] } else { $f.Default }
+                "<div><label for=`"${id}:$($f.Name)`">$(ConvertTo-WebText $f.Default)</label><input type=`"text`" id=`"${id}:$($f.Name)`" name=`"${id}:$($f.Name)`" value=`"$(ConvertTo-WebText $current)`" maxlength=`"100`"></div>"
+            }
+            '</div></fieldset>'
+        }
+        default {
+            $text = if ($Field.Kind -eq 'File' -and $Value) { [IO.Path]::GetFileName("$Value") } else { "$Value" }
+            "<label for=`"$id`">$label</label><input type=`"text`" id=`"$id`" name=`"$id`" value=`"$(ConvertTo-WebText $text)`" maxlength=`"500`" autocomplete=`"off`"$required>$help"
+        }
+    }
+}
+
+function ConvertTo-WebExtensionPage {
+    <#
+    .SYNOPSIS
+        Eén platform toevoegen of bewerken. Het formulier komt uit het manifest; geheimen worden nooit getoond.
+    .PARAMETER Extension
+        Bestaand platform (Get-Extension); zonder is het een nieuwe extensie van soort Type.
+    .PARAMETER Settings
+        Ingevulde waarden na een fout, zodat ze niet verloren gaan.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)] [hashtable]$Session, $Extension, $Type, [string]$Name, [hashtable]$Settings, [Exception]$Exception, [bool]$Secure)
+
+    $tokenField = ConvertTo-WebTokenField $Session.Token
+    $values = if ($Settings) { $Settings } elseif ($Extension) { $Extension.Settings } else { @{} }
+    $title = if ($Extension) { $Extension.Name } else { "$($Type.Label) toevoegen" }
+    $hidden = if ($Extension) { "$tokenField<input type=`"hidden`" name=`"naam`" value=`"$(ConvertTo-WebText $Extension.Name)`">" }
+    ConvertTo-WebLayout -Session $Session -Title $title -Active '/extensies' -Body @(
+        '<p><a href="/extensies">Alle extensies</a></p>'
+        ConvertTo-WebErrorBox $Exception -Title 'Niet bewaard.'
+        if ($Extension -and $Extension.Error) { "<p class=`"bad`">$(ConvertTo-WebText $Extension.Error)</p>" }
+        if (-not $Extension -or $Extension.Editable) {
+            "<form class=`"card`" method=`"post`" action=`"/extensies`">"
+            if ($Extension) { $hidden }
+            else {
+                "$tokenField<input type=`"hidden`" name=`"soort`" value=`"$(ConvertTo-WebText $Type.Type)`">"
+                "<label for=`"naam`">Naam</label><input type=`"text`" id=`"naam`" name=`"naam`" value=`"$(ConvertTo-WebText $Name)`" required maxlength=`"40`" autocomplete=`"off`"><p class=`"muted`">Bijvoorbeeld Refter. Ligt daarna vast: accounts en historiek staan op deze naam.</p>"
+            }
+            foreach ($field in $Type.Settings) { ConvertTo-WebExtensionField -Field $field -Value $values[$field.Name] }
+            if ($Extension) { '<p class="muted">Een bestaand bestand wordt mee omgezet naar de nieuwe naam, het scheidingsteken en de kolommen.</p><div><button name="actie" value="bewaren">Opslaan</button></div>' }
+            else { '<p class="muted">De extensie begint uitgeschakeld. Zet ze aan in de lijst als alles klopt.</p><div><button name="actie" value="toevoegen">Toevoegen</button></div>' }
+            '</form>'
+        }
+        else {
+            '<p class="muted">Deze instellingen staan in school.psd1 en kun je hier enkel bekijken.</p>'
+            $rows = @(foreach ($key in $Extension.Settings.Keys | Sort-Object) {
+                    $value = $Extension.Settings[$key]
+                    , @($key, $(if ($value -is [string] -or $value -is [ValueType]) { "$value" } else { ConvertTo-Json $value -Compress -Depth 4 }))
+                })
+            if ($rows) { ConvertTo-WebTable -Head 'Instelling', 'Waarde' -Row $rows } else { '<p>Geen instellingen.</p>' }
+        }
+        foreach ($s in @(if ($Extension) { $Extension.Secrets })) {
+            $key = ConvertTo-WebText $s.Key
+            $state = if ($s.IsSet) { "<span class=`"ok`">Ingesteld</span> op $(ConvertTo-WebTime $s.UpdatedAt) door $(ConvertTo-WebText $s.UpdatedBy)." }
+            elseif ($s.Fallback) { "Komt nu uit $(ConvertTo-WebText $s.Fallback). Wat je hier invult, gaat voor." }
+            else { '<span class="bad">Nog niet ingesteld.</span>' }
+            "<h2>$(ConvertTo-WebText $s.Label)</h2><div class=`"card`"><p>$state</p>"
+            if ($Secure) {
+                $verb = if ($s.IsSet) { 'Vervangen' } else { 'Instellen' }
+                "<form method=`"post`" action=`"/extensies`">$hidden<input type=`"hidden`" name=`"sleutel`" value=`"$key`"><label for=`"geheim-$key`">Nieuwe waarde</label>" +
+                "<input type=`"password`" id=`"geheim-$key`" name=`"geheim`" required maxlength=`"1000`" autocomplete=`"new-password`"><p class=`"muted`">Wordt versleuteld bewaard en nooit meer getoond.</p><button name=`"actie`" value=`"geheim`">$verb</button></form>"
+            }
+            else { '<p class="notice">Invullen kan enkel op de server zelf (127.0.0.1) of via HTTPS: deze verbinding is niet versleuteld.</p>' }
+            if ($s.IsSet) {
+                "<details><summary>Wissen…</summary><form method=`"post`" action=`"/extensies`">$hidden<input type=`"hidden`" name=`"sleutel`" value=`"$key`"><button class=`"small danger`" name=`"actie`" value=`"geheim-wissen`">Bewaarde waarde wissen</button></form></details>"
+            }
+            '</div>'
+        }
+    )
+}
+
+Export-ModuleMember -Function ConvertTo-WebExtensionListPage, ConvertTo-WebExtensionPage, ConvertTo-WebText, Get-WebPlanSummary, ConvertTo-WebStudentListPage, ConvertTo-WebStudentPage, ConvertTo-WebStudentAddPage, ConvertTo-WebOverviewPage, ConvertTo-WebImportPage, ConvertTo-WebPromotionPage, ConvertTo-WebPlanPage,
 ConvertTo-WebRunListPage, ConvertTo-WebRunPage, ConvertTo-WebMessagePage, ConvertTo-WebLoginPage, ConvertTo-WebSetupPage, ConvertTo-WebPasswordPage, ConvertTo-WebUserPage

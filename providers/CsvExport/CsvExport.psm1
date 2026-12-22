@@ -140,4 +140,21 @@ function New-CsvExportProvider {
         }
 }
 
-Export-ModuleMember -Function New-CsvExportProvider
+function Convert-CsvExportData {
+    <#
+    .SYNOPSIS
+        Zet het bestaande bestand om naar nieuwe instellingen (naam, scheidingsteken, kolommen). Nog geen bestand = niets te doen.
+    .EXAMPLE
+        Convert-CsvExportData -OldSettings @{ Path = './out/a.csv' } -NewSettings @{ Path = './out/a.csv'; Delimiter = ',' }
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [hashtable]$OldSettings, [Parameter(Mandatory)] [hashtable]$NewSettings)
+
+    $old = (New-CsvExportProvider -Settings $OldSettings).Context
+    $new = (New-CsvExportProvider -Settings $NewSettings).Context
+    if (-not [IO.File]::Exists($old.Path)) { return }
+    Write-ExportFile $new (Read-ExportFile $old)
+    if ($new.Path -ne $old.Path) { [IO.File]::Delete($old.Path) }
+}
+
+Export-ModuleMember -Function New-CsvExportProvider, Convert-CsvExportData

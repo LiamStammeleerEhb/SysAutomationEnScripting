@@ -42,8 +42,9 @@ In PowerShell: `Get-Help about_Leerlingenbeheer` (flow, `src/Leerlingenbeheer/en
 
 ### Import-SchoolConfig
 Leest `config/<school>.psd1`, controleert `SchoolName`, `Providers` en per provider een booleaanse `Enabled`. Vult `Username` en `ColumnMap` aan met standaardwaarden. Optioneel `ClassProgression` (klas → doel, lijst van doelen of `$null` = laatste jaar): geen lege klas/doel, geen klas naar zichzelf, geen dubbel doel.
+Met `-Database` komen de extensies en geheimen van de pagina Extensies erbij (zie Extensies); het script en de website doen dat altijd. Een geheim komt als `SecureString`, enkel voor ingeschakelde platformen (of `-SecretFor <naam>`).
 ```powershell
-$config = Import-SchoolConfig -Path ./config/school.psd1
+$config = Import-SchoolConfig -Path ./config/school.psd1 -Database ./data/state.sqlite
 ```
 
 ### New-Student
@@ -273,6 +274,9 @@ Elke aanvraag gaat eerst door één middleware: headers, Host-controle, sessie, 
 | `GET/POST /setup` | zonder login; eerste beheerder maken zolang er geen gebruikers zijn (30 minuten na de start), anders 404. `/login` stuurt hierheen zolang het kan |
 | `POST /uitloggen`, `GET/POST /wachtwoord` | elke gebruiker, ook met een tijdelijk wachtwoord (dan is de rest dicht) |
 | `GET/POST /gebruikers` | B; `actie` = `toevoegen`, `wijzigen` (naam + rol), `rol`, `activeren`, `deactiveren`, `ontgrendelen`, `wachtwoord`, `verwijderen` |
+| `GET /extensies`, `GET /extensies/toevoegen?soort=`, `GET /extensies/bewerken?naam=` | B; platformen, soorten en logboek; formulier uit het manifest |
+| `POST /extensies` | B; `actie` = `toevoegen`, `bewaren`, `aan`, `uit`, `testen`, `verwijderen`, `geheim`, `geheim-wissen`; velden `veld:<Naam>` en `veld:<Naam>:<Onderdeel>` |
+| `GET /extensies/bestand?naam=` | B; bestand van de extensie downloaden |
 | `GET /` | actieve leerlingen per klas, afwijkingen per platform, providers, laatste 5 runs |
 | `GET /leerlingen?zoek=&klas=&status=&pagina=` | zoeken en filteren; `status` = `actief` (standaard), `uitgeschreven`, `afwijkend`, `alle`; 100 per pagina |
 | `GET /leerling?nummer=` | detail: toestand per platform, laatste fout, formulieren, geschiedenis |
@@ -298,6 +302,8 @@ Een plan staat enkel in het geheugen van de server: `Open` → `Running` → `Do
 | `Connect-WebSession`, `Set-WebOwnPassword` | aanmelden en eigen wachtwoord wijzigen; geven een nieuwe sessie |
 | `Get-WebReturnUrl`, `ConvertTo-WebSecret` | enkel een eigen pad als doel na aanmelden; formulierveld als `SecureString` |
 | `Invoke-WebUserAction` | acties van de pagina Gebruikers |
+| `Get-WebExtensionPage`, `ConvertFrom-WebExtensionForm`, `Invoke-WebExtensionAction`, `Get-WebExtensionFile` | gegevens, formulier, acties en download van de pagina Extensies |
+| `Test-WebSecure` | mag een geheim over deze verbinding: op de server zelf, of via een proxy met `X-Forwarded-Proto: https` |
 | `Get-WebPlan` | plan als deze gebruiker het mag zien en goedkeuren |
 | `Save-WebUpload` | type (extensie + inhoud) en grootte (5 MB) controleren, wegschrijven onder een eigen tijdelijke naam |
 | `Add-WebStudentPlan` | `Move`, `Leave`, `Add` (`New-StudentPlan`) of `Choice` (`New-ClassChoicePlan`); klas moet in `Get-WebClass` staan |
@@ -325,9 +331,28 @@ Object `WebUser`: `Id`, `Username`, `DisplayName`, `Role` (`Beheerder`/`Medewerk
 
 `scripts/New-WebUser.ps1 [-Username] [-DisplayName] [-Role Beheerder] [-DatabasePath]`: eerste beheerder maken, of een bestaande gebruiker een nieuw wachtwoord geven en ontgrendelen. Vraagt het wachtwoord verborgen. Exitcode 0 of 1.
 
+### Extensies
+Instellingen uit de database gaan voor op een blok met dezelfde naam in `school.psd1`. AD, Smartschool en Graph blijven in `school.psd1`; enkel het geheim van Smartschool (`AccessCode`) kan in de database.
+
+Object `Extension`: `Name`, `Type`, `TypeLabel`, `Source` (`Builtin`/`Config`/`Database`), `InConfig`, `Enabled`, `Settings` (zonder geheimen), `Secrets` (`Key`, `Label`, `IsSet`, `UpdatedAt`, `UpdatedBy`, `Fallback`), `File`, `Editable`, `HasHistory`, `Error`.
+
+| Functie | Export | Doel |
+|---|---|---|
+| `Get-ExtensionType [-ProviderPath]` | ja | soorten in `providers/` met hun beschreven instellingen; leest enkel manifesten, voert niets uit. Fout manifest = `Error`, geen exception |
+| `Get-Extension -Database -ConfigPath [-Name]` | ja | alle platformen; nooit een waarde van een geheim |
+| `Set-Extension -Database -ConfigPath -Name [-Type] [-Settings] [-Enabled] [-Initiator]` | ja | toevoegen (`-Type`, begint uitgeschakeld) of wijzigen. Controleert tegen het manifest en laat de extensie zelf controleren. Neemt een blok uit `school.psd1` over bij de eerste wijziging. Bestaand bestand omzetten via `Convert-<Type>Data`; mislukt dat, dan wordt niets bewaard |
+| `Remove-Extension -Database -ConfigPath -Name` | ja (High) | enkel zonder accounts of historiek, en niet als het blok in `school.psd1` staat |
+| `Set-ExtensionSecret -Database -ConfigPath -Name -Key [-Value]` | ja | geheim versleuteld bewaren; zonder `-Value` wissen |
+| `Test-Extension -Database -ConfigPath -Name` | ja | `GetState`, ook als het platform uit staat; geeft `AccountCount` |
+| `Get-ExtensionLog -Database [-Last 20]` | ja | wie wijzigde wat, zonder waarden |
+| `Protect-Secret`, `Unprotect-Secret`, `Get-SecretKey` | nee | AES-256-GCM, gebonden aan platform en veld; formaat `v1$<base64>`. Sleutel: 32 bytes in `<config>.key` (bv. `config/school.key`), gemaakt bij het eerste geheim |
+| `Resolve-ExtensionSetting`, `Get-ProviderFactory`, `Get-SecretDefinition`, `Get-StateExtension`, `Save-StateExtension` | nee | controle per veld, `New-<Type>Provider` zoeken, gekende geheimen, lezen en bewaren |
+
+Wijzigen gebeurt onder hetzelfde slot als een uitvoering, en verandert de vingerafdruk van de state: open plannen vervallen.
+
 ## State (SQLite)
 
-Schema: `src/Leerlingenbeheer/State/Sql/NNN-*.sql`. Versie in `PRAGMA user_version`. Wijziging = nieuw bestand, nooit een bestaand aanpassen. Tabellen: `students`, `accounts` (PK internnummer+provider, unieke gebruikersnaam per provider), `runs`, `audit` (geen wachtwoorden, enkel internnummer), `promotions` (v2; PK internnummer+schooljaar, status `Pending`/`Promoted`/`Repeated`/`Graduated`, laatste run), `web_users` (v3; gebruikers van de webinterface). `runs.initiator` (v3) = wie de run startte.
+Schema: `src/Leerlingenbeheer/State/Sql/NNN-*.sql`. Versie in `PRAGMA user_version`. Wijziging = nieuw bestand, nooit een bestaand aanpassen. Tabellen: `students`, `accounts` (PK internnummer+provider, unieke gebruikersnaam per provider), `runs`, `audit` (geen wachtwoorden, enkel internnummer), `promotions` (v2; PK internnummer+schooljaar, status `Pending`/`Promoted`/`Repeated`/`Graduated`, laatste run), `web_users` (v3; gebruikers van de webinterface), `extensions`, `secrets` (versleuteld) en `settings_log` (v4). `runs.initiator` (v3) = wie de run startte.
 
 | Functie | Export | Doel |
 |---|---|---|
@@ -338,7 +363,7 @@ Schema: `src/Leerlingenbeheer/State/Sql/NNN-*.sql`. Versie in `PRAGMA user_versi
 | `Get-StudentOverview -Database [-Provider[]] [-InternalNumber]` | ja | Leerlingen met account en afwijking per platform. `-Provider` = ingeschakelde platformen; enkel die tellen als afwijking. Niet live. |
 | `Get-StudentHistory -Database -InternalNumber [-Last 200]` | ja | Uitgevoerde acties van één leerling uit de audit, nieuwste eerst, zonder previews. |
 | `Get-LatestSchoolYear -Database` | nee | Laatste schooljaar in `promotions`. |
-| `Get-StateFingerprint -Database` | ja | SHA-256 over state en uitgevoerde runs; verandert bij elke wijziging, niet door previews of webgebruikers. Voor `Invoke-SyncPlan -ExpectedState`. |
+| `Get-StateFingerprint -Database` | ja | SHA-256 over state, uitgevoerde runs, extensies en geheimen (versleuteld); verandert bij elke wijziging, niet door previews of webgebruikers. Voor `Invoke-SyncPlan -ExpectedState`. |
 | `Lock-StateDatabase -Database` | nee | Exclusief slot op `<database>.lock`; `Dispose()` geeft vrij, het besturingssysteem ook bij een crash. |
 | `Get-StatePromotion -Database [-SchoolYear] [-Status] [-RunId]` | ja | Doorschuifregistratie; bv. wie nog op een keuze wacht (`-Status Pending`). |
 | `Set-StatePromotion -Database -RunId -Promotion` | nee | Upsert per leerling+schooljaar (pipeline); `AlreadyDone` overgeslagen. |
@@ -410,7 +435,29 @@ Nieuw platform, zonder de kern te wijzigen:
 2. Exporteer `New-<Type>Provider -Settings <hashtable>`: controleer de instellingen en geef het resultaat van `New-AccountProvider` terug.
 3. `NewAccount` moet idempotent zijn (ook heractiveren); een onbekende leerling bij `MoveClass`/`DisableAccount` is een exception.
 4. Voeg een regel toe in `tests/Unit/ProviderContract.Tests.ps1`.
-5. Blok in de config, met `Type` als de naam anders is.
+5. Beschrijf de instellingen in het manifest (hieronder). De extensie staat dan vanzelf op de pagina Extensies. Zonder beschrijving: blok in `school.psd1`, met `Type` als de naam anders is.
+6. Optioneel `Convert-<Type>Data -OldSettings -NewSettings`: bestaande gegevens omzetten als de instellingen wijzigen.
+
+```powershell
+PrivateData = @{ Leerlingenbeheer = @{
+    Label = 'Refterkassa'; Description = 'Stuurt leerlingen naar de kassa.'
+    Settings = @(
+        @{ Name = 'Url'; Label = 'Adres'; Required = $true; Help = 'Begint met https://' }
+        @{ Name = 'ApiKey'; Label = 'API-sleutel'; Kind = 'Secret'; Required = $true }
+    )
+} }
+```
+
+| `Kind` | Veld | Extra |
+|---|---|---|
+| `Text` (standaard) | tekst | |
+| `File` | bestandsnaam; nieuwe bestanden komen in `out/extensies/` | `Extension` (bv. `.csv`) |
+| `Choice` | keuzelijst | `Options = @(@{ Value; Label })` |
+| `Boolean` | vinkje | |
+| `Map` | groep tekstvelden, bewaard als hashtable | `Fields = @(@{ Name; Default })` |
+| `Secret` | geheim; komt als `SecureString` in de settings | |
+
+Elk veld kan ook `Label`, `Required`, `Default` en `Help` hebben.
 
 Een provider draait met de rechten van wie de sync start: plaats enkel code die je vertrouwt.
 

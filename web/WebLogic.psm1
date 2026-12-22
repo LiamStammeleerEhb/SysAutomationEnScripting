@@ -326,7 +326,7 @@ function Save-WebPlan {
     Assert-WebConfigFile $Context.ConfigPath
     $configHash = (Get-FileHash -LiteralPath $Context.ConfigPath).Hash
     $fingerprint = Get-StateFingerprint -Database $Context.DatabasePath
-    $config = Import-SchoolConfig -Path $Context.ConfigPath
+    $config = Import-SchoolConfig -Path $Context.ConfigPath -Database $Context.DatabasePath
     $providers = @(Initialize-AccountProvider -Config $config -WarningVariable providerWarnings -WarningAction SilentlyContinue)
     if (-not $providers) { throw 'Geen ingeschakelde providers.' }
     $result = & $Build $config $providers
@@ -571,7 +571,7 @@ function Get-WebPlanProblem {
         return 'De configuratie is gewijzigd sinds dit plan gemaakt werd. Maak een nieuw plan.'
     }
     if ((Get-StateFingerprint -Database $Context.DatabasePath) -ne $Entry.Fingerprint) {
-        return 'Er is sinds dit plan een andere run uitgevoerd of de gegevens zijn gewijzigd. Maak een nieuw plan.'
+        return 'Er is sinds dit plan een andere run uitgevoerd, of gegevens of een extensie zijn gewijzigd. Maak een nieuw plan.'
     }
 }
 
@@ -658,7 +658,7 @@ function Get-WebConfig {
     $result = @{ Config = $null; Error = $null; Platforms = [string[]]@() }
     try {
         Assert-WebConfigFile $Context.ConfigPath
-        $result.Config = Import-SchoolConfig -Path $Context.ConfigPath
+        $result.Config = Import-SchoolConfig -Path $Context.ConfigPath -Database $Context.DatabasePath
         $result.Platforms = [string[]]@($result.Config.Providers.Keys | Where-Object { $result.Config.Providers[$_].Enabled } | Sort-Object)
     }
     catch { $result.Error = $_.Exception.Message }
@@ -803,6 +803,107 @@ function Get-WebOverview {
     }
 }
 
-Export-ModuleMember -Function Initialize-WebContext, Get-WebDecision, Test-WebHost, Get-WebSetupState, Complete-WebSetup, Test-WebToken, New-WebSession, Get-WebSession, Remove-WebSession, Get-WebCookie,
+function Test-WebSecure {
+    <#
+    .SYNOPSIS
+        Mag een geheim over deze verbinding? Ja op de server zelf (127.0.0.1) en achter een proxy die HTTPS meldt; niet over gewone HTTP van een andere computer.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([AllowNull()] [ipaddress]$RemoteAddress, [AllowNull()] [string]$HostHeader, [AllowNull()] [string]$ForwardedProto, [AllowNull()] [string]$ForwardedFor)
+
+    if ($ForwardedProto) { return $ForwardedProto -eq 'https' }
+    # Een proxy op deze server lijkt ook lokaal: herkenbaar aan de header of aan een andere naam in Host.
+    if ($ForwardedFor -or -not $RemoteAddress) { return $false }
+    if ($RemoteAddress.IsIPv4MappedToIPv6) { $RemoteAddress = $RemoteAddress.MapToIPv4() }
+    [ipaddress]::IsLoopback($RemoteAddress) -and "$HostHeader" -match '\A(127\.0\.0\.1|localhost)(:\d+)?\z'
+}
+
+function Get-WebExtensionPage {
+    <# .SYNOPSIS Gegevens voor de pagina Extensies: platformen, soorten en logboek. Een kapotte config geeft een lege lijst met de fout. #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param([Parameter(Mandatory)] [hashtable]$Context)
+
+    $page = @{ Extensions = @(); Types = @(Get-ExtensionType); Log = @(Get-ExtensionLog -Database $Context.DatabasePath); Error = $null }
+    try {
+        Assert-WebConfigFile $Context.ConfigPath
+        $page.Extensions = @(Get-Extension -Database $Context.DatabasePath -ConfigPath $Context.ConfigPath)
+    }
+    catch { $page.Error = $_.Exception }
+    $page
+}
+
+function ConvertFrom-WebExtensionForm {
+    <# .SYNOPSIS Instellingen uit de velden 'veld:<Naam>' en 'veld:<Naam>:<Onderdeel>' van het formulier. #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param([Parameter(Mandatory)] [hashtable]$Form, [Parameter(Mandatory)] $ExtensionType)
+
+    $settings = @{}
+    foreach ($field in $ExtensionType.Settings) {
+        $key = "veld:$($field.Name)"
+        switch ($field.Kind) {
+            'Secret' { }
+            'Boolean' { $settings[$field.Name] = [bool]$Form[$key] }
+            'Map' { $settings[$field.Name] = @{}; foreach ($f in $field.Fields) { $settings[$field.Name][$f.Name] = "$($Form["${key}:$($f.Name)"])" } }
+            default { $settings[$field.Name] = "$($Form[$key])" }
+        }
+    }
+    $settings
+}
+
+function Invoke-WebExtensionAction {
+    <# .SYNOPSIS Actie van de pagina Extensies. Geeft een melding terug (enkel bij testen), anders niets. #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)] [hashtable]$Context,
+        [Parameter(Mandatory)] $User,
+        # Velden van het formulier, zonder het geheim.
+        [Parameter(Mandatory)] [hashtable]$Form,
+        [securestring]$Secret,
+        # Resultaat van Test-WebSecure.
+        [bool]$Secure
+    )
+
+    Assert-WebAdmin $User
+    Assert-WebConfigFile $Context.ConfigPath
+    $name = "$($Form['naam'])".Trim()
+    $target = @{ Database = $Context.DatabasePath; ConfigPath = $Context.ConfigPath; Name = $name }
+    $change = $target + @{ Initiator = $User.Username; Confirm = $false }
+    switch ("$($Form['actie'])") {
+        { $_ -in 'toevoegen', 'bewaren' } {
+            $type = if ($_ -eq 'toevoegen') { "$($Form['soort'])" } else { (Get-Extension @target | Select-Object -ExpandProperty Type) }
+            $definition = Get-ExtensionType | Where-Object Type -EQ $type
+            if (-not $definition) { throw 'Deze extensie bestaat niet.' }
+            if ($_ -eq 'toevoegen') { $change.Type = $definition.Type }
+            Set-Extension @change -Settings (ConvertFrom-WebExtensionForm -Form $Form -ExtensionType $definition)
+        }
+        'aan' { Set-Extension @change -Enabled $true }
+        'uit' { Set-Extension @change -Enabled $false }
+        'verwijderen' { Remove-Extension @change }
+        'testen' { "$name werkt: $((Test-Extension @target).AccountCount) account(s) gelezen. Er is niets gewijzigd." }
+        'geheim' {
+            if (-not $Secure) { throw 'Een geheim kun je enkel invullen op de server zelf (127.0.0.1) of via HTTPS.' }
+            if (-not $Secret) { $Secret = [securestring]::new() }
+            Set-ExtensionSecret @change -Key "$($Form['sleutel'])" -Value $Secret
+        }
+        'geheim-wissen' { Set-ExtensionSecret @change -Key "$($Form['sleutel'])" }
+        default { throw 'Onbekende actie.' }
+    }
+}
+
+function Get-WebExtensionFile {
+    <# .SYNOPSIS Bestand van een extensie om te downloaden, of niets. Enkel het bestand uit de instellingen, nooit een pad uit de aanvraag. #>
+    [CmdletBinding()]
+    [OutputType([IO.FileInfo])]
+    param([Parameter(Mandatory)] [hashtable]$Context, [Parameter(Mandatory)] [AllowEmptyString()] [string]$Name)
+
+    $extension = (Get-WebExtensionPage -Context $Context).Extensions | Where-Object Name -EQ $Name
+    if ($extension -and $extension.File -and [IO.File]::Exists($extension.File)) { Get-Item -LiteralPath $extension.File }
+}
+
+Export-ModuleMember -Function Test-WebSecure, Get-WebExtensionPage, ConvertFrom-WebExtensionForm, Invoke-WebExtensionAction, Get-WebExtensionFile, Initialize-WebContext, Get-WebDecision, Test-WebHost, Get-WebSetupState, Complete-WebSetup, Test-WebToken, New-WebSession, Get-WebSession, Remove-WebSession, Get-WebCookie,
 Get-WebAccess, Get-WebReturnUrl, ConvertTo-WebSecret, Connect-WebSession, Set-WebOwnPassword, Invoke-WebUserAction, Get-WebPlan, Save-WebUpload, Add-WebPlan, Add-WebStudentPlan, Get-WebPlanProblem,
 Approve-WebPlan, Invoke-WebPlan, Get-WebCurrentRun, Get-WebOverview, Get-WebStudentList, Get-WebStudent, Get-WebStudentName, Get-WebSchoolName, Get-WebConfig, Get-WebClass

@@ -221,6 +221,66 @@ Start-PodeServer -Threads 1 -Browse:$Browse {
         catch { Write-PodeHtmlResponse -StatusCode 400 -Value (ConvertTo-WebUserPage -Session $WebEvent.WebSession -User @(Get-WebUser -Database $web.DatabasePath) -Exception $_.Exception -Form $form) }
     }
 
+    Add-PodeRoute -Method Get -Path '/extensies' -ScriptBlock {
+        Write-PodeHtmlResponse -Value (ConvertTo-WebExtensionListPage -Session $WebEvent.WebSession -Page (Get-WebExtensionPage -Context (Get-PodeState -Name 'web')))
+    }
+
+    Add-PodeRoute -Method Get -Path '/extensies/toevoegen' -ScriptBlock {
+        $type = (Get-WebExtensionPage -Context (Get-PodeState -Name 'web')).Types | Where-Object { $_.Type -eq "$($WebEvent.Query['soort'])" -and $_.Described }
+        if (-not $type) {
+            Write-PodeHtmlResponse -StatusCode 404 -Value (ConvertTo-WebMessagePage -Session $WebEvent.WebSession -Title 'Extensie niet gevonden' -Message 'Deze soort staat niet in de map providers.')
+            return
+        }
+        Write-PodeHtmlResponse -Value (ConvertTo-WebExtensionPage -Session $WebEvent.WebSession -Type $type)
+    }
+
+    Add-PodeRoute -Method Get -Path '/extensies/bewerken' -ScriptBlock {
+        $page = Get-WebExtensionPage -Context (Get-PodeState -Name 'web')
+        $extension = $page.Extensions | Where-Object Name -EQ "$($WebEvent.Query['naam'])"
+        if (-not $extension) {
+            Write-PodeHtmlResponse -StatusCode 404 -Value (ConvertTo-WebMessagePage -Session $WebEvent.WebSession -Title 'Extensie niet gevonden' -Message 'Dit platform bestaat niet.')
+            return
+        }
+        $headers = $WebEvent.Request.Headers
+        $secure = Test-WebSecure -RemoteAddress $WebEvent.Request.RemoteEndPoint.Address -HostHeader $headers['Host'] -ForwardedProto $headers['X-Forwarded-Proto'] -ForwardedFor $headers['X-Forwarded-For']
+        Write-PodeHtmlResponse -Value (ConvertTo-WebExtensionPage -Session $WebEvent.WebSession -Extension $extension -Type ($page.Types | Where-Object Type -EQ $extension.Type) -Secure $secure)
+    }
+
+    Add-PodeRoute -Method Get -Path '/extensies/bestand' -ScriptBlock {
+        $file = Get-WebExtensionFile -Context (Get-PodeState -Name 'web') -Name "$($WebEvent.Query['naam'])"
+        if (-not $file) {
+            Write-PodeHtmlResponse -StatusCode 404 -Value (ConvertTo-WebMessagePage -Session $WebEvent.WebSession -Title 'Nog geen bestand' -Message 'Het bestand ontstaat bij de eerste import met deze extensie aan.')
+            return
+        }
+        Set-PodeHeader -Name 'Content-Disposition' -Value "attachment; filename=`"$($file.Name -replace '[^A-Za-z0-9 ._-]', '_')`""
+        Write-PodeTextResponse -Bytes ([IO.File]::ReadAllBytes($file.FullName)) -ContentType 'application/octet-stream'
+    }
+
+    Add-PodeRoute -Method Post -Path '/extensies' -ScriptBlock {
+        $web = Get-PodeState -Name 'web'
+        $form = @{}
+        foreach ($key in @($WebEvent.Data.Keys)) { if ($key -notin 'token', 'geheim') { $form[$key] = "$($WebEvent.Data[$key])" } }
+        $headers = $WebEvent.Request.Headers
+        $secure = Test-WebSecure -RemoteAddress $WebEvent.Request.RemoteEndPoint.Address -HostHeader $headers['Host'] -ForwardedProto $headers['X-Forwarded-Proto'] -ForwardedFor $headers['X-Forwarded-For']
+        try {
+            $message = Invoke-WebExtensionAction -Context $web -User $WebEvent.WebSession.User -Form $form -Secret (ConvertTo-WebSecret "$($WebEvent.Data['geheim'])") -Secure $secure
+            if ($message) { Write-PodeHtmlResponse -Value (ConvertTo-WebExtensionListPage -Session $WebEvent.WebSession -Page (Get-WebExtensionPage -Context $web) -Message $message) }
+            else { Move-PodeResponseUrl -Url $(if ($form['actie'] -like 'geheim*') { "/extensies/bewerken?naam=$([uri]::EscapeDataString($form['naam']))" } else { '/extensies' }) }
+        }
+        catch {
+            $exception = $_.Exception
+            $page = Get-WebExtensionPage -Context $web
+            $extension = $page.Extensions | Where-Object Name -EQ $form['naam']
+            $isNew = $form['actie'] -eq 'toevoegen'
+            $type = $page.Types | Where-Object Type -EQ $(if ($isNew) { $form['soort'] } elseif ($extension) { $extension.Type })
+            $html = if ($isNew -and $type) { ConvertTo-WebExtensionPage -Session $WebEvent.WebSession -Type $type -Name $form['naam'] -Settings (ConvertFrom-WebExtensionForm -Form $form -ExtensionType $type) -Exception $exception }
+            elseif ($form['actie'] -eq 'bewaren' -and $extension -and $type) { ConvertTo-WebExtensionPage -Session $WebEvent.WebSession -Extension $extension -Type $type -Settings (ConvertFrom-WebExtensionForm -Form $form -ExtensionType $type) -Exception $exception -Secure $secure }
+            elseif ($form['actie'] -like 'geheim*' -and $extension) { ConvertTo-WebExtensionPage -Session $WebEvent.WebSession -Extension $extension -Type $type -Exception $exception -Secure $secure }
+            else { ConvertTo-WebExtensionListPage -Session $WebEvent.WebSession -Page $page -Exception $exception }
+            Write-PodeHtmlResponse -StatusCode 400 -Value $html
+        }
+    }
+
     Add-PodeRoute -Method Get -Path '/' -ScriptBlock {
         Write-PodeHtmlResponse -Value (ConvertTo-WebOverviewPage -Session $WebEvent.WebSession -Overview (Get-WebOverview -Context (Get-PodeState -Name 'web')))
     }

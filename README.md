@@ -128,10 +128,15 @@ Hetzelfde script geeft een geblokkeerde of vergeten beheerder een nieuw wachtwoo
 
 | Rol | Mag |
 |---|---|
-| Beheerder | alles: import, jaarovergang, klaskeuzes, gebruikers |
+| Beheerder | alles: import, jaarovergang, klaskeuzes, extensies, gebruikers |
 | Medewerker | overzicht, leerlingen en runs bekijken; één leerling toevoegen, van klas wijzigen of uitschrijven, en enkel die eigen plannen goedkeuren |
 
 Na 5 foute pogingen is een account 15 minuten geblokkeerd (een beheerder kan ontgrendelen). Na 30 minuten zonder activiteit, of als de server herstart, meld je opnieuw aan. Bij elke run staat wie hem startte.
+
+**Extensies** (in het menu onder je naam, enkel Beheerder): de platformen waar leerlingen naartoe gaan. Voeg een extensie toe (bv. een CSV-export voor de refter), wijzig ze, zet ze aan of uit, test ze (leest enkel) en download het bestand. Een nieuwe extensie begint uitgeschakeld. AD, Smartschool en Graph stel je in `school.psd1` in; de accesscode van Smartschool kun je ook hier invullen. Wat hier staat, gaat voor op `school.psd1` en geldt ook voor het script.
+- Geheimen staan versleuteld in de database en worden nooit getoond. De sleutel staat in `config/school.key`: **neem dat bestand mee in je back-up, apart van de database**, en geef enkel het serveraccount toegang. Is het weg, vul dan de geheimen opnieuw in.
+- Invullen kan enkel op de server zelf (`127.0.0.1`) of via een reverse proxy met HTTPS die `X-Forwarded-Proto: https` meestuurt.
+- Een nieuwe *soort* extensie plaats je op de server in `providers/`; opladen via de website kan bewust niet. Zelf maken: [`docs/functions.md`](docs/functions.md), "Extra providers".
 
 **Leerlingen:** zoeken op naam, nummer of gebruikersnaam, filteren op klas en status. Per leerling: toestand per platform, of die afwijkt van de gewenste toestand, de laatste fout en de geschiedenis. Van daaruit kan je:
 - de klas wijzigen, uitschrijven of een leerling toevoegen (een uitgeschreven leerling wordt geheractiveerd);
@@ -144,7 +149,7 @@ Elke wijziging gaat via een plan dat je goedkeurt en raakt enkel die leerling(en
 ```powershell
 ./web/server.ps1 -Browse
 ```
-Staat Smartschool aan, zet dan eerst in datzelfde venster de accesscode: `$env:SMARTSCHOOL_ACCESSCODE = Read-Host 'Accesscode' -MaskInput`.
+Staat Smartschool aan, vul dan de accesscode in op de pagina **Extensies**, of zet ze eerst in datzelfde venster: `$env:SMARTSCHOOL_ACCESSCODE = Read-Host 'Accesscode' -MaskInput`.
 **Linux (Docker):**
 ```bash
 docker compose run --rm web
@@ -239,7 +244,7 @@ docs/                   functions.md, decisions.md, smartschool-api.md
 - [`docs/smartschool-api.md`](docs/smartschool-api.md): gebruikte Smartschool-methodes en mapping
 
 ## Beperkingen
-- Webinterface: enkel bruikbaar op de computer waar ze draait. Eigen gebruikers, geen koppeling met AD en geen tweestapsverificatie. Config aanpassen, terugdraaien met één knop en een jaarovergang via een volledige lijst zitten er niet in (dat laatste kan met het script).
+- Webinterface: enkel bruikbaar op de computer waar ze draait. Eigen gebruikers, geen koppeling met AD en geen tweestapsverificatie. AD, Smartschool, Graph en de klasmapping aanpassen, terugdraaien met één knop en een jaarovergang via een volledige lijst zitten er niet in (dat laatste kan met het script).
 - Afwijkingen per platform komen uit de eigen registratie (laatste geslaagde actie), niet live. Wie rechtstreeks in AD of Smartschool iets wijzigt, ziet dat enkel met `-CompareLive`.
 - De audit bewaart geen klassen: de geschiedenis toont oude en nieuwe klas enkel bij een jaarovergang via de mapping.
 - Naam- of geboortedatumwijzigingen worden in de state bijgewerkt, maar niet naar de providers gestuurd. De gebruikersnaam blijft bewust gelijk.

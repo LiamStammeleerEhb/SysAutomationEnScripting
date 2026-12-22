@@ -64,6 +64,7 @@ WERKWIJZE
     stappen in de browser. Aanmelden is verplicht. Zonder gebruikers maakt de
     eerste bezoeker binnen 30 minuten na de start een beheerder op /setup;
     anders met scripts/New-WebUser.ps1.
+    Een beheerder stelt extra platformen en geheimen in op de pagina Extensies.
 
     Er loopt nooit meer dan één uitvoering tegelijk per database; een tweede
     stopt met een foutmelding.
@@ -169,6 +170,8 @@ SEE ALSO
     New-ClassChoicePlan
     Get-StudentOverview
     Get-StudentHistory
+    Get-Extension
+    Set-Extension
     New-WebUser
     Get-WebUser
     docs/functions.md in de repository

@@ -1,7 +1,7 @@
 function Get-StateFingerprint {
     <#
     .SYNOPSIS
-        Vingerafdruk van de state en de uitgevoerde runs. Verandert bij elke wijziging; previews tellen niet mee. Zie docs/functions.md.
+        Vingerafdruk van de state, de uitgevoerde runs en de extensies. Verandert bij elke wijziging; previews tellen niet mee. Zie docs/functions.md.
     .PARAMETER Database
         Pad naar de state-database.
     .EXAMPLE
@@ -23,6 +23,10 @@ UNION ALL
 SELECT 'a|' || quote(internal_number) || quote(provider) || quote(username) || quote(class_code) || enabled || quote(updated_at) FROM accounts
 UNION ALL
 SELECT 'p|' || quote(internal_number) || quote(school_year) || quote(from_class) || quote(to_class) || quote(status) || quote(run_id) FROM promotions
+UNION ALL
+SELECT 'e|' || quote(name) || quote(type) || enabled || quote(settings) FROM extensions
+UNION ALL
+SELECT 'k|' || quote(provider) || quote(key) || quote(value) FROM secrets
 ORDER BY 1;
 '@
     $text = @($rows | Select-Object -ExpandProperty line) -join "`n"

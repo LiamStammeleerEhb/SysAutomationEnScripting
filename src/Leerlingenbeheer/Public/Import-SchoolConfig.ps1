@@ -4,6 +4,12 @@ function Import-SchoolConfig {
         Leest en valideert een schoolconfiguratie (.psd1). Zie docs/functions.md.
     .PARAMETER Path
         Pad naar de schoolconfig (.psd1), bv. config/school.psd1.
+    .PARAMETER Database
+        State-database: voegt de extensies en geheimen toe die via de webinterface beheerd worden. Zonder telt enkel het bestand.
+    .PARAMETER SecretFor
+        Leest enkel het geheim van dit platform, ook als het uit staat (Test-Extension). Standaard: van elk ingeschakeld platform.
+    .PARAMETER ProviderPath
+        Map met extensies; standaard de map providers van het project.
     .EXAMPLE
         $config = Import-SchoolConfig -Path ./config/school.psd1
     #>
@@ -12,7 +18,13 @@ function Import-SchoolConfig {
     param(
         [Parameter(Mandatory)]
         [ValidateScript({ Test-Path $_ -PathType Leaf })]
-        [string]$Path
+        [string]$Path,
+
+        [string]$Database,
+
+        [string]$SecretFor,
+
+        [string]$ProviderPath = "$PSScriptRoot/../../../providers"
     )
 
     $config = Import-PowerShellDataFile -Path $Path
@@ -60,6 +72,29 @@ function Import-SchoolConfig {
             foreach ($sub in $defaults[$key].Keys) {
                 if (-not $config[$key].ContainsKey($sub)) { $config[$key][$sub] = $defaults[$key][$sub] }
             }
+        }
+    }
+
+    if ($Database) {
+        Initialize-StateDatabase -Path $Database | Out-Null
+        $types = @(Get-ExtensionType -ProviderPath $ProviderPath)
+        foreach ($extension in Get-StateExtension -Database $Database) {
+            $block = @{ Enabled = $extension.Enabled; Type = $extension.Type }
+            foreach ($key in $extension.Settings.Keys) { $block[$key] = $extension.Settings[$key] }
+            # Een sleutel die enkel in school.psd1 staat en geen gewone instelling is (bv. een geheim), blijft gelden: Get-Extension neemt hem niet over.
+            $old = $config.Providers[$extension.Name]
+            if ($old) {
+                $known = @($types | Where-Object Type -EQ $extension.Type | ForEach-Object { $_.Settings } | Where-Object { $_.Kind -ne 'Secret' } | ForEach-Object { $_.Name })
+                foreach ($key in $old.Keys) { if (-not $block.ContainsKey($key) -and $key -notin $known) { $block[$key] = $old[$key] } }
+            }
+            $config.Providers[$extension.Name] = $block
+        }
+        $key = $null
+        foreach ($row in Invoke-StateQuery -Database $Database -Query 'SELECT provider, key, value FROM secrets') {
+            $block = $config.Providers[$row.provider]
+            if (-not $block -or $(if ($SecretFor) { $row.provider -ne $SecretFor } else { -not $block.Enabled })) { continue }
+            if (-not $key) { $key = Get-SecretKey -ConfigPath $Path }
+            $block[$row.key] = Unprotect-Secret -Value $row.value -Key $key -Scope "$($row.provider)/$($row.key)"
         }
     }
 
