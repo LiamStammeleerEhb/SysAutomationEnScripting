@@ -22,6 +22,10 @@ function Import-SyncInput {
         Beslissingen per leerling als objecten (zoals uit Import-ClassChoiceList); gaan voor op -ChoicePath en -RepeaterPath.
     .PARAMETER ClassDecision
         Beslissing per klas (klascode -> klas, BLIJVER, ONZEKER of UITSCHRIJVEN) voor wie in die klas zelf geen beslissing heeft en nog niet verwerkt is.
+    .PARAMETER Partial
+        De lijst is niet volledig (enkel Import): enkel toevoegen en wijzigen, niemand uitschrijven.
+    .PARAMETER Answer
+        Antwoorden op vragen over wie wie is: rijnummer -> eigen nummer, of NIEUW. Open vragen geven een fout met Data['Questions'].
     .EXAMPLE
         $in = Import-SyncInput -Config $config -Database $db -InputPath ./in/lijst.csv
         $planArgs = $in.PlanArguments
@@ -52,12 +56,17 @@ function Import-SyncInput {
         [PSTypeName('Leerlingenbeheer.ClassChoice')]
         [object[]]$Choice = @(),
 
-        [hashtable]$ClassDecision = @{}
+        [hashtable]$ClassDecision = @{},
+
+        [switch]$Partial,
+
+        [hashtable]$Answer = @{}
     )
 
     if (-not $InputPath -and $Kind -ne 'JaarOvergang') { throw '-InputPath is verplicht (behalve bij -JaarOvergang).' }
     if ($ChoicePath -and ($InputPath -or $Kind -ne 'JaarOvergang')) { throw '-ChoicePath enkel bij -JaarOvergang zonder -InputPath.' }
     if (($Choice -or $ClassDecision.Count) -and ($InputPath -or $Kind -ne 'JaarOvergang')) { throw '-Choice en -ClassDecision enkel bij -JaarOvergang zonder -InputPath.' }
+    if ($Partial -and $Kind -ne 'Import') { throw '-Partial kan enkel bij een gewone import.' }
     if ($Kind -eq 'JaarOvergang' -and -not $EffectiveDate) { throw 'Jaarovergang vereist -EffectiveDate.' }
 
     if ($RepeaterPath) { $Repeater = @($Repeater) + @(Import-RepeaterList -Path $RepeaterPath -ColumnMap $Config.ColumnMap) }
@@ -66,6 +75,11 @@ function Import-SyncInput {
 
     $Database = Initialize-StateDatabase -Path $Database
     $promotions = @()
+    $matched = @()
+    # Blijvers- en keuzelijsten mogen ons nummer of het nummer uit de leerlingenlijst bevatten.
+    $ownNumber = @{}
+    foreach ($s in Get-StateStudent -Database $Database) { if ($s.ListNumber) { $ownNumber[$s.ListNumber] = $s.InternalNumber } }
+    foreach ($s in Get-StateStudent -Database $Database) { $ownNumber[$s.InternalNumber] = $s.InternalNumber }
     if ($InputPath) {
         $students = @(Import-StudentList -Path $InputPath -ColumnMap $Config.ColumnMap -ErrorAction SilentlyContinue -ErrorVariable rowErrors)
         if ($rowErrors) {
@@ -75,15 +89,33 @@ function Import-SyncInput {
             throw $exception
         }
         if (-not $students) { throw "Geen leerlingen in '$InputPath'." }
+
+        $identity = Resolve-StudentIdentity -Student $students -Database $Database -Answer $Answer
+        foreach ($warning in $identity.Warnings) { Write-Warning $warning }
+        if ($identity.Errors) {
+            $exception = [IO.InvalidDataException]::new("$($identity.Errors.Count) onduidelijke rij(en) in '$InputPath'; corrigeer de lijst.")
+            $exception.Data['RowErrors'] = [string[]]$identity.Errors
+            throw $exception
+        }
+        if ($identity.Questions) {
+            $exception = [InvalidOperationException]::new("$($identity.Questions.Count) leerling(en) in '$InputPath' lijken op iemand die al bestaat.")
+            $exception.Data['Questions'] = [object[]]$identity.Questions
+            throw $exception
+        }
+        $students = $identity.Students
+        $matched = $identity.Matches
+        foreach ($s in $students) { if ($s.ListNumber -and -not $ownNumber.ContainsKey($s.ListNumber)) { $ownNumber[$s.ListNumber] = $s.InternalNumber } }
+        $Repeater = @($Repeater | ForEach-Object { if ($ownNumber[$_]) { $ownNumber[$_] } else { $_ } })
     }
     else {
         # Doorschuiven via de klasmapping; blijvers zitten in de promoties, niet meer via -Repeater op het plan.
         # Voorrang: eigen beslissing, dan de lijsten, dan de beslissing voor de hele klas.
         $schoolYear = Get-SchoolYear $EffectiveDate
+        $Repeater = @($Repeater | ForEach-Object { if ($ownNumber[$_]) { $ownNumber[$_] } else { $_ } })
         $chosenIds = @($Choice | ForEach-Object InternalNumber)
         $Repeater = @($Repeater | Where-Object { $_ -notin $chosenIds })
         $choices = @($Choice)
-        if ($ChoicePath) { $choices += @(Import-ClassChoiceList -Path $ChoicePath -ColumnMap $Config.ColumnMap | Where-Object { $_.InternalNumber -notin $chosenIds }) }
+        if ($ChoicePath) { $choices += @(Import-ClassChoiceList -Path $ChoicePath -ColumnMap $Config.ColumnMap | ForEach-Object { if ($ownNumber[$_.InternalNumber]) { $_.InternalNumber = $ownNumber[$_.InternalNumber] }; $_ } | Where-Object { $_.InternalNumber -notin $chosenIds }) }
         if ($ClassDecision.Count) {
             $decided = [Collections.Generic.HashSet[string]]::new([string[]]@(@($choices | ForEach-Object InternalNumber) + $Repeater + @(Get-StatePromotion -Database $Database -SchoolYear $schoolYear | ForEach-Object InternalNumber)))
             $choices += @(Get-StateStudent -Database $Database -Status Active | Where-Object { $ClassDecision[$_.ClassCode] -and -not $decided.Contains($_.InternalNumber) } | ForEach-Object {
@@ -97,6 +129,7 @@ function Import-SyncInput {
     }
 
     $planArgs = @{ Student = $students; Kind = $Kind }
+    if ($Partial) { $planArgs.Partial = $true }
     if ($EffectiveDate) { $planArgs.EffectiveDate = $EffectiveDate }
     if ($Repeater) { $planArgs.Repeater = $Repeater }
     if ($promotions) { $planArgs.Promotion = $promotions }
@@ -105,6 +138,7 @@ function Import-SyncInput {
         PSTypeName    = 'Leerlingenbeheer.SyncInput'
         Students      = $students
         Promotions    = $promotions
+        Matches       = $matched
         PlanArguments = $planArgs
     }
 }

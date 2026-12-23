@@ -14,5 +14,6 @@ function Get-DefaultColumnMap {
         ClassCode      = @('ClassCode', 'Klas', 'Klascode')
         GroupCode      = @('GroupCode', 'Groep')
         BirthDate      = @('BirthDate', 'Geboortedatum')
+        Username       = @('Username', 'Gebruikersnaam')
     }
 }

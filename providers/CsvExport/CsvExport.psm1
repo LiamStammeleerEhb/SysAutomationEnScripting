@@ -110,6 +110,7 @@ function New-CsvExportProvider {
             param($Context)
             foreach ($row in (Read-ExportFile $Context).Values) {
                 [pscustomobject]@{
+                    ExternalId     = $row.InternalNumber   # het bestand kent enkel ons nummer
                     InternalNumber = $row.InternalNumber
                     Username       = $row.Username
                     ClassCode      = $row.ClassCode
@@ -118,10 +119,14 @@ function New-CsvExportProvider {
             }
         } `
         -NewAccount {
-            param($Context, $Student, $Username)
+            param($Context, $Student, $Username, [securestring]$Password, $EffectiveDate, $AccountId)
+            $null = $Password, $EffectiveDate   # staan niet in het bestand
             $rows = Read-ExportFile $Context
-            $rows["$($Student.InternalNumber)"] = @{
-                InternalNumber = "$($Student.InternalNumber)"
+            $id = if ($AccountId) { "$AccountId" } else { "$($Student.InternalNumber)" }
+            # Nieuw voor ons maar het nummer staat er al bij een andere naam (bv. na een nieuwe database): niet overschrijven.
+            if (-not $AccountId -and $rows.Contains($id) -and $rows[$id].Username -ne $Username) { throw "Internnummer '$id' staat al bij '$($rows[$id].Username)' in '$($Context.Path)'. Er is niets gewijzigd." }
+            $rows[$id] = @{
+                InternalNumber = $id
                 Username       = $Username
                 LastName       = $Student.LastName
                 FirstName      = $Student.FirstName
@@ -129,14 +134,15 @@ function New-CsvExportProvider {
                 Status         = $script:Active
             }
             Write-ExportFile $Context $rows
+            [pscustomobject]@{ PSTypeName = 'Leerlingenbeheer.AccountResult'; ExternalId = $id; Username = $Username; PasswordSet = $false }
         } `
         -DisableAccount {
-            param($Context, $InternalNumber)
-            Edit-ExportRow $Context $InternalNumber @{ Status = $script:Inactive }
+            param($Context, $AccountId)
+            Edit-ExportRow $Context $AccountId @{ Status = $script:Inactive }
         } `
         -MoveClass {
-            param($Context, $InternalNumber, $ClassCode)
-            Edit-ExportRow $Context $InternalNumber @{ ClassCode = $ClassCode }
+            param($Context, $AccountId, $ClassCode)
+            Edit-ExportRow $Context $AccountId @{ ClassCode = $ClassCode }
         }
 }
 

@@ -51,7 +51,7 @@ BeforeAll {
     function Send-Form([string]$Path, $Session, [hashtable]$Body) { Invoke-Raw $Path Post $Session ($Body + @{ token = Get-Token $Session }) }
     function Get-UserId([string]$Name) { (Get-WebUser -Database $db -Username $Name).Id }
     function Add-Student([string]$Number, $Session) {
-        $response = Send-Form '/leerlingen/toevoegen' $Session @{ InternalNumber = $Number; FirstName = 'A'; LastName = "B$Number"; ClassCode = '1AA'; BirthDate = '' }
+        $response = Send-Form '/leerlingen/toevoegen' $Session @{ InternalNumber = 'NIEUW'; FirstName = 'A'; LastName = "B$Number"; ClassCode = '1AA'; BirthDate = '' }
         if ($response.StatusCode -ne 302) { throw "Geen plan ($($response.StatusCode)): $(Get-Content $log, "$log.err" -Raw)" }
         "$($response.Headers.Location)"
     }
@@ -188,11 +188,11 @@ Describe 'Rollen en gebruikers' {
         Get-StateRun -Database $db | Should -BeNullOrEmpty
 
         (Send-Form $own $staff @{}).StatusCode | Should -Be 302
-        Wait-Run 2001
+        Wait-Run L00001
         (Get-StateRun -Database $db -Last 1).Initiator | Should -Be 'medewerker'
         (Invoke-WebRequest "$base/runs" -WebSession $staff).Content | Should -Match '<td>medewerker</td>'
-        (Invoke-WebRequest "$base/leerling?nummer=2001" -WebSession $staff).Content | Should -Match 'Uitschrijven'
-        (Send-Form '/leerling' $staff @{ nummer = '2001'; actie = 'keuze'; 'keuze:2001' = '2AA' }).StatusCode | Should -Be 403
+        (Invoke-WebRequest "$base/leerling?nummer=L00001" -WebSession $staff).Content | Should -Match 'Uitschrijven'
+        (Send-Form '/leerling' $staff @{ nummer = 'L00001'; actie = 'keuze'; 'keuze:L00001' = '2AA' }).StatusCode | Should -Be 403
         (Send-Form '/import' $staff @{}).StatusCode | Should -Be 403
         (Send-Form '/gebruikers' $staff @{ actie = 'rol'; id = Get-UserId 'medewerker'; rol = 'Beheerder' }).StatusCode | Should -Be 403
         (Get-WebUser -Database $db -Username medewerker).Role | Should -Be 'Medewerker'
@@ -213,7 +213,7 @@ Describe 'Rollen en gebruikers' {
             $response.StatusCode | Should -Be 302
             "$($response.Headers.Location)" | Should -Be '/wachtwoord'
         }
-        "$((Send-Form '/leerlingen/toevoegen' $session @{ InternalNumber = '2003' }).Headers.Location)" | Should -Be '/wachtwoord'
+        "$((Send-Form '/leerlingen/toevoegen' $session @{ FirstName = 'A' }).Headers.Location)" | Should -Be '/wachtwoord'
         $new = "Eigen-$([guid]::NewGuid())"
         (Send-Form '/wachtwoord' $session @{ huidig = 'helemaal-verkeerd'; nieuw = $new; herhaal = $new }).StatusCode | Should -Be 400
         (Send-Form '/wachtwoord' $session @{ huidig = $temporary; nieuw = $temporary; herhaal = $temporary }).StatusCode | Should -Be 400

@@ -21,6 +21,16 @@ function Initialize-StateDatabase {
             Select-Object -ExpandProperty user_version)
 
     $migrations = Get-ChildItem -Path (Join-Path $PSScriptRoot 'Sql') -Filter '*.sql' | Sort-Object Name
+    # Een bestaande database eerst kopiëren: migratie 005 vervangt de sleutels van alle leerlingen.
+    if ($current -and $current -lt [int]$migrations[-1].Name.Substring(0, 3)) {
+        $backup = "$Path.v$current.bak"
+        if (-not (Test-Path -LiteralPath $backup)) {
+            (New-ProtectedFile -Path $backup).Dispose()
+            try { Invoke-StateQuery -Database $Path -Query 'VACUUM INTO @backup' -Parameters @{ backup = (Resolve-Path -LiteralPath $backup).ProviderPath } | Out-Null }
+            catch { Remove-Item -LiteralPath $backup -Force; throw }
+        }
+    }
+
     foreach ($migration in $migrations) {
         if ($migration.Name -notmatch '^(\d{3})-') { throw "Ongeldige migratienaam '$($migration.Name)'." }
         $version = [int]$Matches[1]

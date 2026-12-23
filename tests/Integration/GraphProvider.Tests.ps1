@@ -16,7 +16,7 @@ Describe 'Graph-provider tegen test-tenant' -Skip:$skip {
         # Opruimen: account en testgroepen definitief verwijderen.
         $cleanup = {
             InModuleScope Leerlingenbeheer -Parameters @{ c = $p.Context; id = $id } {
-                $user = Find-GraphStudentUser -Context $c -InternalNumber $id
+                $user = Find-GraphStudentUser -Context $c -UserPrincipalName "test.labo@$($c.UpnSuffix)"
                 if ($user) {
                     Invoke-GraphRequest -Context $c -Method Delete -Path "/users/$($user.id)" | Out-Null
                     Invoke-GraphRequest -Context $c -Method Delete -Path "/directory/deletedItems/$($user.id)" | Out-Null
@@ -38,16 +38,18 @@ Describe 'Graph-provider tegen test-tenant' -Skip:$skip {
         foreach ($class in '1AA', '2AA') {
             (Invoke-ProviderOperation $p EnsureClass -ArgumentList $class).Status | Should -Be 'Succeeded'
         }
-        (Invoke-ProviderOperation $p NewAccount -ArgumentList $student, 'test.labo', $pw).Status | Should -Be 'Succeeded'
-        (Invoke-ProviderOperation $p MoveClass -ArgumentList $id, '2AA').Status | Should -Be 'Succeeded'
+        $made = Invoke-ProviderOperation $p NewAccount -ArgumentList $student, 'test.labo', $pw
+        $made.Status | Should -Be 'Succeeded'
+        $account = $made.Output.ExternalId
+        (Invoke-ProviderOperation $p MoveClass -ArgumentList $account, '2AA').Status | Should -Be 'Succeeded'
         $row = (Invoke-ProviderOperation $p GetState).Output | Where-Object InternalNumber -EQ $id
         $row.ClassCode | Should -Be '2AA'
 
-        (Invoke-ProviderOperation $p DisableAccount -ArgumentList $id).Status | Should -Be 'Succeeded'
+        (Invoke-ProviderOperation $p DisableAccount -ArgumentList $account).Status | Should -Be 'Succeeded'
         $row = (Invoke-ProviderOperation $p GetState).Output | Where-Object InternalNumber -EQ $id
         $row.Enabled | Should -BeFalse
 
-        $r = Invoke-ProviderOperation $p NewAccount -ArgumentList $student, 'test.labo', $pw
+        $r = Invoke-ProviderOperation $p NewAccount -ArgumentList $student, 'test.labo', $pw, $null, $account
         $r.Status | Should -Be 'Succeeded'
         $r.Output.Username | Should -Be 'test.labo'
     }

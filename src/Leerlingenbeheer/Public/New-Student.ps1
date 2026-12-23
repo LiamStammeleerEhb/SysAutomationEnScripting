@@ -3,7 +3,7 @@ function New-Student {
     .SYNOPSIS
         Maakt één genormaliseerd leerlingobject. Zie docs/functions.md.
     .PARAMETER InternalNumber
-        Internnummer (sleutel over alle providers), zonder spaties.
+        Eigen nummer van dit programma, zonder spaties. Leeg = nog te bepalen (Resolve-StudentIdentity).
     .PARAMETER FirstName
         Voornaam.
     .PARAMETER LastName
@@ -22,8 +22,9 @@ function New-Student {
         Justification = 'Maakt enkel een object in het geheugen.')]
     [OutputType('Leerlingenbeheer.Student')]
     param(
-        [Parameter(Mandatory, ValueFromPipelineByPropertyName)]
-        [ValidatePattern('^\s*\S+\s*$')]
+        [Parameter(ValueFromPipelineByPropertyName)]
+        [AllowEmptyString()]
+        [ValidatePattern('^\s*\S*\s*$')]
         [string]$InternalNumber,
 
         [Parameter(Mandatory, ValueFromPipelineByPropertyName)]
@@ -50,7 +51,7 @@ function New-Student {
         $first = ConvertTo-NormalizedText $FirstName
         $last = ConvertTo-NormalizedText $LastName
         if (-not $first -or -not $last) {
-            throw "Leerling '$InternalNumber': voornaam en naam mogen niet leeg zijn."
+            throw "Leerling '$InternalNumber$(if (-not $InternalNumber) { "$FirstName $LastName".Trim() })': voornaam en naam mogen niet leeg zijn."
         }
 
         [pscustomobject]@{

@@ -25,11 +25,11 @@ function Get-StateStudent {
 
     $where = @()
     $parameters = @{}
-    if ($InternalNumber) { $where += 'internal_number = @id'; $parameters.id = $InternalNumber }
+    if ($InternalNumber) { $where += 'students.internal_number = @id'; $parameters.id = $InternalNumber }
     if ($Status) { $where += 'status = @status'; $parameters.status = $Status }
     $filter = if ($where) { 'WHERE ' + ($where -join ' AND ') } else { '' }
 
-    Invoke-StateQuery -Database $Database -Parameters $parameters -Query "SELECT * FROM students $filter ORDER BY internal_number" |
+    Invoke-StateQuery -Database $Database -Parameters $parameters -Query "SELECT students.*, l.external_id AS list_number FROM students LEFT JOIN student_ids l ON l.source = 'Lijst' AND l.internal_number = students.internal_number $filter ORDER BY students.internal_number" |
         ForEach-Object {
             [pscustomobject]@{
                 PSTypeName     = 'Leerlingenbeheer.Student'
@@ -40,6 +40,7 @@ function Get-StateStudent {
                 GroupCode      = $_.group_code
                 BirthDate      = if ($_.birth_date) { [datetime]::ParseExact($_.birth_date, 'yyyy-MM-dd', $null) } else { $null }
                 Status         = $_.status
+                ListNumber     = $_.list_number   # nummer in de leerlingenlijst, als die er een heeft
                 UpdatedAt      = [datetime]::Parse($_.updated_at, $null, 'RoundtripKind')
             }
         }

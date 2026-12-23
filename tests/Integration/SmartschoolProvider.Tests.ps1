@@ -26,11 +26,12 @@ Describe 'Smartschool-provider tegen mock' -Tag 'Mock' {
 
         $state = (Invoke-ProviderOperation $p GetState).Output
         $state.Username | Should -Be 'emile.dubois'
+        $state.ExternalId | Should -Be 'emile.dubois'
         $state.ClassCode | Should -Be '1AA'
         $state.Enabled | Should -BeTrue
 
-        (Invoke-ProviderOperation $p MoveClass -ArgumentList '1001', '2AA', '2027-09-01').Status | Should -Be 'Succeeded'
-        (Invoke-ProviderOperation $p DisableAccount -ArgumentList '1001', '2027-06-30').Status | Should -Be 'Succeeded'
+        (Invoke-ProviderOperation $p MoveClass -ArgumentList 'emile.dubois', '2AA', '2027-09-01').Status | Should -Be 'Succeeded'
+        (Invoke-ProviderOperation $p DisableAccount -ArgumentList 'emile.dubois', '2027-06-30').Status | Should -Be 'Succeeded'
 
         $state = (Invoke-ProviderOperation $p GetState).Output
         $state.ClassCode | Should -Be '2AA'
@@ -46,7 +47,7 @@ Describe 'Smartschool-provider tegen mock' -Tag 'Mock' {
     It 'heractiveert een leerling na <_>' -ForEach 'Unregister', 'Inactive' {
         $provider = New-SmartschoolProvider -Settings @{ Enabled = $true; Url = $url; DisableMethod = $_ }
         Invoke-ProviderOperation $provider NewAccount -ArgumentList $student, 'emile.dubois', $null | Out-Null
-        Invoke-ProviderOperation $provider DisableAccount -ArgumentList '1001' | Out-Null
+        Invoke-ProviderOperation $provider DisableAccount -ArgumentList 'emile.dubois' | Out-Null
         (Invoke-ProviderOperation $provider GetState).Output.Enabled | Should -BeFalse
 
         $student.ClassCode = '2AA'
@@ -63,7 +64,12 @@ Describe 'Smartschool-provider tegen mock' -Tag 'Mock' {
         $r.Status | Should -Be 'Failed'
         $r.Error | Should -Match 'al in gebruik'
 
-        $r = Invoke-ProviderOperation $p MoveClass -ArgumentList '1001', '9ZZ'
+        # Zelfde intern nummer, andere naam: saveUser zou het account van iemand anders overschrijven.
+        $r = Invoke-ProviderOperation $p NewAccount -ArgumentList (New-Student -InternalNumber 1001 -FirstName 'X' -LastName 'Y' -ClassCode '1AA'), 'x.y', $null
+        $r.Error | Should -Match "'1001' is al in gebruik door 'emile.dubois'"
+        (Get-MockUser 1001).FirstName | Should -Be 'Émile'
+
+        $r = Invoke-ProviderOperation $p MoveClass -ArgumentList 'emile.dubois', '9ZZ'
         $r.Status | Should -Be 'Failed'
         $r.Error | Should -Match 'niet gevonden'
     }
@@ -71,7 +77,7 @@ Describe 'Smartschool-provider tegen mock' -Tag 'Mock' {
     It 'DisableMethod Inactive zet status zonder uitschrijving' {
         $inactive = New-SmartschoolProvider -Settings @{ Enabled = $true; Url = $url; DisableMethod = 'Inactive' }
         Invoke-ProviderOperation $inactive NewAccount -ArgumentList $student, 'e.d', $null | Out-Null
-        Invoke-ProviderOperation $inactive DisableAccount -ArgumentList '1001' | Out-Null
+        Invoke-ProviderOperation $inactive DisableAccount -ArgumentList 'e.d' | Out-Null
         (Get-MockUser 1001).Status | Should -Be 'inactive'
     }
 }

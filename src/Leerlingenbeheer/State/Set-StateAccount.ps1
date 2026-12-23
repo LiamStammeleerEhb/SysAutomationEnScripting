@@ -22,7 +22,10 @@ function Set-StateAccount {
         [string]$ClassCode,
 
         [Parameter(Mandatory)]
-        [bool]$Enabled
+        [bool]$Enabled,
+
+        # ID van het account op het platform. Leeg = het gekende ID behouden.
+        [string]$ExternalId
     )
 
     if (-not $PSCmdlet.ShouldProcess("${Provider}: $InternalNumber", 'State: account opslaan')) { return }
@@ -33,12 +36,13 @@ function Set-StateAccount {
         username = $Username
         class    = $ClassCode
         enabled  = [int]$Enabled
+        external = if ($ExternalId) { $ExternalId } else { $null }
         now      = [datetime]::UtcNow.ToString('o')
     } -Query @'
-INSERT INTO accounts (internal_number, provider, username, class_code, enabled, updated_at)
-VALUES (@id, @provider, @username, @class, @enabled, @now)
+INSERT INTO accounts (internal_number, provider, username, class_code, enabled, external_id, updated_at)
+VALUES (@id, @provider, @username, @class, @enabled, @external, @now)
 ON CONFLICT (internal_number, provider) DO UPDATE SET
     username = excluded.username, class_code = excluded.class_code,
-    enabled = excluded.enabled, updated_at = excluded.updated_at;
+    enabled = excluded.enabled, external_id = COALESCE(excluded.external_id, accounts.external_id), updated_at = excluded.updated_at;
 '@ | Out-Null
 }

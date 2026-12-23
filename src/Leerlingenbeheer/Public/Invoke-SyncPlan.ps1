@@ -73,6 +73,17 @@ function Invoke-SyncPlan {
                 throw $exception
             }
 
+            # Nieuwe nummers zijn uitgedeeld bij het plannen. Intussen aan iemand anders gegeven = nooit overschrijven.
+            if (-not $preview -and $Plan.PSObject.Properties['NewNumbers'] -and $Plan.NewNumbers) {
+                $existing = [Collections.Generic.HashSet[string]]::new([string[]]@(Get-StateStudent -Database $Database | ForEach-Object InternalNumber))
+                if (@($Plan.NewNumbers | Where-Object { $existing.Contains($_) })) {
+                    $exception = [InvalidOperationException]::new('Er kwamen intussen leerlingen bij; maak een nieuw plan.')
+                    $exception.Data['Refused'] = $true
+                    throw $exception
+                }
+            }
+
+            $accountIds = @{}   # platform -> (internnummer -> ID op dat platform), zie Resolve-AccountId
             $runId = Start-StateRun -Database $Database -Kind $Plan.Kind -Preview:$preview -Initiator $Initiator
             $passwords = @{}      # internnummer -> SecureString (enkel in geheugen)
             $exported = [ordered]@{}  # internnummer + gebruikersnaam -> exportregel, enkel als het wachtwoord echt gezet is
@@ -110,17 +121,24 @@ function Invoke-SyncPlan {
                         $result.Error = "Provider '$($item.Provider)' is niet geladen."
                     }
                     elseif ($PSCmdlet.ShouldProcess("$($item.Provider): $id ($($item.Reason))", $item.Operation)) {
+                        # Elk platform wordt aangesproken met zijn eigen ID, niet met ons nummer.
+                        $accountId = $null
+                        $lookupError = $null
+                        if (-not $isClass) {
+                            try { $accountId = Resolve-AccountId -Database $Database -Provider $p -InternalNumber $id -Cache $accountIds -Optional:($item.Operation -eq 'Create') }
+                            catch { $lookupError = $_.Exception.Message }
+                        }
                         switch ($item.Operation) {
                             'Create' {
                                 if ($PasswordExportPath -and -not $p.NoPassword -and -not $passwords.ContainsKey($id)) { $passwords[$id] = New-StudentPassword }
                                 $password = if (-not $p.NoPassword) { $passwords[$id] }
-                                $arguments = @($item.Student, $item.Username, $password) + $dateArg
+                                $arguments = @($item.Student, $item.Username, $password, $Plan.EffectiveDate, $accountId)
                             }
-                            'MoveClass' { $arguments = @($id, $item.ClassCode) + $dateArg }
-                            'Disable' { $arguments = @($id) + $dateArg }
+                            'MoveClass' { $arguments = @($accountId, $item.ClassCode) + $dateArg }
+                            'Disable' { $arguments = @($accountId) + $dateArg }
                             'EnsureClass' { $arguments = @($id) }
                         }
-                        if ($item.Operation -eq 'Create' -and $password) {
+                        if ($item.Operation -eq 'Create' -and $password -and -not $lookupError) {
                             # Vóór de oproep: valt het proces erna uit, dan staat het wachtwoord al in het bestand.
                             $pending = [pscustomobject]@{
                                 InternalNumber = $id
@@ -133,9 +151,11 @@ function Invoke-SyncPlan {
                             }
                             Write-PasswordJournal -Journal $journal -State Pending -Entry $pending
                         }
-                        $result = Invoke-ProviderOperation -Provider $p -Operation $operation -ArgumentList $arguments -Target $id -WhatIf:$false -Confirm:$false
+                        if ($lookupError) { $result.Status = 'Failed'; $result.Error = $lookupError }
+                        else { $result = Invoke-ProviderOperation -Provider $p -Operation $operation -ArgumentList $arguments -Target $id -WhatIf:$false -Confirm:$false }
                     }
 
+                    $account = $null
                     if ($p -and $item.Operation -eq 'Create' -and $result.Status -ne 'Skipped') {
                         # De provider kent de echte gebruikersnaam en weet of het wachtwoord gezet is, ook als een latere stap mislukte.
                         $account = @($result.Output) | Where-Object { $_ -and $_.PSObject.TypeNames -contains 'Leerlingenbeheer.AccountResult' } | Select-Object -Last 1
@@ -160,14 +180,24 @@ function Invoke-SyncPlan {
                     $result | Add-StateAuditEntry -Database $Database -RunId $runId
                     if ($result.Status -ne 'Succeeded') {
                         if ($result.Status -eq 'Failed') { Write-Warning "[$($item.Provider)] $($item.Operation) '$id' mislukt: $($result.Error)" }
+                        if ($account -and $account.PSObject.Properties['ExternalId'] -and $account.ExternalId) {
+                            # Het account bestaat al, enkel niet afgewerkt. ID onthouden, zodat een volgende run ditzelfde account afwerkt.
+                            try {
+                                Set-StateAccount -Database $Database -Provider $item.Provider -InternalNumber $id -Username $username `
+                                    -ClassCode $item.ClassCode -Enabled $false -ExternalId $account.ExternalId -WhatIf:$false -Confirm:$false
+                            }
+                            catch { Write-Error "[$($item.Provider)] ID van '$id' niet bewaard: $($_.Exception.Message)" }
+                        }
                         continue
                     }
                     if ($isClass) { continue }   # klassen zitten niet in de state
 
                     try {
                         $enabled = $item.Operation -ne 'Disable'
+                        # Geeft een platform geen eigen ID terug, dan is ons nummer daar het ID (contract).
+                        if ($item.Operation -eq 'Create') { $accountId = if ($account -and $account.PSObject.Properties['ExternalId'] -and $account.ExternalId) { "$($account.ExternalId)" } elseif ($accountId) { $accountId } else { $id } }
                         Set-StateAccount -Database $Database -Provider $item.Provider -InternalNumber $id -Username $username `
-                            -ClassCode $item.ClassCode -Enabled $enabled -WhatIf:$false -Confirm:$false
+                            -ClassCode $item.ClassCode -Enabled $enabled -ExternalId $accountId -WhatIf:$false -Confirm:$false
                     }
                     catch {
                         Write-Error "[$($item.Provider)] '$id' uitgevoerd maar state niet bijgewerkt: $($_.Exception.Message)"

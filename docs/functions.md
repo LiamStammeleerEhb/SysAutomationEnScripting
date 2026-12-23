@@ -6,11 +6,11 @@ In PowerShell: `Get-Help about_Leerlingenbeheer` (flow, `src/Leerlingenbeheer/en
 
 ## Objecten
 
-**`Leerlingenbeheer.Student`**: `InternalNumber` (sleutel), `FirstName`, `LastName`, `ClassCode` (uppercase, geen spaties), `GroupCode`, `BirthDate` (datum of `$null`).
+**`Leerlingenbeheer.Student`**: `InternalNumber` (sleutel; door ons gemaakt, `L00001`), `FirstName`, `LastName`, `ClassCode` (uppercase, geen spaties), `GroupCode`, `BirthDate` (datum of `$null`). Uit de state ook `ListNumber` (nummer uit de lijst).
 
 **`Leerlingenbeheer.Provider`**: `Name`, `Context` (hashtable), `GetState`, `NewAccount`, `DisableAccount`, `MoveClass`, `EnsureClass` (scriptblocks; `EnsureClass` kan `$null` zijn), `NoEffectiveDate` (platform voert alles meteen uit: AD, Graph).
 
-**`Leerlingenbeheer.Account`**: `Provider`, `InternalNumber`, `Username`, `ClassCode`, `Enabled`, `UpdatedAt`.
+**`Leerlingenbeheer.Account`**: `Provider`, `InternalNumber`, `ExternalId` (ID op dat platform), `Username`, `ClassCode`, `Enabled`, `UpdatedAt`.
 
 **`Leerlingenbeheer.Run`**: `RunId`, `Kind`, `Preview`, `Status` (`Running`/`Succeeded`/`PartiallyFailed`/`Failed`), `StartedAt`, `FinishedAt`, `Succeeded`/`Failed`/`Skipped` (tellingen), `Audit`.
 
@@ -48,18 +48,30 @@ $config = Import-SchoolConfig -Path ./config/school.psd1 -Database ./data/state.
 ```
 
 ### New-Student
-Maakt één leerlingobject. Trimt, reduceert spaties, klas- en groepcode naar uppercase. Gooit een fout bij lege voor- of achternaam of bij een internnummer met spaties. Accepteert pipeline-input op eigenschapsnaam.
+Maakt één leerlingobject. Trimt, reduceert spaties, klas- en groepcode naar uppercase. Gooit een fout bij lege voor- of achternaam of bij een internnummer met spaties. Zonder nummer: `Resolve-StudentIdentity` geeft er een. Accepteert pipeline-input op eigenschapsnaam.
 ```powershell
 New-Student -InternalNumber 1001 -FirstName 'Émile' -LastName 'Dubois' -ClassCode '1aa'
 ```
 
 ### Import-StudentList
 Leest `.csv` (scheidingsteken `;` of `,` automatisch, of `-Delimiter`; codering: zie `Read-CsvFile`) of `.xlsx`. Herkent Nederlandse en Engelse kolomnamen; `-ColumnMap` voegt extra namen toe. Geboortedatum: `dd/MM/yyyy`, `d/M/yyyy`, `yyyy-MM-dd`, `dd-MM-yyyy`.
-- Verplichte kolommen: internnummer, voornaam, naam, klas. Ontbreekt er een: exception. Meldingen gebruiken Nederlandse veldnamen.
+- Verplichte kolommen: voornaam, naam, klas. Optioneel: internnummer, gebruikersnaam, geboortedatum, groep. Elk object krijgt `RowNumber` en `Username` erbij. Ontbreekt er een: exception. Meldingen gebruiken Nederlandse veldnamen.
 - Ongeldige rij: non-terminating error met rijnummer, import gaat verder.
 - Dubbel internnummer: waarschuwing, eerste blijft.
 ```powershell
 Import-StudentList -Path ./in/lijst.csv -ColumnMap @{ ClassCode = 'Klas 2026' } -ErrorVariable fouten
+```
+
+### Resolve-StudentIdentity
+`-Student[] -Database [-Answer @{}] [-AlwaysAsk]`. Zoekt bij elke rij de leerling die al bestaat, en geeft anders een nieuw nummer (hoogste `L`-nummer + 1). Wijzigt niets. `Import-SyncInput` roept dit aan.
+- Volgorde: antwoord, eigen nummer, nummer uit een vorige lijst, gebruikersnaam, exacte naam (hoofdletters en spaties tellen niet).
+- Meerdere leerlingen met dezelfde naam: de geboortedatum beslist, dan de klas, dan of er maar één overblijft.
+- Vraag (`Questions`: `Key`, `Student`, `Candidates`) bij: zelfde naam maar andere geboortedatum of ander lijstnummer, een uitgeschreven naamgenoot, accenten, tikfouten, voornaam en naam omgewisseld, of meerdere mogelijke leerlingen. Wie zelf al in de lijst herkend is, telt niet mee.
+- `-Answer`: rijnummer → internnummer of `NIEUW`. `-AlwaysAsk`: een gelijke naam is altijd een vraag (formulier voor één leerling).
+- Teruggave: `Students`, `Matches` (herkend zonder nummer: `Name`, `KnownName`, `How`, …), `Questions`, `Errors`, `Warnings`. Dezelfde rij twee keer: met geboortedatum overgeslagen met waarschuwing, zonder een fout.
+```powershell
+$r = Resolve-StudentIdentity -Student (Import-StudentList ./examples/leerlingen2.csv) -Database $db
+$r.Questions | ForEach-Object { "$($_.Key): $($_.Student.LastName)" }
 ```
 
 ### New-AccountProvider
@@ -67,17 +79,19 @@ Maakt een provider die het contract implementeert. De vier kernoperaties zijn ve
 
 | Operatie | Argumenten | Teruggave |
 |---|---|---|
-| `GetState` | `$Context` | objecten met `InternalNumber`, `Username`, `ClassCode`, `Enabled` |
-| `NewAccount` | `$Context, $Student, $Username, $Password` | `Leerlingenbeheer.AccountResult` (`Username`, `PasswordSet`), of niets |
-| `DisableAccount` | `$Context, $InternalNumber` | vrij |
-| `MoveClass` | `$Context, $InternalNumber, $ClassCode` | vrij |
+| `GetState` | `$Context` | alle accounts die het platform toont: `ExternalId`, `InternalNumber` (leeg als het er niet staat), `Username`, `ClassCode`, `Enabled` |
+| `NewAccount` | `$Context, $Student, $Username, $Password, $EffectiveDate, $AccountId` | `Leerlingenbeheer.AccountResult` (`ExternalId`, `Username`, `PasswordSet`), of niets |
+| `DisableAccount` | `$Context, $AccountId, $EffectiveDate` | vrij |
+| `MoveClass` | `$Context, $AccountId, $ClassCode, $EffectiveDate` | vrij |
 | `EnsureClass` (optioneel) | `$Context, $ClassCode` | vrij; idempotent, enkel bij jaarovergang |
 
-**`NewAccount` op een account dat al bestaat** (gevonden op internnummer):
+**`AccountId`** = het ID van het account op dat platform (`ExternalId`), bewaard per leerling en platform. Leeg bij `NewAccount` = wij kennen er nog geen account. Is de gebruikersnaam dan bezet, dan mag de provider dat account enkel overnemen als ons nummer erop staat (door ons gemaakt, bv. een run die uitviel). Anders: fout, niets wijzigen. Een platform zonder eigen ID geeft geen `ExternalId`; dan telt ons nummer.
+
+**`NewAccount` op een account dat al bestaat** (gevonden op `AccountId`):
 - Actief: gebruikersnaam en wachtwoord blijven, enkel klas en klasgroep worden rechtgezet. `PasswordSet = $false`. In de audit staat dan "Bestond al en was actief".
 - Uitgeschakeld (heractivatie): gebruikersnaam blijft, nieuw startwachtwoord. `PasswordSet = $true`.
 - Mislukt een stap nadat het wachtwoord gezet is: het resultaat in `Exception.Data['Account']` zetten. De kern zet het wachtwoord dan toch op de lijst; een volgende run laat het account ongemoeid.
-- `AccountResult` in een eigen provider: `[pscustomobject]@{ PSTypeName = 'Leerlingenbeheer.AccountResult'; Username = ...; PasswordSet = ... }`. Zonder: de geplande naam telt, en het wachtwoord geldt als gezet bij succes.
+- `AccountResult` in een eigen provider: `[pscustomobject]@{ PSTypeName = 'Leerlingenbeheer.AccountResult'; ExternalId = ...; Username = ...; PasswordSet = ... }`. Zonder: de geplande naam telt, en het wachtwoord geldt als gezet bij succes.
 
 Kenmerken: `-NoEffectiveDate` (voert alles meteen uit) en `-NoPassword` (krijgt geen wachtwoord en telt niet mee voor het wachtwoordbestand).
 
@@ -96,7 +110,7 @@ $providers = Initialize-AccountProvider -Config $config
 ```
 
 ### New-SyncPlan
-`-Student[] -Database -Provider[] [-Config] [-CompareLive] [-IncludeNoChange] [-Kind Import] [-EffectiveDate] [-Repeater[]] [-Promotion[]] [-InternalNumber[]]`. Wijzigt niets. Bron = state-DB.
+`-Student[] -Database -Provider[] [-Config] [-CompareLive] [-IncludeNoChange] [-Kind Import] [-EffectiveDate] [-Repeater[]] [-Promotion[]] [-InternalNumber[]] [-Partial]`. Wijzigt niets. Bron = state-DB. Elke leerling moet een nummer hebben (`Resolve-StudentIdentity`).
 
 | Situatie (per leerling × provider) | Actie |
 |---|---|
@@ -115,6 +129,8 @@ $providers = Initialize-AccountProvider -Config $config
   - meer dan 30% van de actieve leerlingen uitgeschreven (vanaf 10 actieve), of meer dan de helft bij minder leerlingen (niet bij doorschuiven via de mapping). Het plan krijgt dan `MassDisable = $true` en `Invoke-SyncPlan` weigert zonder `-AllowMassDisable`;
   - een klas met minstens 2 actieve leerlingen die volledig uitgeschreven wordt, behalve laatstejaars bij `JaarOvergang` (`Graduated`, of `$null` in `ClassProgression`);
   - klassen die niet in `ClassProgression` en niet in de state voorkomen (enkel met een mapping).
+- `-Partial` (enkel bij `Import`): de lijst is een aanvulling; wie er niet in staat, blijft zoals hij is.
+- `NewNumbers` op het plan: nummers die dit plan uitdeelt. Heeft intussen iemand anders zo'n nummer, dan weigert `Invoke-SyncPlan` (`Refused`).
 - `-InternalNumber`: enkel deze leerlingen plannen. Anderen blijven volledig buiten het plan (`Items`, `Students`, `Leavers`, `Promotions`, drift), ook met mislukte of openstaande acties. Wie opgegeven is maar niet in `-Student` staat, wordt uitgeschreven. Niet samen met `-Repeater`; een lege waarde is een exception.
 - `-Repeater` (blijvers, enkel bij `JaarOvergang`, anders exception), per internnummer:
 
@@ -136,7 +152,7 @@ $plan.Items | Format-Table Provider, Operation, InternalNumber, Username, ClassC
 `-Plan (pipeline) -Database -Provider[] [-PasswordExportPath] [-ExpectedState] [-Initiator] [-AllowMassDisable] [-WhatIf]`. Run-soort en ingangsdatum komen uit het plan. Geeft de `Run` terug (met audit).
 1. `Start-StateRun` (preview bij `-WhatIf`).
 2. Leerlingen uit het plan opslaan (`Active`).
-3. Items in volgorde `EnsureClass` → `Create` → `MoveClass` → `Disable`; `EnsureClass` krijgt de klascode als target en schrijft geen state; per item `Invoke-ProviderOperation` + auditregel. Bij succes: `Set-StateAccount`. Fout = waarschuwing, volgende item gaat door. Provider niet meegegeven = `Failed` in audit.
+3. Items in volgorde `EnsureClass` → `Create` → `MoveClass` → `Disable`; `EnsureClass` krijgt de klascode als target en schrijft geen state; per item `Invoke-ProviderOperation` + auditregel. Bij succes: `Set-StateAccount`, met het ID van het platform. Kennen we dat ID niet (database van vóór versie 5), dan zoekt `Resolve-AccountId` het één keer op via de gebruikersnaam. Fout = waarschuwing, volgende item gaat door. Provider niet meegegeven = `Failed` in audit.
 4. `Leavers` → status `Left`; `Promotions` → tabel `promotions` (`Set-StatePromotion`, `AlreadyDone` overgeslagen).
 5. `Complete-StateRun` (status uit audit; exception = `Failed`).
 
@@ -289,9 +305,10 @@ Elke aanvraag gaat eerst door één middleware: headers, Host-controle, sessie, 
 | `GET /leerlingen?zoek=&klas=&status=&pagina=` | zoeken en filteren; `status` = `actief` (standaard), `uitgeschreven`, `afwijkend`, `alle`; 100 per pagina |
 | `GET /leerling?nummer=` | detail: toestand per platform, laatste fout, formulieren, geschiedenis |
 | `POST /leerling` | M; `actie` = `klas`, `uitschrijven` of `keuze` (B) → plan voor die leerling |
-| `GET/POST /leerlingen/toevoegen` | één leerling toevoegen of opnieuw inschrijven → plan |
+| `GET/POST /leerlingen/toevoegen` | één leerling toevoegen of opnieuw inschrijven → plan; lijkt de naam op een bestaande leerling, dan vraagt het formulier het (`InternalNumber` = nummer of `NIEUW`) |
 | `POST /jaarovergang/keuzes` | B; beslissingen (`keuze:<internnummer>`: klas, `BLIJVER`, `UITSCHRIJVEN`, of leeg = nog niet beslist) van wachtenden → plan |
-| `GET/POST /import` | B; lijst opladen (.csv/.xlsx) → plan |
+| `GET/POST /import` | B; lijst opladen (.csv/.xlsx), `soort` = `volledig` of `aanvulling` → plan, of vragen bij twijfel |
+| `POST /import/vragen` | B; antwoorden (`rij:<rijnummer>` = nummer of `NIEUW`) → plan. Enkel voor wie de lijst oplaadde, tot een uur erna |
 | `GET/POST /jaarovergang` | B; ingangsdatum, beslissing per klas (`klas:<klascode>`) en per leerling (`keuze:<internnummer>`), keuze- en blijverslijst (.csv) → plan; wie nog niet beslist is. Voorrang: leerling, lijst, klas |
 | `GET /plan/<id>` | plan, voortgang of rapport, naargelang de status. M: enkel eigen plannen voor één leerling, anders 404 (ook bij POST) |
 | `POST /plan/<id>` | goedkeuren; uitvoering in een Pode-taak op de achtergrond |
@@ -316,6 +333,7 @@ Een plan staat enkel in het geheugen van de server: `Open` → `Running` → `Do
 | `Save-WebUpload` | type (extensie + inhoud) en grootte (5 MB) controleren, wegschrijven onder een eigen tijdelijke naam |
 | `Add-WebStudentPlan` | `Move`, `Leave`, `Add` (`New-StudentPlan`) of `Choice` (`New-ClassChoicePlan`); klas moet in `Get-WebClass` staan |
 | `Add-WebPlan` | uploads → `Import-SyncInput` → `New-SyncPlan`; verwijdert de uploads altijd; geeft het plan-ID |
+| `Add-WebImport` | lijst → `Add-WebPlan`; bij twijfel blijft de lijst op de server tot alles beantwoord is |
 | `Get-WebPlanProblem` | waarom een open plan niet meer mag: andere uitvoering bezig, ouder dan een uur, config of state gewijzigd |
 | `Approve-WebPlan` | zet `Open` op `Running` onder een slot; `$true` voor precies één oproep |
 | `Invoke-WebPlan` | rollback-bestand (jaarovergang), dan `Invoke-SyncPlan -ExpectedState`; zet run-ID en bestandspaden op het plan |
@@ -360,11 +378,11 @@ Wijzigen gebeurt onder hetzelfde slot als een uitvoering, en verandert de vinger
 
 ## State (SQLite)
 
-Schema: `src/Leerlingenbeheer/State/Sql/NNN-*.sql`. Versie in `PRAGMA user_version`. Wijziging = nieuw bestand, nooit een bestaand aanpassen. Tabellen: `students`, `accounts` (PK internnummer+provider, unieke gebruikersnaam per provider), `runs`, `audit` (geen wachtwoorden, enkel internnummer), `promotions` (v2; PK internnummer+schooljaar, status `Pending`/`Promoted`/`Repeated`/`Graduated`, laatste run), `web_users` (v3; gebruikers van de webinterface), `extensions`, `secrets` (versleuteld) en `settings_log` (v4). `runs.initiator` (v3) = wie de run startte.
+Schema: `src/Leerlingenbeheer/State/Sql/NNN-*.sql`. Versie in `PRAGMA user_version`. Wijziging = nieuw bestand, nooit een bestaand aanpassen. Tabellen: `students`, `accounts` (PK internnummer+provider, unieke gebruikersnaam per provider), `runs`, `audit` (geen wachtwoorden, enkel internnummer), `promotions` (v2; PK internnummer+schooljaar, status `Pending`/`Promoted`/`Repeated`/`Graduated`, laatste run), `web_users` (v3; gebruikers van de webinterface), `extensions`, `secrets` (versleuteld) en `settings_log` (v4), `accounts.external_id` en `student_ids` (v5; ID's uit andere bronnen per leerling: `Lijst`, later WISA). `runs.initiator` (v3) = wie de run startte.
 
 | Functie | Export | Doel |
 |---|---|---|
-| `Initialize-StateDatabase -Path` | ja | Maakt map + database, past ontbrekende migraties toe (elk in een transactie). Idempotent. Geeft het pad terug. |
+| `Initialize-StateDatabase -Path` | ja | Maakt map + database, past ontbrekende migraties toe (elk in een transactie). Maakt eerst een kopie `<database>.v<n>.bak` van een bestaande database. Versie 5 geeft elke leerling een eigen nummer; het oude blijft bekend als nummer uit de lijst. Idempotent. Geeft het pad terug. |
 | `Get-StateStudent -Database [-InternalNumber] [-Status Active\|Left]` | ja | Student-objecten + `Status`, `UpdatedAt`. |
 | `Get-StateAccount -Database [-Provider] [-InternalNumber]` | ja | Account-objecten, zelfde vorm als provider-`GetState`. |
 | `Get-StateRun -Database [-RunId] [-Last 20] [-IncludeAudit]` | ja | Runs met tellingen en `Initiator`, nieuwste eerst. |
@@ -376,7 +394,7 @@ Schema: `src/Leerlingenbeheer/State/Sql/NNN-*.sql`. Versie in `PRAGMA user_versi
 | `Get-StatePromotion -Database [-SchoolYear] [-Status] [-RunId]` | ja | Doorschuifregistratie; bv. wie nog op een keuze wacht (`-Status Pending`). |
 | `Set-StatePromotion -Database -RunId -Promotion` | nee | Upsert per leerling+schooljaar (pipeline); `AlreadyDone` overgeslagen. |
 | `Set-StateStudent -Database -Student [-Status]` | nee | Upsert op internnummer. `-WhatIf` ondersteund. |
-| `Set-StateAccount -Database -Provider -InternalNumber -Username -ClassCode -Enabled` | nee | Upsert per provider. Faalt bij onbekende leerling of dubbele gebruikersnaam. |
+| `Set-StateAccount -Database -Provider -InternalNumber -Username -ClassCode -Enabled [-ExternalId]` | nee | Upsert per provider. Faalt bij onbekende leerling of dubbele gebruikersnaam. |
 | `Start-StateRun -Database -Kind Import\|JaarOvergang\|Manual [-Preview]` | nee | Nieuwe run, geeft run-ID. |
 | `Add-StateAuditEntry -Database -RunId -Result` | nee | `OperationResult` (pipeline) naar audit. |
 | `Complete-StateRun -Database -RunId [-Status]` | nee | Sluit run af; status afgeleid uit audit als niet opgegeven. Faalt bij onbekende of al afgesloten run. |
@@ -420,7 +438,7 @@ Get-StateRun -Database $db -Last 1 -IncludeAudit | Select-Object -ExpandProperty
 | `DisableMethod` | `Unregister` | `Unregister` = `unregisterStudent`, `Inactive` = `setAccountStatus inactive` |
 | `ForcePasswordChange` | `$true` | `changePasswordAtNextLogin` bij `savePassword` |
 
-Mapping: `GetState` → `getAllAccountsExtended`; `NewAccount` → `getUserDetails` (bestaat het al?), dan `saveUser` (+ `savePassword` als er een wachtwoord is) + `saveUserToClass` + `setAccountStatus active` als laatste stap. Een nieuw account krijgt zijn wachtwoord al in `saveUser`. Is het account al actief, dan enkel `saveUserToClass` als de klas verschilt; `DisableAccount` → zie `DisableMethod`; `MoveClass` → `saveUserToClass`. Is niet na te gaan of een account bestaat, dan mislukt de actie zonder iets te wijzigen. `NewAccount` is idempotent; faalt de klastoewijzing, dan herstelt een nieuwe run dat.
+Mapping: `GetState` → `getAllAccountsExtended`; het ID is de gebruikersnaam. `NewAccount` → `getUserDetails` (bestaat het al?), dan voor een nieuw account `saveUser`, voor een bestaand enkel `savePassword` als er een wachtwoord is, + `saveUserToClass` + `setAccountStatus active` als laatste stap. Een nieuw account krijgt zijn wachtwoord al in `saveUser`. Is het account al actief, dan enkel `saveUserToClass` als de klas verschilt; `DisableAccount` → zie `DisableMethod`; `MoveClass` → `saveUserToClass`. Is niet na te gaan of een account bestaat, dan mislukt de actie zonder iets te wijzigen. `NewAccount` is idempotent; faalt de klastoewijzing, dan herstelt een nieuwe run dat.
 ```powershell
 $ss = New-SmartschoolProvider -Settings $config.Providers.Smartschool
 Invoke-ProviderOperation $ss GetState
@@ -477,7 +495,7 @@ Eén CSV met alle leerlingen, UTF-8 met BOM, gesorteerd per klas en naam.
 
 | Sleutel | Standaard | Betekenis |
 |---|---|---|
-| `Path` | — (verplicht) | bestand; relatief = vanaf de projectmap |
+| `Path` | — (verplicht) | bestand; het ID is ons eigen nummer, want het bestand is van ons; relatief = vanaf de projectmap |
 | `Delimiter` | `;` | één teken |
 | `Columns` | Nederlandse namen | veld → kolomnaam, voor `InternalNumber`, `Username`, `LastName`, `FirstName`, `ClassCode`, `Status` |
 
@@ -495,11 +513,11 @@ Koppelt met een programma dat een JSON-API heeft, volledig via instellingen (`pr
 | `CreateMethod`, `CreatePath` | `POST`, `/users` | aanmaken; `{internnummer}` mag in het pad |
 | `UpdateMethod`, `UpdatePath` | `PATCH`, `/users/{id}` | klas wijzigen, uitschakelen, heractiveren. `PUT` stuurt het hele record mee, ook velden die wij niet beheren |
 | `DisablePath` | leeg | aparte POST om uit te schakelen, bv. `/users/{id}/deactivate` |
-| `Fields` | `id`, `external_id`, `username`, `first_name`, `last_name`, `class`, `active` | veldnamen; punt = niveau dieper; `-` = niet gekend (enkel `Username`, `FirstName`, `LastName`) |
+| `Fields` | `id`, `external_id`, `username`, `first_name`, `last_name`, `class`, `active` | veldnamen; punt = niveau dieper; `-` = niet gekend (enkel `InternalNumber`, `Username`, `FirstName`, `LastName`; nummer en gebruikersnaam niet allebei) |
 | `ActiveValue`, `InactiveValue` | `true`, `false` | statuswaarden; `true`/`false` als boolean, de rest als tekst |
 
-- Koppeling op het internnummer. De lijst wordt één keer per uitvoering gelezen; bestaat het nummer al, dan wordt het account bijgewerkt in plaats van aangemaakt. Accounts zonder internnummer (bv. leerkrachten) blijven ongemoeid.
-- Liever stoppen dan dubbel aanmaken: fout bij een onvolledige lijst (`total` groter dan gelezen), pagina's in een lus, een ontbrekend veld voor het internnummer of een dubbel nummer. Een nieuw account wordt nagekeken in het antwoord, of anders in de lijst.
+- Koppeling op het ID van het programma (veld `Id`). De lijst wordt één keer per uitvoering gelezen. Ons nummer gaat enkel mee als het programma er een veld voor heeft. Accounts van anderen (bv. leerkrachten) blijven ongemoeid: is een gebruikersnaam bezet, dan is dat een fout.
+- Liever stoppen dan dubbel aanmaken: fout bij een onvolledige lijst (`total` groter dan gelezen), pagina's in een lus, een ontbrekend veld voor het ID of een dubbel ID. Een nieuw account wordt nagekeken in het antwoord, of anders in de lijst.
 - 429 (te veel aanvragen) wordt tot 3 keer herhaald, met `Retry-After`. Redirects worden niet gevolgd. Het geheim wordt uit foutmeldingen gehaald.
 - Niet mogelijk: OAuth-aanmelding, meerdere aanroepen per leerling, een klas als intern nummer van het programma, verwijderen (`DELETE`). Daarvoor: een eigen module.
 
@@ -517,13 +535,13 @@ Koppelt met een programma dat een JSON-API heeft, volledig via instellingen (`pr
 | `ClassGroupFormat` | — | bv. `LL-{0}`: klasgroep per klas. Leeg = enkel OU |
 | `ForcePasswordChange` | `$true` | `ChangePasswordAtLogon` bij aanmaken/heractiveren |
 
-Koppeling via `employeeID` = internnummer. Klas-OU moet bestaan; enkel `EnsureClass` (jaarovergang) maakt ze aan. DN's in de config exact zoals in AD.
+Koppeling via `ObjectGUID`. Wat wij maken, krijgt ook ons nummer in `employeeID`: enkel een label, nodig om een run af te maken die uitviel. Klas-OU moet bestaan; enkel `EnsureClass` (jaarovergang) maakt ze aan. DN's in de config exact zoals in AD.
 
 | Operatie | AD |
 |---|---|
-| `GetState` | `Get-ADUser` met `employeeID` onder `StudentsOU` en `DisabledOU`; klas = OU direct onder `StudentsOU`, anders leeg |
+| `GetState` | alle gebruikers onder `StudentsOU` en `DisabledOU`; klas = OU direct onder `StudentsOU`, anders leeg |
 | `NewAccount` | nieuw → `New-ADUser` (Name = gebruikersnaam, actief enkel met wachtwoord). Bestaat al → klasgroep, verplaatsen, en enkel als het uitgeschakeld was: nieuw wachtwoord en enable |
-| `DisableAccount` | disable, uit klasgroep, naar `DisabledOU`. Onbekend internnummer = fout |
+| `DisableAccount` | disable, uit klasgroep, naar `DisabledOU`. Account bestaat niet meer = fout |
 | `MoveClass` | klasgroep wisselen, dan naar klas-OU. In die volgorde: mislukt de groep, dan herhaalt een volgende run alles |
 | `EnsureClass` | klas-OU onder `StudentsOU` aanmaken als ze ontbreekt; met `ClassGroupFormat` ook de klasgroep (Global, Security) in die OU. Geeft de OU-DN |
 
@@ -531,7 +549,7 @@ Koppeling via `employeeID` = internnummer. Klas-OU moet bestaan; enkel `EnsureCl
 
 | Functie | Doel |
 |---|---|
-| `Find-ADStudentUser` | account op `employeeID`; `-Required` = fout als het ontbreekt; meerdere = fout |
+| `Find-ADStudentUser` | account op `-AccountId` (GUID) of `-Username`; `-Required` = fout als het ontbreekt |
 | `Resolve-ADClassOU` | DN van de klas-OU, fout als die niet bestaat |
 | `Get-ADStudentClass` | klascode uit DN, of `$null` |
 | `Get-ADParentPath` | DN van de container |
@@ -563,9 +581,9 @@ App-rechten (application, admin consent): `User.ReadWrite.All`; `User-PasswordPr
 
 | Operatie | Graph |
 |---|---|
-| `GetState` | `GET /users?$filter=employeeType eq '<EmployeeType>'` (paging); klas = `department`, gebruikersnaam = UPN vóór `@`. Zonder `employeeId` = waarschuwing, genegeerd |
-| `NewAccount` | nieuw → controle UPN vrij, `POST /users` (`employeeId`, `employeeType`, `department`, `usageLocation`, `passwordProfile`), klasgroep. Zonder startwachtwoord: onbekend random wachtwoord en `accountEnabled = false` (zoals AD). Bestaat al (op `employeeId`) → klasgroep, dan `PATCH` klas, en enkel als het uitgeschakeld was: enable en nieuw wachtwoord. UPN van een ander internnummer = fout |
-| `DisableAccount` | `accountEnabled = false`, sessies intrekken, uit klasgroep. `department` blijft (laatste klas). Onbekend internnummer = fout |
+| `GetState` | `GET /users?$filter=employeeType eq '<EmployeeType>'` (paging); klas = `department`, gebruikersnaam = UPN vóór `@`. Koppeling = object-ID |
+| `NewAccount` | nieuw → controle UPN vrij, `POST /users` (`employeeId`, `employeeType`, `department`, `usageLocation`, `passwordProfile`), klasgroep. Zonder startwachtwoord: onbekend random wachtwoord en `accountEnabled = false` (zoals AD). Bestaat al (op object-ID) → klasgroep, dan `PATCH` klas, en enkel als het uitgeschakeld was: enable en nieuw wachtwoord. UPN van iemand anders = fout |
+| `DisableAccount` | `accountEnabled = false`, sessies intrekken, uit klasgroep. `department` blijft (laatste klas). Account bestaat niet meer = fout |
 | `MoveClass` | klasgroep wisselen, dan `PATCH department`. Klasgroep ontbreekt = fout |
 | `EnsureClass` | enkel met `ClassGroupFormat`: beveiligingsgroep aanmaken als ze ontbreekt. Geeft groeps-id |
 
@@ -577,7 +595,7 @@ App-rechten (application, admin consent): `User.ReadWrite.All`; `User-PasswordPr
 | `Get-GraphAccessToken` | token via client assertion; cache in `$Context.Token` tot 5 min voor verloop; `-Refresh` |
 | `New-GraphClientAssertion` | JWT (RS256, `x5t`), 10 min geldig |
 | `Get-GraphCertificate` | certificaat met private key uit pfx of store |
-| `Find-GraphStudentUser` | account op `employeeId` of `-UserPrincipalName`; `-Required`; meerdere = fout |
+| `Find-GraphStudentUser` | account op `-AccountId` (object-ID) of `-UserPrincipalName`; `-Required` |
 | `Get-GraphGroupId` | groep op `displayName`, of `$null` |
 | `Set-GraphStudentClassGroup` | klasgroep oud → nieuw; al lid / geen lid meer = ok; 404 op nieuw account → tot 3 keer opnieuw (replicatie) |
 
@@ -596,3 +614,5 @@ Webinterface: `tests/Unit/WebInterface.Tests.ps1` (logica en pagina's met fake p
 `tests/Unit/Help.Tests.ps1`: per geëxporteerde functie synopsis, beschrijving per parameter (ook inline `#`-commentaar in `param()` telt) en een voorbeeld; `about_Leerlingenbeheer` vindbaar.
 
 `tests/Unit/ADProvider.Tests.ps1`: stubs voor de AD-cmdlets (globale functies, enkel als de module ontbreekt) zodat Pester ze kan mocken.
+
+`tests/Unit/StudentIdentity.Tests.ps1`: leerlingen herkennen, `-Partial`, vragen en het ID per platform (`Resolve-AccountId`).

@@ -58,7 +58,7 @@ function New-StudentPlan {
         $new = $Student
         if ($current) {
             $name = "$($current.FirstName) $($current.LastName)"
-            if ($current.Status -eq 'Active') { throw "Internnummer '$id' is al actief: $name, $($current.ClassCode). Wijzig die leerling in plaats van een nieuwe toe te voegen." }
+            if ($current.Status -eq 'Active') { throw "$name ($id) is al actief in $($current.ClassCode). Wijzig die leerling in plaats van een nieuwe toe te voegen." }
             $warnings.Add("$name ($id) was uitgeschreven en wordt geheractiveerd: zelfde account en gebruikersnaam, nieuw startwachtwoord.")
             if ($name -ne "$($Student.FirstName) $($Student.LastName)") {
                 $warnings.Add("Internnummer '$id' hoorde bij $name, niet bij $($Student.FirstName) $($Student.LastName). Klopt het nummer?")

@@ -48,7 +48,7 @@ Describe 'Codering van CSV-bestanden' {
 
 Describe 'Foutmeldingen van de leerlingenlijst' {
     It 'noemt velden in het Nederlands' {
-        { Import-StudentList -Path (Write-List "Voornaam;Klas`nA;1A" $utf8) } | Should -Throw '*Internnummer, Naam*'
+        { Import-StudentList -Path (Write-List "Voornaam;Klas`nA;1A" $utf8) } | Should -Throw '*Naam*'
         Import-StudentList -Path (Write-List "Internnummer;Voornaam;Naam;Klas`n1;;;1A`n10 01;A;B;1A" $utf8) -ErrorVariable err -ErrorAction SilentlyContinue | Out-Null
         "$($err[0])" | Should -Be 'Rij 2: lege verplichte velden: Voornaam, Naam.'
         "$($err[1])" | Should -Be "Rij 3: internnummer '10 01' bevat een spatie."

@@ -39,6 +39,7 @@ function New-SmartschoolProvider {
                 -Parameters ([ordered]@{ code = $Context.RootGroup; recursive = '1' })
             @($json | ConvertFrom-Json) | Where-Object { "$($_.basisrol)" -eq $Context.BaseRole } | ForEach-Object {
                 [pscustomobject]@{
+                    ExternalId     = $_.gebruikersnaam   # de API kent geen ander vast ID dan gebruikersnaam en intern nummer
                     InternalNumber = "$($_.internnummer)"
                     Username       = $_.gebruikersnaam
                     ClassCode      = $_.klas
@@ -47,35 +48,50 @@ function New-SmartschoolProvider {
             }
         } `
         -NewAccount {
-            param($Context, $Student, $Username, [securestring]$Password, $EffectiveDate)
+            param($Context, $Student, $Username, [securestring]$Password, $EffectiveDate, $AccountId)
             $id = $Student.InternalNumber
             # saveUser overschrijft een bestaand account zonder te waarschuwen: eerst kijken.
-            $existing = Get-SmartschoolStudent -Context $Context -InternalNumber $id
+            $existing = if ($AccountId) {
+                $found = Get-SmartschoolStudent -Context $Context -Identifier $AccountId
+                if ($found -and $found.Username -eq $AccountId) { $found }   # userIdentifier kan ook een intern nummer zijn
+            }
+            if (-not $existing) {
+                # Bezette naam of bezet nummer: enkel overnemen als allebei kloppen, dan maakten wij het (bv. een run die uitviel).
+                foreach ($identifier in $Username, $id) {
+                    $found = Get-SmartschoolStudent -Context $Context -Identifier $identifier
+                    if (-not $found) { continue }
+                    if ($found.Username -ne $Username -or $found.InternalNumber -ne $id) {
+                        throw "Smartschool: '$identifier' is al in gebruik door '$($found.Username)' (intern nummer '$($found.InternalNumber)') en is niet gekoppeld aan deze leerling. Er is niets gewijzigd."
+                    }
+                    $existing = $found
+                }
+            }
             $name = if ($existing) { $existing.Username } else { $Username }
-            $class = [ordered]@{ userIdentifier = $id; class = $Student.ClassCode; officialDate = ConvertTo-SmartschoolDate $EffectiveDate }
+            $class = [ordered]@{ userIdentifier = $name; class = $Student.ClassCode; officialDate = ConvertTo-SmartschoolDate $EffectiveDate }
             if ($existing -and $existing.Enabled) {
                 # Al actief, dus in gebruik: gebruikersnaam, wachtwoord en gegevens niet aanraken.
                 if ($existing.ClassCode -ne $Student.ClassCode) { Invoke-SmartschoolCall -Settings $Context -Method 'saveUserToClass' -Parameters $class | Out-Null }
-                return New-AccountResult -Username $name -PasswordSet $false
+                return New-AccountResult -ExternalId $name -Username $name -PasswordSet $false
             }
 
             $plain = if ($Password) { ConvertFrom-SecureString $Password -AsPlainText } else { '' }   # enkel op het moment van verzenden
+            # Een bestaand account krijgt geen saveUser: dat zou zijn gegevens overschrijven.
             # Volgorde = signatuur uit de API-documentatie (rpc-stijl). Een nieuw account krijgt meteen zijn wachtwoord:
             # mislukt een latere stap, dan bestaat er nooit een actief account met een onbekend wachtwoord.
             $user = [ordered]@{
-                internnumber = $id; username = $name; passwd1 = if ($existing) { '' } else { $plain }; passwd2 = ''; passwd3 = ''
+                internnumber = $id; username = $name; passwd1 = $plain; passwd2 = ''; passwd3 = ''
                 name = $Student.FirstName; surname = $Student.LastName; extranames = ''; initials = ''; sex = ''
                 birthday = if ($Student.BirthDate) { ([datetime]$Student.BirthDate).ToString('yyyy-MM-dd') } else { '' }
                 birthplace = ''; birthcountry = ''; address = ''; postalCode = ''; location = ''; country = ''
                 email = ''; mobilephone = ''; homephone = ''; fax = ''; prn = ''; stamboeknummer = ''
                 basisrol = $Context.BaseRole; untis = ''
             }
-            Invoke-SmartschoolCall -Settings $Context -Method 'saveUser' -Parameters $user | Out-Null
+            if (-not $existing) { Invoke-SmartschoolCall -Settings $Context -Method 'saveUser' -Parameters $user | Out-Null }
             $passwordSet = [bool]$Password -and -not $existing
             try {
                 if ($Password) {
                     Invoke-SmartschoolCall -Settings $Context -Method 'savePassword' -Parameters ([ordered]@{
-                            userIdentifier = $id; password = $plain; accountType = 0
+                            userIdentifier = $name; password = $plain; accountType = 0
                             changePasswordAtNextLogin = [int]$Context.ForcePasswordChange
                         }) | Out-Null
                     $passwordSet = $true
@@ -83,32 +99,32 @@ function New-SmartschoolProvider {
                 Invoke-SmartschoolCall -Settings $Context -Method 'saveUserToClass' -Parameters $class | Out-Null
                 # Als laatste: een uitgeschreven of inactieve leerling wordt pas actief als klas en wachtwoord juist staan.
                 Invoke-SmartschoolCall -Settings $Context -Method 'setAccountStatus' -Parameters ([ordered]@{
-                        userIdentifier = $id; accountStatus = 'active'
+                        userIdentifier = $name; accountStatus = 'active'
                     }) | Out-Null
             }
             catch {
-                $_.Exception.Data['Account'] = New-AccountResult -Username $name -PasswordSet $passwordSet
+                $_.Exception.Data['Account'] = New-AccountResult -ExternalId $name -Username $name -PasswordSet $passwordSet
                 throw
             }
-            New-AccountResult -Username $name -PasswordSet $passwordSet
+            New-AccountResult -ExternalId $name -Username $name -PasswordSet $passwordSet
         } `
         -DisableAccount {
-            param($Context, $InternalNumber, $EffectiveDate)
+            param($Context, $AccountId, $EffectiveDate)
             if ($Context.DisableMethod -eq 'Inactive') {
                 Invoke-SmartschoolCall -Settings $Context -Method 'setAccountStatus' -Parameters ([ordered]@{
-                        userIdentifier = $InternalNumber; accountStatus = 'inactive'
+                        userIdentifier = $AccountId; accountStatus = 'inactive'
                     }) | Out-Null
             }
             else {
                 Invoke-SmartschoolCall -Settings $Context -Method 'unregisterStudent' -Parameters ([ordered]@{
-                        userIdentifier = $InternalNumber; officialDate = ConvertTo-SmartschoolDate $EffectiveDate
+                        userIdentifier = $AccountId; officialDate = ConvertTo-SmartschoolDate $EffectiveDate
                     }) | Out-Null
             }
         } `
         -MoveClass {
-            param($Context, $InternalNumber, $ClassCode, $EffectiveDate)
+            param($Context, $AccountId, $ClassCode, $EffectiveDate)
             Invoke-SmartschoolCall -Settings $Context -Method 'saveUserToClass' -Parameters ([ordered]@{
-                    userIdentifier = $InternalNumber; class = $ClassCode; officialDate = ConvertTo-SmartschoolDate $EffectiveDate
+                    userIdentifier = $AccountId; class = $ClassCode; officialDate = ConvertTo-SmartschoolDate $EffectiveDate
                 }) | Out-Null
         }
 }

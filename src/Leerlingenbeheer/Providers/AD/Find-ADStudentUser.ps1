@@ -1,23 +1,29 @@
 function Find-ADStudentUser {
     <#
     .SYNOPSIS
-        Zoekt het AD-account van een leerling op internnummer (employeeID).
+        Zoekt een AD-account op zijn eigen ID (objectGUID) of op gebruikersnaam; niets als het niet bestaat.
     #>
-    [CmdletBinding()]
+    [CmdletBinding(DefaultParameterSetName = 'Id')]
     param(
         [Parameter(Mandatory)] [hashtable]$Context,
-        [Parameter(Mandatory)] [string]$InternalNumber,
+        [Parameter(Mandatory, ParameterSetName = 'Id')] [string]$AccountId,
+        [Parameter(Mandatory, ParameterSetName = 'Name')] [string]$Username,
         # Fout als het account niet bestaat.
         [switch]$Required
     )
 
     $ad = $Context.AdParams
-    $id = $InternalNumber -replace "'", "''"
-    $found = @(Get-ADUser @ad -Filter "employeeID -eq '$id'" -Properties employeeID, memberOf)
-    if ($found.Count -gt 1) { throw "AD: meerdere accounts met employeeID '$InternalNumber'." }
-    if ($found.Count -eq 0) {
-        if ($Required) { throw "AD: geen account met employeeID '$InternalNumber'." }
-        return $null
+    $properties = 'employeeID', 'memberOf'
+    $user = $null
+    if ($PSCmdlet.ParameterSetName -eq 'Id') {
+        try { $user = Get-ADUser @ad -Identity $AccountId -Properties $properties }
+        catch {
+            # Enkel 'bestaat niet' is geen fout; een onbereikbare server wel.
+            if ($_.FullyQualifiedErrorId -notmatch 'ADIdentityNotFoundException' -and $_.Exception.GetType().Name -ne 'ADIdentityNotFoundException') { throw }
+        }
     }
-    $found[0]
+    else { $user = Get-ADUser @ad -Filter "SamAccountName -eq '$($Username -replace "'", "''")'" -Properties $properties }
+
+    if (-not $user -and $Required) { throw "AD: het account met ID '$AccountId$Username' bestaat niet meer." }
+    $user
 }

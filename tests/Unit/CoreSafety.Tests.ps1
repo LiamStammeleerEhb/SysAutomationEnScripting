@@ -1,7 +1,7 @@
 # Kern en echte providers samen, tegen nabootsingen die hun toestand onthouden: zo blijkt of de kern gebruikt wat een provider teruggeeft.
 BeforeAll {
     $script:stubs = @{
-        'Get-ADUser'               = 'param($Filter, $SearchBase, $Properties, $Server)'
+        'Get-ADUser'               = 'param($Identity, $Filter, $SearchBase, $Properties, $Server)'
         'Get-ADOrganizationalUnit' = 'param($Identity, $Server)'
         'Get-ADGroup'              = 'param($Identity, $Filter, $Server)'
         'New-ADUser'               = 'param($SamAccountName, $UserPrincipalName, $Name, $DisplayName, $GivenName, $Surname, $EmployeeID, $Path, $Enabled, $AccountPassword, $ChangePasswordAtLogon, [switch]$PassThru, $Server)'
@@ -31,6 +31,13 @@ BeforeAll {
         New-SyncPlan -Student $Student -Database $db -Provider $provider -WarningAction SilentlyContinue |
             Invoke-SyncPlan -Database $db -Provider $provider -PasswordExportPath $export -WarningAction SilentlyContinue @Extra
     }
+    # Het account is al gekoppeld aan de leerling, met zijn ID op het platform.
+    function Add-Link($Student, $Provider, $Username, $ExternalId) {
+        InModuleScope Leerlingenbeheer -Parameters @{ db = $db; s = $Student; p = $Provider; u = $Username; x = $ExternalId } {
+            Set-StateStudent -Database $db -Student $s -Status Left
+            Set-StateAccount -Database $db -Provider $p -InternalNumber $s.InternalNumber -Username $u -ClassCode $s.ClassCode -Enabled $false -ExternalId $x
+        }
+    }
     function Get-Exported { if (Test-Path $export) { @(Import-Csv $export -Delimiter ';') } }
 }
 
@@ -45,16 +52,16 @@ Describe 'Kern met AD-provider' {
         Mock -ModuleName Leerlingenbeheer Get-ADOrganizationalUnit { [pscustomobject]@{ DistinguishedName = $Identity } }
         Mock -ModuleName Leerlingenbeheer Get-ADGroup { $n = ($Filter -split "'")[1]; if ($n -in $dir.Groups) { [pscustomobject]@{ SamAccountName = $n; DistinguishedName = "CN=$n,DC=x" } } }
         Mock -ModuleName Leerlingenbeheer Get-ADUser {
-            $id = ($Filter -split "'")[1]
-            foreach ($n in @($dir.Users.Keys | Where-Object { $dir.Users[$_].Id -eq $id })) {
+            $name = if ($Identity) { $Identity -replace '^guid-' } else { ($Filter -split "'")[1] }
+            foreach ($n in @($dir.Users.Keys | Where-Object { $_ -eq $name })) {
                 $u = $dir.Users[$n]
-                [pscustomobject]@{ SamAccountName = $n; employeeID = $u.Id; DistinguishedName = "CN=$n,$($u.Ou)"; Enabled = $u.Enabled; memberOf = @($u.Groups | ForEach-Object { "CN=$_,DC=x" }) }
+                [pscustomobject]@{ ObjectGUID = "guid-$n"; SamAccountName = $n; employeeID = $u.Id; DistinguishedName = "CN=$n,$($u.Ou)"; Enabled = $u.Enabled; memberOf = @($u.Groups | ForEach-Object { "CN=$_,DC=x" }) }
             }
         }
         Mock -ModuleName Leerlingenbeheer New-ADUser {
             $plain = [Net.NetworkCredential]::new('', $AccountPassword).Password
             $dir.Users[$SamAccountName] = @{ Id = $EmployeeID; Ou = $Path; Enabled = $Enabled; Password = $plain; Groups = [Collections.Generic.List[string]]::new() }
-            [pscustomobject]@{ SamAccountName = $SamAccountName; DistinguishedName = "CN=$SamAccountName,$Path"; Enabled = $Enabled }
+            [pscustomobject]@{ ObjectGUID = "guid-$SamAccountName"; SamAccountName = $SamAccountName; DistinguishedName = "CN=$SamAccountName,$Path"; Enabled = $Enabled }
         }
         Mock -ModuleName Leerlingenbeheer Set-ADUser { }
         Mock -ModuleName Leerlingenbeheer Set-ADAccountPassword { $dir.Users[$Identity.SamAccountName].Password = [Net.NetworkCredential]::new('', $NewPassword).Password }
@@ -69,6 +76,7 @@ Describe 'Kern met AD-provider' {
 
     It 'actief bestaand account: eigen wachtwoord en echte naam, ook in de state, met melding in de audit' {
         Add-TestAccount 1001 'jdupont' "OU=1AA,$base"
+        Add-Link $jan AD 'jdupont' 'guid-jdupont'
         $run = Invoke-List $jan
         $run.Status | Should -Be 'Succeeded'
         $dir.Users.Keys | Should -Be 'jdupont'
@@ -82,6 +90,7 @@ Describe 'Kern met AD-provider' {
 
     It 'uitgeschakeld bestaand account: nieuw wachtwoord, op de lijst met de echte naam' {
         Add-TestAccount 1001 'jdupont' $gone $false
+        Add-Link $jan AD 'jdupont' 'guid-jdupont'
         (Invoke-List $jan).Status | Should -Be 'Succeeded'
         $dir.Users.jdupont.Enabled | Should -BeTrue
         $dir.Users.jdupont.Ou | Should -Be "OU=1AA,$base"
@@ -140,6 +149,7 @@ Describe 'Kern met Graph-provider' {
 
     It 'actief bestaand account: geen wachtwoordreset, echte naam in de state, ontbrekende groep hersteld' {
         $u = Add-FakeGraphUser $g -Upn 'jdupont@school.be' -EmployeeId '1001' -Department '1AA'
+        Add-Link $jan Graph 'jdupont' $u.id
         $group = Add-FakeGraphGroup $g 'LL-1AA'
         (Invoke-List $jan).Status | Should -Be 'Succeeded'
         @($g.Calls | Where-Object { $_.Body -and $_.Body.Contains('passwordProfile') }) | Should -BeNullOrEmpty
@@ -191,6 +201,7 @@ Describe 'Kern met Smartschool-provider' {
 
     It 'actief bestaand account wordt enkel gelezen' {
         Add-SchoolUser
+        Add-Link $jan Smartschool 'jdupont' 'jdupont'
         (Invoke-List $jan).Status | Should -Be 'Succeeded'
         $sent.Method | Should -Be 'getUserDetails'
         (Get-StateAccount -Database $db).Username | Should -Be 'jdupont'
@@ -199,6 +210,7 @@ Describe 'Kern met Smartschool-provider' {
 
     It 'uitgeschreven account: behoudt zijn naam en krijgt een nieuw wachtwoord' {
         Add-SchoolUser 'unregistered'
+        Add-Link $jan Smartschool 'jdupont' 'jdupont'
         (Invoke-List $jan).Status | Should -Be 'Succeeded'
         $school.Users['1001'].Username | Should -Be 'jdupont'
         $school.Users['1001'].Status | Should -Be 'active'

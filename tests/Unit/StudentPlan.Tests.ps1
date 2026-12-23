@@ -78,7 +78,7 @@ Describe 'Leerlingen' {
             @($a.Context.Calls) + @($b.Context.Calls) | Should -Be @('NewAccount:2001', 'NewAccount:2001')
             Get-StateStudent -Database $db -InternalNumber 1002 | Select-Object -ExpandProperty ClassCode | Should -Be '1AB'
             (Get-OtherState) -replace '(?s).', '' | Should -Be ($before -replace '(?s).', '')
-            { New-StudentPlan @args1 -Student (New-TestStudent 1001 'X' 'Y' '1AA') } | Should -Throw "*'1001'*al actief*Sara Peeters*"
+            { New-StudentPlan @args1 -Student (New-TestStudent 1001 'X' 'Y' '1AA') } | Should -Throw '*Sara Peeters*1001*al actief*'
         }
 
         It 'toevoegen heractiveert een uitgeschreven leerling en zegt dat' {

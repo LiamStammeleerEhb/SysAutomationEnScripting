@@ -44,18 +44,21 @@ Describe 'AD-provider tegen lab-AD' -Skip:$skip {
         Invoke-Step EnsureClass '1AA' | Out-Null
         Invoke-Step EnsureClass '2AA' | Out-Null
 
-        (Invoke-Step NewAccount $student, 'test.labo', $pw).Username | Should -Be 'test.labo'
+        $made = Invoke-Step NewAccount $student, 'test.labo', $pw
+        $made.Username | Should -Be 'test.labo'
+        $guid = $made.ExternalId
+        $guid | Should -Be "$((Get-ADUser -Filter "employeeID -eq '$id'").ObjectGUID)"
         Get-LabGroup | Should -Be 'LBTEST-1AA'
 
-        Invoke-Step MoveClass $id, '2AA'
+        Invoke-Step MoveClass $guid, '2AA'
         (Get-LabRow).ClassCode | Should -Be '2AA'
         Get-LabGroup | Should -Be 'LBTEST-2AA'
 
-        Invoke-Step DisableAccount $id
+        Invoke-Step DisableAccount $guid
         (Get-LabRow).Enabled | Should -BeFalse
         Get-LabGroup | Should -BeNullOrEmpty
 
-        $r = Invoke-Step NewAccount $student, 'ander.naam', $pw
+        $r = Invoke-Step NewAccount $student, 'ander.naam', $pw, $null, $guid
         $r.Username | Should -Be 'test.labo'
         $r.PasswordSet | Should -BeTrue
         $row = Get-LabRow
@@ -63,10 +66,15 @@ Describe 'AD-provider tegen lab-AD' -Skip:$skip {
         $row.ClassCode | Should -Be '1AA'
         Get-LabGroup | Should -Be 'LBTEST-1AA'
 
+        # Bezette gebruikersnaam van iemand anders: weigeren. Onbekend ID: duidelijke fout.
+        $other = New-Student -InternalNumber '990002' -FirstName 'Test' -LastName 'Labo' -ClassCode '1AA'
+        (Invoke-ProviderOperation $p NewAccount -ArgumentList $other, 'test.labo', $pw).Error | Should -Match 'bestaat al'
+        (Invoke-ProviderOperation $p MoveClass -ArgumentList ([guid]::NewGuid().ToString()), '2AA').Error | Should -Match 'bestaat niet meer'
+
         # Actief bestaand account: wachtwoord blijft, een verdwenen klasgroep komt terug.
         $user = Get-ADUser -Filter "employeeID -eq '$id'" -Properties pwdLastSet
         Remove-ADGroupMember -Identity 'LBTEST-1AA' -Members $user.SamAccountName -Confirm:$false
-        (Invoke-Step NewAccount $student, 'ander.naam', $pw).PasswordSet | Should -BeFalse
+        (Invoke-Step NewAccount $student, 'ander.naam', $pw, $null, $guid).PasswordSet | Should -BeFalse
         (Get-ADUser -Filter "employeeID -eq '$id'" -Properties pwdLastSet).pwdLastSet | Should -Be $user.pwdLastSet
         Get-LabGroup | Should -Be 'LBTEST-1AA'
     }

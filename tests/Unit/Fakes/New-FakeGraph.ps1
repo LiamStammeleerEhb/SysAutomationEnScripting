@@ -57,6 +57,11 @@ function Invoke-FakeGraph {
             }
             return @($Graph.Users | ForEach-Object { $_.PSObject.Copy() })   # kopie, zoals echte JSON
         }
+        '^Get /users/([^/]+)$' {
+            $user = $Graph.Users | Where-Object id -EQ $Matches[1]
+            if (-not $user) { & $fail 404 'user' }
+            return $user.PSObject.Copy()
+        }
         '^Post /users$' {
             if ($Graph.Users | Where-Object userPrincipalName -EQ $Body.userPrincipalName) { & $fail 400 'userPrincipalName already exists' }
             $user = Add-FakeGraphUser $Graph -Upn $Body.userPrincipalName -EmployeeId $Body.employeeId `

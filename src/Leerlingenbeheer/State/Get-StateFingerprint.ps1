@@ -20,7 +20,9 @@ UNION ALL
 SELECT 's|' || quote(internal_number) || quote(first_name) || quote(last_name) || quote(class_code) || quote(group_code)
             || quote(birth_date) || quote(status) || quote(updated_at) FROM students
 UNION ALL
-SELECT 'a|' || quote(internal_number) || quote(provider) || quote(username) || quote(class_code) || enabled || quote(updated_at) FROM accounts
+SELECT 'a|' || quote(internal_number) || quote(provider) || quote(username) || quote(class_code) || quote(external_id) || enabled || quote(updated_at) FROM accounts
+UNION ALL
+SELECT 'i|' || quote(source) || quote(external_id) || quote(internal_number) FROM student_ids
 UNION ALL
 SELECT 'p|' || quote(internal_number) || quote(school_year) || quote(from_class) || quote(to_class) || quote(status) || quote(run_id) FROM promotions
 UNION ALL

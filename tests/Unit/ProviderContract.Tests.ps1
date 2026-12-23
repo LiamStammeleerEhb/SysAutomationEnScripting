@@ -26,6 +26,11 @@ BeforeAll {
         $result.Error | Should -BeNullOrEmpty
         $result.Output
     }
+    # ID op het platform; zonder eigen ID telt ons nummer (zoals in de kern).
+    function Get-Id($Number) {
+        $account = Invoke-Operation GetState | Where-Object InternalNumber -EQ $Number
+        if ($account.PSObject.Properties['ExternalId']) { $account.ExternalId } else { $account.InternalNumber }
+    }
 }
 
 Describe 'Providercontract: <Name>' -ForEach $providers {
@@ -57,13 +62,13 @@ Describe 'Providercontract: <Name>' -ForEach $providers {
     It 'verplaatst enkel de gevraagde leerling' {
         Invoke-Operation NewAccount @($student, 'zoe.dhondt', $null) | Out-Null
         Invoke-Operation NewAccount @($other, 'tom.claes', $null) | Out-Null
-        Invoke-Operation MoveClass @('0101', '2AA') | Out-Null
+        Invoke-Operation MoveClass @((Get-Id '0101'), '2AA') | Out-Null
         (Invoke-Operation GetState | Sort-Object InternalNumber).ClassCode | Should -Be @('2AA', '1AB')
     }
 
     It 'schrijft uit zonder te verwijderen en heractiveert met de nieuwe klas' {
         Invoke-Operation NewAccount @($student, 'zoe.dhondt', $null) | Out-Null
-        Invoke-Operation DisableAccount @('0101') | Out-Null
+        Invoke-Operation DisableAccount @((Get-Id '0101')) | Out-Null
         $state = @(Invoke-Operation GetState)
         $state.Count | Should -Be 1
         $state[0].Enabled | Should -BeFalse
@@ -78,8 +83,8 @@ Describe 'Providercontract: <Name>' -ForEach $providers {
     It 'aanvaardt een ingangsdatum als laatste argument' {
         $date = [datetime]'2027-09-01'
         Invoke-Operation NewAccount @($student, 'zoe.dhondt', $null, $date) | Out-Null
-        Invoke-Operation MoveClass @('0101', '2AA', $date) | Out-Null
-        Invoke-Operation DisableAccount @('0101', $date) | Out-Null
+        Invoke-Operation MoveClass @((Get-Id '0101'), '2AA', $date) | Out-Null
+        Invoke-Operation DisableAccount @((Get-Id '0101'), $date) | Out-Null
         (Invoke-Operation GetState).ClassCode | Should -Be '2AA'
     }
 

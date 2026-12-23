@@ -133,3 +133,7 @@ legend { padding:0 6px; font-weight:600 }
 }
 .fields p { font-size:14px }
 .fields select { width:100%; margin-top:0 }
+input[type=hidden] + fieldset { margin-top:8px }
+.option { display:flex; gap:10px; align-items:flex-start; margin:10px 0 0 !important; font-weight:600 }
+.option input { margin-top:5px; width:auto }
+.option small { display:block; font-weight:400; font-size:14px; color:var(--muted) }

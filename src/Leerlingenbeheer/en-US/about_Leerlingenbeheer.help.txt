@@ -18,7 +18,11 @@ LONG DESCRIPTION
     en Microsoft 365 via Graph (New-GraphProvider). Extra providers staan elk
     als module in de map providers, bv. CsvExport voor platformen zonder API.
 
-    De koppeling tussen systemen is altijd het internnummer van de leerling.
+    Elke leerling krijgt een eigen nummer van Leerlingenbeheer (L00001). Per
+    platform staat daar het ID van zijn account bij. Een nummer uit de lijst
+    helpt enkel om de leerling te herkennen. Zonder nummer telt de
+    gebruikersnaam of de naam (Resolve-StudentIdentity); bij twijfel volgt een
+    vraag.
     Accounts worden nooit verwijderd, enkel uitgeschakeld; wie terugkomt,
     krijgt hetzelfde account terug.
 

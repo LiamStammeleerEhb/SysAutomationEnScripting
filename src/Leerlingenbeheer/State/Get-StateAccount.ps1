@@ -34,6 +34,7 @@ function Get-StateAccount {
                 PSTypeName     = 'Leerlingenbeheer.Account'
                 Provider       = $_.provider
                 InternalNumber = $_.internal_number
+                ExternalId     = $_.external_id   # ID op het platform; $null = nog niet gekend
                 Username       = $_.username
                 ClassCode      = $_.class_code
                 Enabled        = [bool]$_.enabled

@@ -91,10 +91,9 @@ Describe 'New-GraphProvider' {
             $g.Calls[0].Path | Should -Match 'employeeType%20eq%20%27Leerling%27'
         }
 
-        It 'GetState negeert leerlingen zonder employeeId met een waarschuwing' {
-            Add-FakeGraphUser $g -Upn 'x@school.be' -EmployeeId '' | Out-Null
-            (Invoke-ProviderOperation $p GetState -WarningVariable warn -WarningAction SilentlyContinue).Output | Should -BeNullOrEmpty
-            $warn | Should -Match 'x@school.be'
+        It 'GetState geeft ook leerlingen zonder employeeId, met hun object-ID' {
+            $u = Add-FakeGraphUser $g -Upn 'x@school.be' -EmployeeId ''
+            (Invoke-ProviderOperation $p GetState).Output.ExternalId | Should -Be $u.id
         }
 
         It 'NewAccount maakt het account aan en zet het in de klasgroep' {
@@ -122,40 +121,41 @@ Describe 'New-GraphProvider' {
             Add-FakeGraphUser $g -Upn 'emile.dubois@school.be' -EmployeeId '2002' | Out-Null
             $r = Invoke-ProviderOperation $p NewAccount -ArgumentList $student, 'emile.dubois', $pw
             $r.Status | Should -Be 'Failed'
-            $r.Error | Should -Match '2002'
+            $r.Error | Should -Match 'bestaat al'
         }
 
         It 'NewAccount heractiveert een bestaand account (idempotent)' {
             $u = Add-FakeGraphUser $g -Upn 'emile.d@school.be' -EmployeeId '1001' -Department '2AA' -Enabled $false
-            $r = Invoke-ProviderOperation $p NewAccount -ArgumentList $student, 'emile.dubois', $pw
+            $r = Invoke-ProviderOperation $p NewAccount -ArgumentList $student, 'emile.dubois', $pw, $null, $u.id
             $r.Output.Username | Should -Be 'emile.d'
+            $r.Output.ExternalId | Should -Be $u.id
             $u.accountEnabled | Should -BeTrue
             $u.department | Should -Be '1AA'
             $g1.Members | Should -Contain $u.id
             ($g.Calls | Where-Object { $_.Method -eq 'Post' -and $_.Path -eq '/users' }) | Should -BeNullOrEmpty
 
             # Tweede keer: niets meer te wijzigen, geen fout.
-            (Invoke-ProviderOperation $p NewAccount -ArgumentList $student, 'emile.dubois', $null).Status | Should -Be 'Succeeded'
+            (Invoke-ProviderOperation $p NewAccount -ArgumentList $student, 'emile.dubois', $null, $null, $u.id).Status | Should -Be 'Succeeded'
         }
 
         It 'DisableAccount schakelt uit, trekt sessies in en verlaat de klasgroep' {
             $u = Add-FakeGraphUser $g -Upn 'a@school.be' -EmployeeId '1001' -Department '1AA'
             $g1.Members.Add($u.id)
-            (Invoke-ProviderOperation $p DisableAccount -ArgumentList '1001').Status | Should -Be 'Succeeded'
+            (Invoke-ProviderOperation $p DisableAccount -ArgumentList $u.id).Status | Should -Be 'Succeeded'
             $u.accountEnabled | Should -BeFalse
             $u.department | Should -Be '1AA'
             $g1.Members | Should -Not -Contain $u.id
             $g.Calls.Path | Should -Contain "/users/$($u.id)/revokeSignInSessions"
         }
 
-        It 'DisableAccount faalt voor een onbekend internnummer' {
-            (Invoke-ProviderOperation $p DisableAccount -ArgumentList '404').Error | Should -Match 'geen account'
+        It 'DisableAccount faalt voor een onbekend account' {
+            (Invoke-ProviderOperation $p DisableAccount -ArgumentList '404').Error | Should -Match 'bestaat niet meer'
         }
 
         It 'MoveClass past department en klasgroepen aan' {
             $u = Add-FakeGraphUser $g -Upn 'a@school.be' -EmployeeId '1001' -Department '1AA'
             $g1.Members.Add($u.id)
-            (Invoke-ProviderOperation $p MoveClass -ArgumentList '1001', '2AA').Status | Should -Be 'Succeeded'
+            (Invoke-ProviderOperation $p MoveClass -ArgumentList $u.id, '2AA').Status | Should -Be 'Succeeded'
             $u.department | Should -Be '2AA'
             $g1.Members | Should -Not -Contain $u.id
             $g2.Members | Should -Contain $u.id
@@ -163,14 +163,14 @@ Describe 'New-GraphProvider' {
 
         It 'MoveClass faalt als de klasgroep niet bestaat' {
             Add-FakeGraphUser $g -Upn 'a@school.be' -EmployeeId '1001' -Department '1AA' | Out-Null
-            (Invoke-ProviderOperation $p MoveClass -ArgumentList '1001', '3ZZ').Error | Should -Match 'LL-3ZZ'
+            (Invoke-ProviderOperation $p MoveClass -ArgumentList $g.Users[0].id, '3ZZ').Error | Should -Match 'LL-3ZZ'
         }
 
         It 'MoveClass zonder ClassGroupFormat wijzigt enkel department' {
             $s = $settings.Clone(); $s.Remove('ClassGroupFormat')
             $p2 = New-GraphProvider -Settings $s
             $u = Add-FakeGraphUser $g -Upn 'a@school.be' -EmployeeId '1001' -Department '1AA'
-            (Invoke-ProviderOperation $p2 MoveClass -ArgumentList '1001', '3ZZ').Status | Should -Be 'Succeeded'
+            (Invoke-ProviderOperation $p2 MoveClass -ArgumentList $u.id, '3ZZ').Status | Should -Be 'Succeeded'
             $u.department | Should -Be '3ZZ'
             ($g.Calls | Where-Object Path -Like '/groups*') | Should -BeNullOrEmpty
         }

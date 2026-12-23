@@ -16,6 +16,8 @@
     Vergelijk de state met de live toestand van elke provider (waarschuwingen).
 .PARAMETER Force
     Niet om bevestiging vragen (geplande taak).
+.PARAMETER Partial
+    De lijst is niet volledig: enkel toevoegen en wijzigen, niemand uitschrijven. Niet samen met -JaarOvergang.
 .PARAMETER AllowMassDisable
     Toelaten dat uitzonderlijk veel leerlingen uitgeschreven worden. Zonder stopt het script dan, ook met -Force.
 .PARAMETER JaarOvergang
@@ -43,6 +45,7 @@ param(
     [switch]$CompareLive,
     [switch]$Force,
     [switch]$AllowMassDisable,
+    [switch]$Partial,
     [switch]$JaarOvergang,
     [Nullable[datetime]]$EffectiveDate,
     [string[]]$Repeater,
@@ -70,7 +73,7 @@ Start-Transcript -Path $LogPath -WhatIf:$false | Out-Null
 function Invoke-Sync {
     # Geeft de exitcode terug: 0 ok, 1 run (deels) mislukt, 2 invoer-/configfout.
     param($InputPath, $ConfigPath, $DatabasePath, $PasswordExportPath, [bool]$CompareLive, [bool]$Force, [bool]$Preview,
-        $Kind, $EffectiveDate, [string[]]$Repeater, $RepeaterPath, $ChoicePath, $RollbackPath)
+        $Kind, $EffectiveDate, [string[]]$Repeater, $RepeaterPath, $ChoicePath, $RollbackPath, [bool]$Partial)
     try {
         $db = $DatabasePath
         $config = Import-SchoolConfig -Path $ConfigPath -Database $db
@@ -78,7 +81,7 @@ function Invoke-Sync {
             $EffectiveDate = Get-NextEffectiveDate -Database (Initialize-StateDatabase -Path $db) -Config $config
         }
         $syncInput = Import-SyncInput -Config $config -Database $db -Kind $Kind -InputPath $InputPath -EffectiveDate $EffectiveDate `
-            -Repeater $Repeater -RepeaterPath $RepeaterPath -ChoicePath $ChoicePath
+            -Repeater $Repeater -RepeaterPath $RepeaterPath -ChoicePath $ChoicePath -Partial:$Partial
         $promotions = $syncInput.Promotions
         $planArgs = $syncInput.PlanArguments
         $providers = @(Initialize-AccountProvider -Config $config)
@@ -86,6 +89,11 @@ function Invoke-Sync {
     }
     catch {
         foreach ($rowError in $_.Exception.Data['RowErrors']) { Write-Host "  $rowError" -ForegroundColor Red }
+        foreach ($q in $_.Exception.Data['Questions']) {
+            $similar = ($q.Candidates | ForEach-Object { "$($_.FirstName) $($_.LastName), $($_.ClassCode) ($($_.InternalNumber))" }) -join ' of '
+            Write-Host "  Rij $($q.Key): $($q.Student.FirstName) $($q.Student.LastName), $($q.Student.ClassCode) lijkt op $similar" -ForegroundColor Yellow
+        }
+        if ($_.Exception.Data['Questions']) { Write-Host '  Is het dezelfde leerling, zet dan zijn nummer in de kolom Internnummer. Of importeer via de website: die vraagt het per leerling.' -ForegroundColor Yellow }
         Write-Host "FOUT (invoer): $($_.Exception.Message)" -ForegroundColor Red
         return 2
     }
@@ -95,6 +103,10 @@ function Invoke-Sync {
     }
 
     $plan = New-SyncPlan -Database $db -Provider $providers -Config $config -CompareLive:$CompareLive @planArgs
+    if ($syncInput.Matches) {
+        Write-Host "$($syncInput.Matches.Count) leerling(en) herkend zonder nummer:" -ForegroundColor Cyan
+        $syncInput.Matches | Format-Table Name, ClassCode, InternalNumber, KnownClass, How -AutoSize | Out-String | Write-Host
+    }
     foreach ($warning in $plan.Warnings) { Write-Host "  ! $warning" -ForegroundColor Yellow }
     if ($plan.Repeaters) {
         Write-Host 'Blijvers:' -ForegroundColor Cyan
@@ -156,7 +168,7 @@ function Invoke-Sync {
 try {
     $exitCode = Invoke-Sync -InputPath $InputPath -ConfigPath $ConfigPath -DatabasePath $DatabasePath `
         -PasswordExportPath $PasswordExportPath -CompareLive $CompareLive -Force $Force -AllowMassDisable $AllowMassDisable -Preview $preview -Kind $kind -EffectiveDate $EffectiveDate `
-        -Repeater $Repeater -RepeaterPath $RepeaterPath -ChoicePath $ChoicePath -RollbackPath $RollbackPath
+        -Repeater $Repeater -RepeaterPath $RepeaterPath -ChoicePath $ChoicePath -RollbackPath $RollbackPath -Partial $Partial
 }
 catch {
     Write-Host "FOUT: $($_.Exception.Message)" -ForegroundColor Red

@@ -55,17 +55,17 @@ Describe 'Webinterface' -Tag 'Mock' {
         $token = Get-Token
         $response = Send-Form '/import' @{ token = $token; InputPath = Get-Item "$root/examples/leerlingen.csv" }
         $response.Content | Should -Match 'Goedkeuren en uitvoeren'
-        Get-MockUser 9001 | Should -BeNullOrEmpty
+        Get-MockUser L00001 | Should -BeNullOrEmpty
         $path = Get-PlanPath $response
         Invoke-WebRequest "$base$path" -Method Post -Body @{ token = $token } | Out-Null
         $page = Wait-Plan $path
         $page | Should -Match 'Plan uitgevoerd'
         $page | Should -Match 'wachtwoorden-\d{8}-\d{6}-\w{6}\.csv'
-        (Get-MockUser 9001).Class | Should -Be '1AA'
+        (Get-MockUser L00001).Class | Should -Be '1AA'
         # Provider uit de map providers/: moet ook in de runspaces van Pode laden.
         $csv = Import-Csv "$TestDrive/bibliotheek.csv" -Delimiter ';'
         $csv.Count | Should -Be @(Import-Csv "$root/examples/leerlingen.csv" -Delimiter ';').Count
-        ($csv | Where-Object Internnummer -EQ 9001).Klas | Should -Be '1AA'
+        ($csv | Where-Object Internnummer -EQ L00001).Klas | Should -Be '1AA'
 
         Invoke-WebRequest "$base$path" -Method Post -Body @{ token = $token } | Out-Null
         @(Get-StateRun -Database $db).Count | Should -Be 1
@@ -84,48 +84,48 @@ Describe 'Webinterface' -Tag 'Mock' {
         $response = Send-Form '/jaarovergang' @{
             token = $token; EffectiveDate = '2027-09-01'
             ChoicePath = Get-Item "$root/examples/keuzes.csv"; RepeaterPath = Get-Item "$root/examples/blijvers.csv"
-            'klas:2AA' = 'BLIJVER'; 'keuze:9004' = '3AA'
+            'klas:2AA' = 'BLIJVER'; 'keuze:L00004' = '3AA'
         }
         $response.Content | Should -Match 'nog niet beslist'
         $path = Get-PlanPath $response
         Invoke-WebRequest "$base$path" -Method Post -Body @{ token = $token } | Out-Null
         Wait-Plan $path | Should -Match 'rollback-\d{8}-\d{6}-\w{6}\.csv'
-        (Get-MockUser 9001).Class | Should -Be '2AB'
-        (Get-MockUser 9001).ClassHistory[-1].officialDate | Should -Be '2027-09-01'
-        (Get-MockUser 9003).Class | Should -Be '1AB'
-        (Get-MockUser 9004).Class | Should -Be '3AA'
-        (Get-MockUser 9005).Class | Should -Be '2AA'   # hele klas blijft, 9004 is de uitzondering
+        (Get-MockUser L00001).Class | Should -Be '2AB'
+        (Get-MockUser L00001).ClassHistory[-1].officialDate | Should -Be '2027-09-01'
+        (Get-MockUser L00003).Class | Should -Be '1AB'
+        (Get-MockUser L00004).Class | Should -Be '3AA'
+        (Get-MockUser L00005).Class | Should -Be '2AA'   # hele klas blijft, L00004 is de uitzondering
         (Invoke-WebRequest "$base/jaarovergang").Content | Should -Match 'Bram Janssens'
     }
 
     It 'weigert de nieuwe formulieren zonder token' {
         foreach ($path in '/leerling', '/leerlingen/toevoegen', '/jaarovergang/keuzes') {
-            (Invoke-WebRequest "$base$path" -Method Post -Body @{ nummer = '9001'; actie = 'uitschrijven' } -SkipHttpErrorCheck).StatusCode | Should -Be 403
+            (Invoke-WebRequest "$base$path" -Method Post -Body @{ nummer = 'L00001'; actie = 'uitschrijven' } -SkipHttpErrorCheck).StatusCode | Should -Be 403
         }
     }
 
     It 'leerlingen: zoeken met accent, filter, detail en onbekend nummer' {
         $page = (Invoke-WebRequest "$base/leerlingen?zoek=$([uri]::EscapeDataString('CHLOÉ'))").Content
         $page | Should -Match '1 leerling\(en\) gevonden'
-        $page | Should -Match '/leerling\?nummer=9003'
+        $page | Should -Match '/leerling\?nummer=L00003'
         (Invoke-WebRequest "$base/leerlingen?status=afwijkend").Content | Should -Match '0 leerling\(en\) gevonden'
-        (Invoke-WebRequest "$base/leerling?nummer=9001").Content | Should -Match 'Klas wijzigen: 1AA naar 2AB'
+        (Invoke-WebRequest "$base/leerling?nummer=L00001").Content | Should -Match 'Klas wijzigen: 1AA naar 2AB'
         (Invoke-WebRequest "$base/leerling?nummer=0000" -SkipHttpErrorCheck).StatusCode | Should -Be 404
     }
 
     It 'bulkkeuze verwerkt enkel de wachtende leerling' {
         $token = Get-Token
         (Invoke-WebRequest "$base/jaarovergang").Content | Should -Match 'type="date"[^>]*value="2027-09-01"'
-        $response = Invoke-WebRequest "$base/jaarovergang/keuzes" -Method Post -Body @{ token = $token; 'keuze:9001' = '2AA' } -SkipHttpErrorCheck
+        $response = Invoke-WebRequest "$base/jaarovergang/keuzes" -Method Post -Body @{ token = $token; 'keuze:L00001' = '2AA' } -SkipHttpErrorCheck
         $response.StatusCode | Should -Be 400
         $response.Content | Should -Match 'wacht niet'
-        $response = Invoke-WebRequest "$base/jaarovergang/keuzes" -Method Post -Body @{ token = $token; 'keuze:9002' = '2AA' }
+        $response = Invoke-WebRequest "$base/jaarovergang/keuzes" -Method Post -Body @{ token = $token; 'keuze:L00002' = '2AA' }
         $path = Get-PlanPath $response
         Invoke-WebRequest "$base$path" -Method Post -Body @{ token = $token } | Out-Null
         Wait-Plan $path | Should -Match 'Plan uitgevoerd'
-        (Get-MockUser 9002).Class | Should -Be '2AA'
-        (Get-MockUser 9002).ClassHistory[-1].officialDate | Should -Be '2027-09-01'
-        (Get-StateRun -Database $db -Last 1 -IncludeAudit).Audit.target | Select-Object -Unique | Should -Be '9002'
+        (Get-MockUser L00002).Class | Should -Be '2AA'
+        (Get-MockUser L00002).ClassHistory[-1].officialDate | Should -Be '2027-09-01'
+        (Get-StateRun -Database $db -Last 1 -IncludeAudit).Audit.target | Select-Object -Unique | Should -Be 'L00002'
     }
 
     It 'toevoegen, klas wijzigen en uitschrijven van één leerling, ook na een storing' {
@@ -137,21 +137,21 @@ Describe 'Webinterface' -Tag 'Mock' {
         }
         function Set-Fault([hashtable]$Fault) { Invoke-WebRequest "$mock/_mock/fault" -Method Post -ContentType 'application/json' -Body ($Fault | ConvertTo-Json) | Out-Null }
 
-        Invoke-Form '/leerlingen/toevoegen' @{ InternalNumber = '9100'; FirstName = 'Zoë'; LastName = "D'Hondt"; ClassCode = '1AA'; BirthDate = '' } | Should -Match 'Plan uitgevoerd'
-        (Get-MockUser 9100).Class | Should -Be '1AA'
-        (Get-StateStudent -Database $db -InternalNumber 9100).FirstName | Should -Be 'Zoë'
+        Invoke-Form '/leerlingen/toevoegen' @{ FirstName = 'Zoë'; LastName = "D'Hondt"; ClassCode = '1AA'; BirthDate = '' } | Should -Match 'Plan uitgevoerd'
+        (Get-MockUser L00006).Class | Should -Be '1AA'
+        (Get-StateStudent -Database $db -InternalNumber L00006).FirstName | Should -Be 'Zoë'
 
         Set-Fault @{ mode = 'Error' }
-        try { Invoke-Form '/leerling' @{ nummer = '9100'; actie = 'klas'; klas = '1AB' } | Should -Match "Klas wijzigen 9100 \(Zo&#235;|Klas wijzigen 9100 \(Zoë" }
+        try { Invoke-Form '/leerling' @{ nummer = 'L00006'; actie = 'klas'; klas = '1AB' } | Should -Match "Klas wijzigen L00006 \(Zo&#235;|Klas wijzigen L00006 \(Zoë" }
         finally { Set-Fault @{ mode = 'None' } }
         (Invoke-WebRequest "$base/").Content | Should -Match 'Smartschool: 1 andere klas'
 
-        # Uitschrijven van een ander raakt 9100 niet, al staat daar nog een klaswissel open.
-        Invoke-Form '/leerling' @{ nummer = '9004'; actie = 'uitschrijven' } | Should -Match 'Plan uitgevoerd'
-        (Get-MockUser 9004).Status | Should -Not -Be 'active'
-        (Get-MockUser 9100).Class | Should -Be '1AA'
-        Invoke-Form '/leerling' @{ nummer = '9100'; actie = 'klas'; klas = '1AB' } | Should -Match 'Plan uitgevoerd'
-        (Get-MockUser 9100).Class | Should -Be '1AB'
+        # Uitschrijven van een ander raakt L00006 niet, al staat daar nog een klaswissel open.
+        Invoke-Form '/leerling' @{ nummer = 'L00004'; actie = 'uitschrijven' } | Should -Match 'Plan uitgevoerd'
+        (Get-MockUser L00004).Status | Should -Not -Be 'active'
+        (Get-MockUser L00006).Class | Should -Be '1AA'
+        Invoke-Form '/leerling' @{ nummer = 'L00006'; actie = 'klas'; klas = '1AB' } | Should -Match 'Plan uitgevoerd'
+        (Get-MockUser L00006).Class | Should -Be '1AB'
     }
 
     It 'toont runs met rapport, zonder accesscode of wachtwoorden' {

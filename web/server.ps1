@@ -297,8 +297,20 @@ Start-PodeServer -Threads 1 -Browse:$Browse {
     Add-PodeRoute -Method Post -Path '/import' -ContentType 'application/octet-stream' -ScriptBlock {
         $web = Get-PodeState -Name 'web'
         try {
-            $id = Add-WebPlan -Context $web -User $WebEvent.WebSession.User -Kind Import -Upload @{ InputPath = $WebEvent.WebUpload['InputPath'] }
-            Move-PodeResponseUrl -Url "/plan/$id"
+            $result = Add-WebImport -Context $web -User $WebEvent.WebSession.User -Upload $WebEvent.WebUpload['InputPath'] -Partial:($WebEvent.WebForm['soort'] -eq 'aanvulling')
+            if ($result['PlanId']) { Move-PodeResponseUrl -Url "/plan/$($result.PlanId)" }
+            else { Write-PodeHtmlResponse -Value (ConvertTo-WebQuestionPage -Session $WebEvent.WebSession -Question $result) }
+        }
+        catch { Write-PodeHtmlResponse -StatusCode 400 -Value (ConvertTo-WebImportPage -Session $WebEvent.WebSession -Exception $_.Exception) }
+    }
+
+    # Antwoorden op 'is dit dezelfde leerling?'; de lijst zelf staat nog op de server.
+    Add-PodeRoute -Method Post -Path '/import/vragen' -ScriptBlock {
+        $web = Get-PodeState -Name 'web'
+        try {
+            $result = Add-WebImport -Context $web -User $WebEvent.WebSession.User -QuestionId "$($WebEvent.Data['id'])" -Answer (Get-WebDecision -Form $WebEvent.Data -Prefix 'rij:')
+            if ($result['PlanId']) { Move-PodeResponseUrl -Url "/plan/$($result.PlanId)" }
+            else { Write-PodeHtmlResponse -Value (ConvertTo-WebQuestionPage -Session $WebEvent.WebSession -Question $result) }
         }
         catch { Write-PodeHtmlResponse -StatusCode 400 -Value (ConvertTo-WebImportPage -Session $WebEvent.WebSession -Exception $_.Exception) }
     }

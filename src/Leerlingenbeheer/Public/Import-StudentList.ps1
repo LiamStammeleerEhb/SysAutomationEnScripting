@@ -37,7 +37,7 @@ function Import-StudentList {
         $match = $map[$field] | Where-Object { $columns -contains $_ } | Select-Object -First 1
         if ($match) { $resolved[$field] = $columns | Where-Object { $_ -eq $match } | Select-Object -First 1 }
     }
-    $required = 'InternalNumber', 'FirstName', 'LastName', 'ClassCode'
+    $required = 'FirstName', 'LastName', 'ClassCode'
     $missing = $required | Where-Object { -not $resolved.ContainsKey($_) }
     if ($missing) { throw "Verplichte kolommen niet gevonden in '$Path': $((Get-FieldLabel $missing) -join ', ')." }
 
@@ -69,11 +69,13 @@ function Import-StudentList {
             continue
         }
 
-        if ("$($params.InternalNumber)".Trim() -match '\s') {
+        if ("$($params['InternalNumber'])".Trim() -match '\s') {
             Write-Error -Message "Rij ${rowNumber}: internnummer '$("$($params.InternalNumber)".Trim())' bevat een spatie." -TargetObject $row -Category InvalidData
             continue
         }
 
+        $username = "$($params['Username'])".Trim()
+        $params.Remove('Username')
         try {
             $student = New-Student @params -ErrorAction Stop
         }
@@ -82,10 +84,12 @@ function Import-StudentList {
             continue
         }
 
-        if (-not $seen.Add($student.InternalNumber)) {
+        if ($student.InternalNumber -and -not $seen.Add($student.InternalNumber)) {
             Write-Warning "Rij ${rowNumber}: internnummer '$($student.InternalNumber)' komt dubbel voor, overgeslagen."
             continue
         }
+        # Voor Resolve-StudentIdentity: het nummer hierboven komt uit de lijst en is nog niet ons eigen nummer.
+        $student | Add-Member -NotePropertyMembers ([ordered]@{ RowNumber = $rowNumber; Username = $username })
         $student
     }
 }

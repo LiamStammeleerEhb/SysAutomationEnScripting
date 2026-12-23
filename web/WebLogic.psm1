@@ -39,6 +39,8 @@ function Initialize-WebContext {
             SetupUntil   = [datetime]::UtcNow + $script:SetupWindow
             Sessions     = [hashtable]::Synchronized(@{})
             Plans        = [hashtable]::Synchronized(@{})
+            # Lijsten die wachten op een antwoord (dezelfde leerling of niet), enkel in het geheugen. Eén per gebruiker.
+            Questions    = [hashtable]::Synchronized(@{})
         })
 }
 
@@ -345,6 +347,7 @@ function Save-WebPlan {
             Source       = $Source
             ReturnUrl    = $ReturnUrl
             Plan         = $result.Plan
+            Matches      = @($result['Matches'] | Where-Object { $_ })   # herkend zonder nummer
             Warnings     = @(@($result.Warnings) + @($providerWarnings) + @($result.Plan.Warnings) | Where-Object { $_ } | ForEach-Object { "$_" } | Select-Object -Unique)
             Config       = $config
             ConfigHash   = $configHash
@@ -379,7 +382,11 @@ function Add-WebPlan {
         [hashtable]$Upload = @{},
         [Nullable[datetime]]$EffectiveDate,
         [hashtable]$Choice = @{},
-        [hashtable]$ClassDecision = @{}
+        [hashtable]$ClassDecision = @{},
+        # Import: de lijst is niet volledig, niemand uitschrijven.
+        [switch]$Partial,
+        # Import: antwoorden op vragen over wie wie is (rijnummer -> nummer of NIEUW).
+        [hashtable]$Answer = @{}
     )
 
     Assert-WebAdmin $User
@@ -387,6 +394,8 @@ function Add-WebPlan {
     $names = @{}
     try {
         $inputArgs = @{ Kind = $Kind }
+        if ($Partial) { $inputArgs.Partial = $true }
+        if ($Answer.Count) { $inputArgs.Answer = $Answer }
         if ($EffectiveDate) { $inputArgs.EffectiveDate = $EffectiveDate }
         foreach ($field in 'InputPath', 'RepeaterPath', 'ChoicePath') {
             $file = $Upload[$field]
@@ -417,17 +426,67 @@ function Add-WebPlan {
             $planArgs = $syncInput.PlanArguments
             @{
                 Plan     = New-SyncPlan -Database $Context.DatabasePath -Provider $Providers -Config $Config @planArgs -WarningAction SilentlyContinue
+                Matches  = $syncInput.Matches
                 Warnings = @($inputWarnings | ForEach-Object { ConvertTo-WebUploadMessage -Message "$_" -Name $names })
             }
         }
     }
     catch {
         $exception = [InvalidOperationException]::new((ConvertTo-WebUploadMessage -Message $_.Exception.Message -Name $names), $_.Exception)
-        if ($_.Exception.Data['RowErrors']) { $exception.Data['RowErrors'] = $_.Exception.Data['RowErrors'] }
+        foreach ($key in 'RowErrors', 'Questions') { if ($_.Exception.Data[$key]) { $exception.Data[$key] = $_.Exception.Data[$key] } }
         throw $exception
     }
     finally {
         foreach ($path in $files.Values) { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+function Add-WebImport {
+    <#
+    .SYNOPSIS
+        Plan uit een leerlingenlijst, of vragen als niet zeker is wie wie is. Geeft @{ PlanId } of @{ QuestionId; Questions; Answer } terug.
+    .PARAMETER QuestionId
+        Eerder gestelde vragen: de lijst staat nog in het geheugen en hoeft niet opnieuw opgeladen te worden.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)] [hashtable]$Context,
+        [Parameter(Mandatory)] $User,
+        $Upload,
+        [switch]$Partial,
+        [string]$QuestionId,
+        [hashtable]$Answer = @{}
+    )
+
+    foreach ($old in @($Context.Questions.Values | Where-Object { $_.CreatedAt -lt [datetime]::UtcNow - $script:PlanLifetime })) { $Context.Questions.Remove($old.Id) }
+    if ($QuestionId) {
+        $entry = $Context.Questions[$QuestionId]
+        if (-not $entry -or $entry.UserId -ne $User.Id) { throw 'Deze vragen zijn niet meer geldig. Laad de lijst opnieuw op.' }
+        foreach ($key in $Answer.Keys) { if ($Answer[$key]) { $entry.Answer[$key] = "$($Answer[$key])" } }
+    }
+    else {
+        foreach ($old in @($Context.Questions.Values | Where-Object UserId -EQ $User.Id)) { $Context.Questions.Remove($old.Id) }
+        $entry = @{
+            Id        = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(16)).ToLowerInvariant()
+            UserId    = $User.Id
+            CreatedAt = [datetime]::UtcNow
+            Upload    = $Upload
+            Partial   = [bool]$Partial
+            Answer    = @{}
+        }
+    }
+
+    try {
+        $planId = Add-WebPlan -Context $Context -User $User -Kind Import -Upload @{ InputPath = $entry.Upload } -Partial:$entry.Partial -Answer $entry.Answer
+        $Context.Questions.Remove($entry.Id)
+        @{ PlanId = $planId }
+    }
+    catch {
+        $questions = $_.Exception.Data['Questions']
+        if (-not $questions) { $Context.Questions.Remove($entry.Id); throw }
+        $Context.Questions[$entry.Id] = $entry
+        @{ QuestionId = $entry.Id; Questions = @($questions); Source = $entry.Upload.FileName }
     }
 }
 
@@ -483,7 +542,7 @@ function Add-WebStudentPlan {
     .SYNOPSIS
         Maakt een plan voor één leerling (Move, Leave, Add) of voor klaskeuzes van wachtenden (Choice). Geeft het plan-ID terug.
     .PARAMETER Form
-        Velden van het formulier bij Add: InternalNumber, FirstName, LastName, ClassCode, BirthDate (yyyy-MM-dd of leeg).
+        Velden van het formulier bij Add: InternalNumber (leeg = nieuw), FirstName, LastName, ClassCode, BirthDate (yyyy-MM-dd of leeg).
     .PARAMETER Choice
         Internnummer -> klas, BLIJVER of UITSCHRIJVEN bij Choice; leeg = nog niet beslist (blijft wachten).
     #>
@@ -513,7 +572,16 @@ function Add-WebStudentPlan {
         $plan = switch ($request.Action) {
             'Move' { New-StudentPlan @common -InternalNumber $request.InternalNumber -ClassCode $request.ClassCode }
             'Leave' { New-StudentPlan @common -InternalNumber $request.InternalNumber -Leave }
-            'Add' { New-StudentPlan @common -Student (ConvertTo-WebStudent -Form $request.Form) }
+            'Add' {
+                # InternalNumber = opnieuw inschrijven, of het antwoord op 'is dit dezelfde leerling?' (nummer of NIEUW).
+                $identity = Resolve-StudentIdentity -Student (ConvertTo-WebStudent -Form $request.Form) -Database $Context.DatabasePath -AlwaysAsk -Answer @{ '1' = "$($request.Form['InternalNumber'])" }
+                if ($identity.Questions) {
+                    $exception = [InvalidOperationException]::new('Deze naam lijkt op een leerling die al bestaat. Kies hieronder.')
+                    $exception.Data['Questions'] = [object[]]$identity.Questions
+                    throw $exception
+                }
+                New-StudentPlan @common -Student $identity.Students[0]
+            }
             'Choice' {
                 $choices = @(ConvertTo-WebChoice -Choice $request.Choice)
                 if (-not $choices) { throw 'Beslis voor minstens één leerling.' }
@@ -528,10 +596,9 @@ function ConvertTo-WebStudent {
     <# .SYNOPSIS Leerling uit het formulier 'Leerling toevoegen', met Nederlandse foutmeldingen. #>
     param([Parameter(Mandatory)] [hashtable]$Form)
 
-    $labels = [ordered]@{ InternalNumber = 'Internnummer'; FirstName = 'Voornaam'; LastName = 'Naam'; ClassCode = 'Klas' }
+    $labels = [ordered]@{ FirstName = 'Voornaam'; LastName = 'Naam'; ClassCode = 'Klas' }
     $missing = @($labels.Keys | Where-Object { [string]::IsNullOrWhiteSpace("$($Form[$_])") } | ForEach-Object { $labels[$_] })
     if ($missing) { throw "Vul nog in: $($missing -join ', ')." }
-    if ("$($Form['InternalNumber'])".Trim() -match '\s') { throw 'Een internnummer mag geen spatie bevatten.' }
     $studentArgs = @{}
     foreach ($field in $labels.Keys) { $studentArgs[$field] = "$($Form[$field])" }
     if ("$($Form['BirthDate'])") {
@@ -726,7 +793,7 @@ function Get-WebStudentList {
         $keep = switch ($Status) { 'actief' { $s.Status -eq 'Active' } 'uitgeschreven' { $s.Status -eq 'Left' } 'afwijkend' { $s.Deviates } default { $true } }
         if (-not $keep -or ($ClassCode -and $s.ClassCode -ne $ClassCode)) { continue }
         if ($words) {
-            $text = ConvertTo-WebSearchText "$($s.FirstName) $($s.LastName) $($s.InternalNumber) $(@($s.Accounts | ForEach-Object { $_.Username }) -join ' ')"
+            $text = ConvertTo-WebSearchText "$($s.FirstName) $($s.LastName) $($s.InternalNumber) $($s.ListNumber) $(@($s.Accounts | ForEach-Object { $_.Username }) -join ' ')"
             if (@($words | Where-Object { -not $text.Contains($_) })) { continue }
         }
         $s
@@ -912,5 +979,5 @@ function Get-WebExtensionFile {
 }
 
 Export-ModuleMember -Function Test-WebSecure, Get-WebExtensionPage, ConvertFrom-WebExtensionForm, Invoke-WebExtensionAction, Get-WebExtensionFile, Initialize-WebContext, Get-WebDecision, Test-WebHost, Get-WebSetupState, Complete-WebSetup, Test-WebToken, New-WebSession, Get-WebSession, Remove-WebSession, Get-WebCookie,
-Get-WebAccess, Get-WebReturnUrl, ConvertTo-WebSecret, Connect-WebSession, Set-WebOwnPassword, Invoke-WebUserAction, Get-WebPlan, Save-WebUpload, Add-WebPlan, Add-WebStudentPlan, Get-WebPlanProblem,
+Get-WebAccess, Get-WebReturnUrl, ConvertTo-WebSecret, Connect-WebSession, Set-WebOwnPassword, Invoke-WebUserAction, Get-WebPlan, Save-WebUpload, Add-WebPlan, Add-WebImport, Add-WebStudentPlan, Get-WebPlanProblem,
 Approve-WebPlan, Invoke-WebPlan, Get-WebCurrentRun, Get-WebOverview, Get-WebStudentList, Get-WebStudent, Get-WebStudentName, Get-WebSchoolName, Get-WebConfig, Get-WebClass

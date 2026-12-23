@@ -1,7 +1,7 @@
 # Smartschool-webservice (V3, SOAP)
 
 Bron: documentatie van de ICT-coördinator. Alle methodes krijgen eerst `accesscode`. `?` = optioneel.
-`userIdentifier` = gebruikersnaam of internnummer. Wij gebruiken **internnummer** als vaste sleutel.
+`userIdentifier` = gebruikersnaam of internnummer. Wij gebruiken de **gebruikersnaam** (bewaard als ID van het platform). Het internnummer krijgt enkel een account dat wij zelf maken; bestaande accounts krijgen nooit een `saveUser`.
 
 ## Gebruikt door de provider (scope van de mock)
 
@@ -44,6 +44,7 @@ Accesscode = `$env:SMARTSCHOOL_ACCESSCODE`. Onbekende methode → SOAP-fault. Wa
 | `setAccountStatus` | `active/inactive/administrative` (+ NL-varianten) | toegelaten waarden |
 | `unregisterStudent` | status `unregistered`, klas blijft | effect op klas en account |
 | Heractiveren | `saveUser`/`saveUserToClass` laten de status ongemoeid: de provider roept daarom `setAccountStatus active` op, ook na `unregisterStudent` | volstaat dat bij de echte API om een uitgeschreven leerling opnieuw in te schrijven? |
+| Bestaand account | geen `saveUser`, enkel klas, status en wachtwoord | volstaat dat voor een leerling die terugkomt? |
 | Wachtwoordbeleid | min. 8 tekens | echt beleid |
 
 ## Volledige lijst (signatuur zonder accesscode)

@@ -37,7 +37,8 @@ Describe 'Extensie REST API' {
             @{ Why = 'wijzigen zonder {id}'; S = @{ UpdatePath = '/members' }; M = '*{id}*' }
             @{ Why = 'een onbekende plaatshouder'; S = @{ UpdatePath = '/members/{nummer}' }; M = '*{nummer}*' }
             @{ Why = '{id} bij aanmaken'; S = @{ CreatePath = '/members/{id}' }; M = '*{id}*' }
-            @{ Why = 'internnummer weglaten'; S = @{ Fields = @{ InternalNumber = '-' } }; M = '*nodig*' }
+            @{ Why = 'internnummer en gebruikersnaam weglaten'; S = @{ Fields = @{ InternalNumber = '-'; Username = '-' } }; M = '*terug te vinden*' }
+            @{ Why = 'een pad met {internnummer} zonder dat veld'; S = @{ UpdatePath = '/m/{internnummer}'; Fields = @{ InternalNumber = '-' } }; M = '*{internnummer}*' }
             @{ Why = 'dubbele veldnamen'; S = @{ Fields = @{ LastName = 'username' } }; M = '*twee keer*' }
             @{ Why = 'gelijke statuswaarden'; S = @{ InactiveValue = 'true' }; M = '*gelijk*' }
             @{ Why = 'twee soorten pagina''s'; S = @{ PageParameter = 'page' }; M = '*niet allebei*' }
@@ -79,9 +80,9 @@ Describe 'Extensie REST API' {
         It 'PATCH stuurt enkel de wijziging; PUT ook wat wij niet beheren' {
             $p = New-Provider
             Invoke-Op $p NewAccount @($sara, 'zoe.dhondt', $null) | Out-Null
-            Invoke-Op $p MoveClass @('0101', '2AA') | Out-Null
+            Invoke-Op $p MoveClass @('1', '2AA') | Out-Null
             Get-Body $requests[-1] | Should -Be '{"class":"2AA"}'
-            Invoke-Op (New-Provider @{ UpdateMethod = 'PUT' }) MoveClass @('0101', '3AA') | Out-Null
+            Invoke-Op (New-Provider @{ UpdateMethod = 'PUT' }) MoveClass @('1', '3AA') | Out-Null
             $store.Members[0].class | Should -Be '3AA'
             $store.Members[0].first_name | Should -Be 'Zoë'
         }
@@ -89,16 +90,19 @@ Describe 'Extensie REST API' {
         It 'uitschakelen via een apart pad' {
             $p = New-Provider @{ DisablePath = '/members/{id}/deactivate' }
             Invoke-Op $p NewAccount @($sara, 'zoe.dhondt', $null) | Out-Null
-            Invoke-Op $p DisableAccount @('0101') | Out-Null
+            Invoke-Op $p DisableAccount @('1') | Out-Null
             $requests[-1].Uri.AbsolutePath | Should -Be '/members/1/deactivate'
             $store.Members[0].active | Should -BeFalse
         }
 
-        It 'laat leden zonder internnummer met rust en meldt de fout van het programma' {
+        It 'neemt nooit een account van iemand anders over' {
             $store.Members.Add([ordered]@{ id = 9; external_id = $null; username = 'zoe.dhondt'; first_name = 'L'; last_name = 'K'; class = $null; active = $true }) | Out-Null
             $p = New-Provider
-            Invoke-Op $p GetState | Should -BeNullOrEmpty
-            Get-OpError $p NewAccount @($sara, 'zoe.dhondt', $null) | Should -Match "fout 409: Gebruikersnaam 'zoe.dhondt' bestaat al"
+            (Invoke-Op $p GetState).ExternalId | Should -Be '9'
+            Get-OpError $p NewAccount @($sara, 'zoe.dhondt', $null) | Should -Match "'zoe.dhondt' bestaat al"
+            $store.Members[0].external_id = '0101'; $store.Members[0].username = 'iemand'
+            Get-OpError (New-Provider) NewAccount @($sara, 'zoe.dhondt', $null) | Should -Match 'al bij iemand anders'
+            @($requests | Where-Object Method -NE 'GET').Count | Should -Be 0
         }
 
         It 'weigert een verkeerde veldnaam voor het internnummer in plaats van dubbel aan te maken' {
@@ -110,8 +114,17 @@ Describe 'Extensie REST API' {
             $store.Members.Count | Should -Be 1
         }
 
-        It 'dubbel internnummer in het programma is een fout' {
-            foreach ($i in 1, 2) { $store.Members.Add([ordered]@{ id = $i; external_id = '7'; username = "u$i"; first_name = ''; last_name = 'x'; class = ''; active = $true }) | Out-Null }
+        It 'werkt zonder veld voor het internnummer: het ID van het programma volstaat' {
+            $p = New-Provider @{ Fields = @{ InternalNumber = '-' } }
+            $id = (Invoke-Op $p NewAccount @($sara, 'zoe.dhondt', $null)).ExternalId
+            $id | Should -Be '1'
+            Get-Body ($requests | Where-Object Method -EQ 'POST') | Should -Not -Match '0101'
+            Invoke-Op $p MoveClass @($id, '2AA') | Out-Null
+            $store.Members[0].class | Should -Be '2AA'
+        }
+
+        It 'dubbel nummer in het programma is een fout' {
+            foreach ($i in 1, 2) { $store.Members.Add([ordered]@{ id = 7; external_id = "$i"; username = "u$i"; first_name = ''; last_name = 'x'; class = ''; active = $true }) | Out-Null }
             Get-OpError (New-Provider) GetState | Should -Match 'meer dan één keer'
         }
     }
@@ -130,7 +143,7 @@ Describe 'Extensie REST API' {
             $body.profile.group | Should -Be '1AA'
             $body.state | Should -Be 'on'
             $body.PSObject.Properties.Name | Should -Not -Contain 'username'
-            Invoke-Op $p DisableAccount @('0101') | Out-Null
+            Invoke-Op $p DisableAccount @('6') | Out-Null
             $requests[2].Uri.AbsolutePath | Should -Be '/members/6'
             Get-Body $requests[2] | Should -Be '{"state":"off"}'
         }

@@ -21,13 +21,13 @@ function New-AccountProvider {
         [ValidatePattern('^[A-Za-z][A-Za-z0-9]*$')]
         [string]$Name,
 
-        # param($Context) -> objecten met minstens InternalNumber, Username, ClassCode, Enabled
+        # param($Context) -> objecten met Username, ClassCode, Enabled en ExternalId (ID op het platform). Zonder ExternalId telt InternalNumber.
         [Parameter(Mandatory)] [scriptblock]$GetState,
-        # param($Context, $Student, $Username, $Password)
+        # param($Context, $Student, $Username, $Password, $EffectiveDate, $AccountId). AccountId = gekend account, anders leeg.
         [Parameter(Mandatory)] [scriptblock]$NewAccount,
-        # param($Context, $InternalNumber)
+        # param($Context, $AccountId)
         [Parameter(Mandatory)] [scriptblock]$DisableAccount,
-        # param($Context, $InternalNumber, $ClassCode)
+        # param($Context, $AccountId, $ClassCode)
         [Parameter(Mandatory)] [scriptblock]$MoveClass,
         # Optioneel. param($Context, $ClassCode): klas aanmaken als ze ontbreekt (jaarovergang). Idempotent.
         [scriptblock]$EnsureClass,

@@ -58,12 +58,9 @@ function New-GraphProvider {
             $filter = [uri]::EscapeDataString("employeeType eq '$($Context.EmployeeType -replace "'", "''")'")
             Invoke-GraphRequest -Context $Context -All -Headers @{ ConsistencyLevel = 'eventual' } `
                 -Path "/users?`$filter=$filter&`$count=true&`$top=999&`$select=$($Context.UserSelect)" | ForEach-Object {
-                if (-not $_.employeeId) {
-                    Write-Warning "Graph: '$($_.userPrincipalName)' heeft employeeType '$($Context.EmployeeType)' maar geen employeeId; genegeerd."
-                    return
-                }
                 [pscustomobject]@{
-                    InternalNumber = "$($_.employeeId)"
+                    ExternalId     = "$($_.id)"
+                    InternalNumber = "$($_.employeeId)"   # enkel een label op accounts die wij maakten
                     Username       = ($_.userPrincipalName -split '@')[0]
                     ClassCode      = $_.department
                     Enabled        = [bool]$_.accountEnabled
@@ -71,14 +68,17 @@ function New-GraphProvider {
             }
         } `
         -NewAccount {
-            param($Context, $Student, $Username, [securestring]$Password)   # EffectiveDate: geen betekenis in M365
-            $user = Find-GraphStudentUser -Context $Context -InternalNumber $Student.InternalNumber
+            param($Context, $Student, $Username, [securestring]$Password, $EffectiveDate, $AccountId)
+            $null = $EffectiveDate   # geen betekenis in M365
+            $upn = "$Username@$($Context.UpnSuffix)"
+            $user = if ($AccountId) { Find-GraphStudentUser -Context $Context -AccountId $AccountId }
+            if (-not $user) {
+                # Is de naam al bezet, dan enkel overnemen als wij dat account zelf maakten (bv. een run die uitviel).
+                $user = Find-GraphStudentUser -Context $Context -UserPrincipalName $upn
+                if ($user -and "$($user.employeeId)" -ne $Student.InternalNumber) { throw "Graph: UPN '$upn' bestaat al en is niet gekoppeld aan deze leerling. Er is niets gewijzigd." }
+            }
 
             if (-not $user) {
-                $upn = "$Username@$($Context.UpnSuffix)"
-                $other = Find-GraphStudentUser -Context $Context -UserPrincipalName $upn
-                if ($other) { throw "Graph: UPN '$upn' bestaat al met employeeId '$($other.employeeId)'." }
-
                 # Graph vereist altijd een wachtwoord; zonder startwachtwoord: onbekend wachtwoord en account uit (zoals AD).
                 $secret = if ($Password) { $Password } else { New-StudentPassword -Length 24 }
                 $body = [ordered]@{
@@ -98,7 +98,7 @@ function New-GraphProvider {
                     }
                 }
                 $created = Invoke-GraphRequest -Context $Context -Method Post -Path '/users' -Body $body
-                $account = New-AccountResult -Username $Username -PasswordSet ([bool]$Password)
+                $account = New-AccountResult -ExternalId "$($created.id)" -Username $Username -PasswordSet ([bool]$Password)
                 try { Set-GraphStudentClassGroup -Context $Context -UserId $created.id -NewClassCode $Student.ClassCode }
                 catch { $_.Exception.Data['Account'] = $account; throw }   # account bestaat al met dit wachtwoord: niet verliezen
                 return $account
@@ -120,11 +120,11 @@ function New-GraphProvider {
             # Groep vóór department: mislukt de groep, dan herhaalt een volgende run alles.
             Set-GraphStudentClassGroup -Context $Context -UserId $user.id -OldClassCode $oldClass -NewClassCode $Student.ClassCode
             if ($patch.Count) { Invoke-GraphRequest -Context $Context -Method Patch -Path "/users/$($user.id)" -Body $patch | Out-Null }
-            New-AccountResult -Username ($user.userPrincipalName -split '@')[0] -PasswordSet ([bool]$setPassword)
+            New-AccountResult -ExternalId "$($user.id)" -Username ($user.userPrincipalName -split '@')[0] -PasswordSet ([bool]$setPassword)
         } `
         -DisableAccount {
-            param($Context, $InternalNumber)
-            $user = Find-GraphStudentUser -Context $Context -InternalNumber $InternalNumber -Required
+            param($Context, $AccountId)
+            $user = Find-GraphStudentUser -Context $Context -AccountId $AccountId -Required
             if ($user.accountEnabled) {
                 Invoke-GraphRequest -Context $Context -Method Patch -Path "/users/$($user.id)" -Body @{ accountEnabled = $false } | Out-Null
                 if ($Context.RevokeSessions) {
@@ -135,8 +135,8 @@ function New-GraphProvider {
             Set-GraphStudentClassGroup -Context $Context -UserId $user.id -OldClassCode $user.department
         } `
         -MoveClass {
-            param($Context, $InternalNumber, $ClassCode)
-            $user = Find-GraphStudentUser -Context $Context -InternalNumber $InternalNumber -Required
+            param($Context, $AccountId, $ClassCode)
+            $user = Find-GraphStudentUser -Context $Context -AccountId $AccountId -Required
             $oldClass = $user.department
             Set-GraphStudentClassGroup -Context $Context -UserId $user.id -OldClassCode $oldClass -NewClassCode $ClassCode   # vóór department, zie NewAccount
             if ($oldClass -ne $ClassCode) {

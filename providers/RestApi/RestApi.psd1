@@ -32,10 +32,10 @@
                 }
                 @{ Name = 'UpdatePath'; Group = 'Aanmaken en wijzigen'; Label = 'Wijzigen: pad'; Required = $true; Default = '/users/{id}'; Help = 'Met {id} (het nummer in het programma) of {internnummer}.' }
                 @{ Name = 'DisablePath'; Group = 'Aanmaken en wijzigen'; Label = 'Uitschakelen: apart pad'; Help = 'Leeg = wijzigen van het statusveld. Anders een POST naar dit pad, bv. /users/{id}/deactivate.' }
-                @{ Name = 'Fields'; Label = 'Velden'; Kind = 'Map'; Help = 'Hoe het programma ze noemt. Een punt gaat een niveau dieper: profile.first_name. Zet een - als het programma een gebruikersnaam, voornaam of naam niet kent.'
+                @{ Name = 'Fields'; Label = 'Velden'; Kind = 'Map'; Help = 'Hoe het programma ze noemt. Een punt gaat een niveau dieper: profile.first_name. Zet een - als het programma een internnummer, gebruikersnaam, voornaam of naam niet kent.'
                     Fields = @(
                         @{ Name = 'Id'; Label = 'Nummer in het programma'; Default = 'id' }
-                        @{ Name = 'InternalNumber'; Label = 'Internnummer'; Default = 'external_id' }
+                        @{ Name = 'InternalNumber'; Label = 'Internnummer van Leerlingenbeheer'; Default = 'external_id' }
                         @{ Name = 'Username'; Label = 'Gebruikersnaam'; Default = 'username' }
                         @{ Name = 'FirstName'; Label = 'Voornaam'; Default = 'first_name' }
                         @{ Name = 'LastName'; Label = 'Naam'; Default = 'last_name' }

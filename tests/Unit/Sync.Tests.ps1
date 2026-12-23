@@ -134,7 +134,7 @@ Describe 'Sync-kern' {
             $plan = New-SyncPlan -Student $students -Database $db -Provider $a -CompareLive -WarningAction SilentlyContinue
             $plan.Warnings.Count | Should -Be 3
             $plan.Warnings -join "`n" | Should -Match "'1001' staat in state maar niet"
-            $plan.Warnings -join "`n" | Should -Match "'9999' staat in provider maar niet"
+            $plan.Warnings -join "`n" | Should -Match '1 account\(s\) in provider maar niet in state: x'
             $plan.Warnings -join "`n" | Should -Match "'1003' state=1AA"
         }
     }

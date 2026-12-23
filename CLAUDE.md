@@ -13,6 +13,7 @@ Voorstel: `docs/voorstel.md` (enkel lezen als scope-vraag; niet standaard laden)
 ## Structuur
 - `src/Leerlingenbeheer/` module. `Public/` = geëxporteerd, `Private/` = intern, `Providers/<Naam>/` = één provider.
 - Provider-interface: `Get-State`, `New-Account`, `Disable-Account`, `Move-Class`. Kern kent enkel die interface.
+- Sleutel = eigen nummer (`L00001`); per platform het ID van het account (`accounts.external_id`). Nooit een ID van een ander programma als sleutel.
 - `config/*.example.psd1` = template; echte config niet committen.
 - `tests/Unit` (fake providers, draait in CI) · `tests/Integration`: tests tegen de mock-container (`SmartschoolMock`, `SmartschoolProvider`, `SyncSmartschool`), AD- en ketentests (`ChainADSmartschool`) enkel op lab-VM, nooit in CI.
 - `web/` webinterface (Pode): `server.ps1` enkel transport, `WebLogic.psm1` logica, `WebPage.psm1` HTML. Geen synchronisatielogica hier.

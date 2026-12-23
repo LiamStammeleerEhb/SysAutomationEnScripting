@@ -13,7 +13,7 @@ Describe 'State-database' {
         It 'is idempotent en zet de schemaversie' {
             { Initialize-StateDatabase -Path $db } | Should -Not -Throw
             InModuleScope Leerlingenbeheer -Parameters @{ db = $db } {
-                (Invoke-StateQuery -Database $db -Query 'PRAGMA user_version').user_version | Should -Be 4
+                (Invoke-StateQuery -Database $db -Query 'PRAGMA user_version').user_version | Should -Be 5
             }
         }
 
@@ -34,6 +34,15 @@ INSERT INTO promotions VALUES ('1001', '2026-2027', '0A', '1AA', 'Promoted', 'ou
             }
             Initialize-StateDatabase -Path $old | Out-Null
             (Get-StateStudent -Database $old).FirstName | Should -Be 'Sara'
+            # Eigen nummer overal in de plaats van het lijstnummer; dat blijft bekend, en de oude database blijft bestaan.
+            $s = Get-StateStudent -Database $old
+            $s.InternalNumber, $s.ListNumber | Should -Be @('L00001', '1001')
+            (Get-StateAccount -Database $old).InternalNumber | Should -Be 'L00001'
+            (Get-StateAccount -Database $old).ExternalId | Should -BeNullOrEmpty
+            (Get-StatePromotion -Database $old).InternalNumber | Should -Be 'L00001'
+            (Get-StudentHistory -Database $old -InternalNumber 'L00001').Operation | Should -Be 'NewAccount'
+            Get-ChildItem "$old*" | Select-Object -ExpandProperty Name | Should -Contain 'v2.sqlite.v2.bak'
+            InModuleScope Leerlingenbeheer -Parameters @{ old = $old } { (Invoke-StateQuery -Database "$old.v2.bak" -Query 'SELECT internal_number FROM students').internal_number } | Should -Be '1001'
             (Get-StateAccount -Database $old).Username | Should -Be 'sara.peeters'
             (Get-StatePromotion -Database $old).Status | Should -Be 'Promoted'
             $run = Get-StateRun -Database $old -IncludeAudit

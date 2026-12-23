@@ -3,7 +3,7 @@ function New-SyncPlan {
     .SYNOPSIS
         Vergelijkt een leerlingenlijst met de state en bouwt een plan per (leerling, provider). Wijzigt niets. Zie docs/functions.md.
     .PARAMETER Student
-        Volledige actuele leerlingenlijst (Import-StudentList). Wie ontbreekt, wordt uitgeschreven.
+        Leerlingen met hun eigen nummer (Import-SyncInput). Wie ontbreekt, wordt uitgeschreven, behalve met -Partial.
     .PARAMETER Provider
         Providers waarvoor gepland wordt (Initialize-AccountProvider).
     .PARAMETER Config
@@ -22,10 +22,13 @@ function New-SyncPlan {
         Resultaat van Get-PromotedStudent (enkel JaarOvergang); komt op het plan en wordt bij de apply in de state gezet.
     .PARAMETER InternalNumber
         Enkel deze leerlingen plannen. Alle anderen blijven volledig buiten het plan, ook met openstaande acties; ontbreken in de lijst betekent dan enkel voor hen uitschrijven.
+    .PARAMETER Partial
+        De lijst is niet volledig (enkel Import): enkel toevoegen en wijzigen, niemand uitschrijven.
     .PARAMETER Database
         Pad naar de state-database (bron van het plan).
     .EXAMPLE
-        $plan = New-SyncPlan -Student (Import-StudentList ./in/lijst.csv) -Database $db -Provider $providers -Config $config
+        $planArgs = (Import-SyncInput -Config $config -Database $db -InputPath ./in/lijst.csv).PlanArguments
+        $plan = New-SyncPlan -Database $db -Provider $providers -Config $config @planArgs
     #>
     [CmdletBinding()]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
@@ -60,13 +63,18 @@ function New-SyncPlan {
         [PSTypeName('Leerlingenbeheer.Promotion')]
         [object[]]$Promotion = @(),
 
-        [string[]]$InternalNumber
+        [string[]]$InternalNumber,
+
+        [switch]$Partial
     )
 
     if ($Kind -eq 'JaarOvergang' -and -not $EffectiveDate) { throw 'Jaarovergang vereist -EffectiveDate.' }
     $Repeater = @($Repeater | Where-Object { $_ -and "$_".Trim() } | ForEach-Object { "$_".Trim() } | Sort-Object -Unique)
     if ($Repeater -and $Kind -ne 'JaarOvergang') { throw 'Blijvers (-Repeater) enkel bij -Kind JaarOvergang.' }
     if ($Promotion -and $Kind -ne 'JaarOvergang') { throw 'Doorschuiven (-Promotion) enkel bij -Kind JaarOvergang.' }
+
+    if ($Partial -and $Kind -ne 'Import') { throw '-Partial kan enkel bij -Kind Import.' }
+    if (@($Student | Where-Object { -not $_.InternalNumber })) { throw 'Leerling zonder internnummer; lees de lijst met Import-SyncInput.' }
 
     $scope = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($id in $InternalNumber) { if ("$id".Trim()) { [void]$scope.Add("$id".Trim()) } }
@@ -220,7 +228,7 @@ function New-SyncPlan {
     # account (eerdere Disable mislukt), zodat een volgende run het herstelt.
     $leavers = [Collections.Generic.List[object]]::new()
     $leaveReason = if ($Kind -eq 'Manual') { 'Manueel uitgeschreven' } else { 'Niet meer in lijst' }
-    foreach ($s in $stateStudents | Where-Object { -not $listed.ContainsKey($_.InternalNumber) -and (-not $scope.Count -or $scope.Contains($_.InternalNumber)) }) {
+    foreach ($s in $stateStudents | Where-Object { -not $Partial -and -not $listed.ContainsKey($_.InternalNumber) -and (-not $scope.Count -or $scope.Contains($_.InternalNumber)) }) {
         $planned = $false
         foreach ($p in $Provider) {
             $account = $byKey["$($p.Name)|$($s.InternalNumber)"]
@@ -273,9 +281,15 @@ function New-SyncPlan {
                 continue
             }
             $liveById = @{}
-            foreach ($l in @($live.Output)) { if ($l) { $liveById[[string]$l.InternalNumber] = $l } }
+            foreach ($l in @($live.Output) | Where-Object { $_ }) {
+                $key = if ($l.PSObject.Properties['ExternalId'] -and $l.ExternalId) { $l.ExternalId } else { $l.InternalNumber }
+                $liveById["$key"] = $l
+            }
+            $idByName = @{}   # enkel voor accounts waarvan het ID nog niet gekend is
+            foreach ($key in $liveById.Keys) { if ("$($liveById[$key].Username)") { $idByName["$($liveById[$key].Username)"] = $key } }
             foreach ($a in $accounts | Where-Object { $_.Provider -eq $p.Name -and (-not $scope.Count -or $scope.Contains($_.InternalNumber)) }) {
-                $l = $liveById[$a.InternalNumber]
+                $key = if ($a.ExternalId) { $a.ExternalId } else { "$($idByName[$a.Username])" }
+                $l = $liveById[$key]
                 if (-not $l) {
                     if ($a.Enabled) { $warnings.Add("[$($p.Name)] Drift: '$($a.InternalNumber)' staat in state maar niet in provider.") }
                     continue
@@ -283,10 +297,11 @@ function New-SyncPlan {
                 if ([bool]$l.Enabled -ne $a.Enabled -or $l.ClassCode -ne $a.ClassCode) {
                     $warnings.Add("[$($p.Name)] Drift: '$($a.InternalNumber)' state=$($a.ClassCode)/$($a.Enabled), provider=$($l.ClassCode)/$($l.Enabled).")
                 }
-                $liveById.Remove($a.InternalNumber)
+                $liveById.Remove($key)
             }
-            foreach ($id in $liveById.Keys | Where-Object { -not $scope.Count -or $scope.Contains($_) }) {
-                $warnings.Add("[$($p.Name)] Drift: '$id' staat in provider maar niet in state.")
+            if ($liveById.Count -and -not $scope.Count) {
+                $names = @($liveById.GetEnumerator() | ForEach-Object { if ("$($_.Value.Username)") { $_.Value.Username } else { $_.Key } } | Sort-Object)
+                $warnings.Add("[$($p.Name)] Drift: $($names.Count) account(s) in provider maar niet in state: $(($names | Select-Object -First 10) -join ', ')$(if ($names.Count -gt 10) { ', ...' }).")
             }
         }
     }
@@ -297,6 +312,8 @@ function New-SyncPlan {
         PSTypeName    = 'Leerlingenbeheer.SyncPlan'
         CreatedAt     = [datetime]::UtcNow
         Kind          = $Kind
+        Partial       = [bool]$Partial
+        NewNumbers    = @($listedStudents | Where-Object { -not $stateById.ContainsKey($_.InternalNumber) } | ForEach-Object InternalNumber)
         Scoped        = [bool]$scope.Count   # enkel bepaalde leerlingen (-InternalNumber)
         EffectiveDate = $EffectiveDate
         Providers     = @($Provider.Name)

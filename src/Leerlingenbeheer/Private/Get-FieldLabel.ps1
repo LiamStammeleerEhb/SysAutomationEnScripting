@@ -12,7 +12,7 @@ function Get-FieldLabel {
 
     $labels = @{
         InternalNumber = 'Internnummer'; FirstName = 'Voornaam'; LastName = 'Naam'
-        ClassCode = 'Klas'; GroupCode = 'Groep'; BirthDate = 'Geboortedatum'
+        ClassCode = 'Klas'; GroupCode = 'Groep'; BirthDate = 'Geboortedatum'; Username = 'Gebruikersnaam'
     }
     foreach ($f in $Field) { if ($labels.ContainsKey($f)) { $labels[$f] } else { $f } }
 }

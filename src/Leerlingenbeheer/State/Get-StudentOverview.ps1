@@ -48,6 +48,7 @@ function Get-StudentOverview {
                 Enforced  = $enforced      # ingeschakeld platform: hoort te kloppen
                 Status    = $status        # Active | Disabled | None
                 Username  = if ($a) { $a.Username } else { $null }
+                ExternalId = if ($a) { $a.ExternalId } else { $null }
                 ClassCode = if ($a) { $a.ClassCode } else { $null }
                 UpdatedAt = if ($a) { $a.UpdatedAt } else { $null }
                 Deviation = $deviation     # $null | NoAccount | Disabled | OtherClass | StillActive
@@ -62,6 +63,7 @@ function Get-StudentOverview {
             GroupCode      = $s.GroupCode
             BirthDate      = $s.BirthDate
             Status         = $s.Status
+            ListNumber     = $s.ListNumber
             UpdatedAt      = $s.UpdatedAt
             Username       = $username
             Accounts       = @($platforms)

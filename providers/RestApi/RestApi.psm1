@@ -147,19 +147,33 @@ function Read-RestRecord {
     }
 
     $field = $Context.Fields.InternalNumber
+    if ($field -eq '-') { return , $records }
     $leaf = $field.Split('.')[-1]
     $parent = $field.Substring(0, [math]::Max(0, $field.Length - $leaf.Length - 1))
     $hasField = $records | Where-Object {
         $owner = if ($parent) { Get-RestField $_ $parent } else { $_ }
         $owner -is [Collections.IDictionary] -and $owner.Contains($leaf)
     } | Select-Object -First 1
-    # Zonder dit veld zou elke leerling telkens opnieuw aangemaakt worden.
-    if ($records.Count -and -not $hasField) { throw "Geen enkel record heeft het veld '$field'. Controleer de veldnaam voor het internnummer; het programma moet dat nummer kunnen bewaren." }
+    # Meestal een tikfout in de veldnaam: ons nummer zou dan stil verloren gaan.
+    if ($records.Count -and -not $hasField) { throw "Geen enkel record heeft het veld '$field'. Controleer de veldnaam voor het internnummer, of zet een - als het programma dat nummer niet kan bewaren." }
     , $records
 }
 
+function Get-RestNumber {
+    # Ons nummer in een record, als het programma er een veld voor heeft.
+    param([hashtable]$Context, $Record)
+    if ($Context.Fields.InternalNumber -ne '-') { "$(Get-RestField $Record $Context.Fields.InternalNumber)".Trim() } else { '' }
+}
+
+function Get-RestKey {
+    # ID van een record: het nummer in het programma zelf. Heeft het programma er geen, dan ons nummer.
+    param([hashtable]$Context, $Record)
+    $id = "$(Get-RestField $Record $Context.Fields.Id)".Trim()
+    if ($id) { $id } else { Get-RestNumber $Context $Record }
+}
+
 function Get-RestIndex {
-    # Internnummer -> record. Eén keer gelezen per provider, daarna bijgehouden; na een fout opnieuw.
+    # ID -> record. Eén keer gelezen per provider, daarna bijgehouden; na een fout opnieuw.
     param([hashtable]$Context, [switch]$Refresh)
 
     if ($Refresh -or $null -eq $Context.Index) {
@@ -167,13 +181,34 @@ function Get-RestIndex {
         $index = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
         $records = Read-RestRecord $Context
         foreach ($record in $records) {
-            $number = "$(Get-RestField $record $Context.Fields.InternalNumber)".Trim()
-            if (-not $number) { continue }   # bv. leerkrachten: niet van ons
-            if (-not $index.TryAdd($number, $record)) { throw "Internnummer '$number' komt meer dan één keer voor in het programma. Los dat daar eerst op." }
+            $key = Get-RestKey $Context $record
+            if (-not $key) { continue }   # zonder ID niet aan te spreken
+            if (-not $index.TryAdd($key, $record)) { throw "Nummer '$key' komt meer dan één keer voor in het programma. Los dat daar eerst op." }
         }
+        if ($records.Count -and -not $index.Count) { throw "Geen enkel record heeft het veld '$($Context.Fields.Id)'. Controleer de veldnaam voor het nummer in het programma." }
         $Context.Index = $index
     }
     , $Context.Index
+}
+
+function Find-RestOwnRecord {
+    # Zoekt een account dat we zelf maakten maar nog niet kennen (bv. een run die uitviel). Een bezette naam of nummer = fout, nooit overnemen.
+    param([hashtable]$Context, $Student, [string]$Username)
+
+    $field = $Context.Fields
+    foreach ($entry in (Get-RestIndex $Context).GetEnumerator()) {
+        $record = $entry.Value
+        $sameNumber = (Get-RestNumber $Context $record) -eq "$($Student.InternalNumber)"
+        if ($field.Username -ne '-') { $sameName = "$(Get-RestField $record $field.Username)" -eq $Username }
+        else {
+            if (-not $sameNumber) { continue }
+            $sameName = $true
+            foreach ($part in 'FirstName', 'LastName') { if ($field[$part] -ne '-' -and "$(Get-RestField $record $field[$part])" -ne $Student.$part) { $sameName = $false } }
+        }
+        if ($sameNumber -and $sameName) { return $entry.Key }
+        if ($sameName) { throw "Gebruikersnaam '$Username' bestaat al in het programma en is niet gekoppeld aan deze leerling. Er is niets gewijzigd." }
+        if ($sameNumber) { throw "Internnummer '$($Student.InternalNumber)' staat in het programma al bij iemand anders. Er is niets gewijzigd." }
+    }
 }
 
 function ConvertTo-RestStatus {
@@ -182,14 +217,14 @@ function ConvertTo-RestStatus {
 }
 
 function Edit-RestAccount {
-    param([hashtable]$Context, [string]$InternalNumber, [hashtable]$Change, [switch]$Disable)
+    param([hashtable]$Context, [string]$AccountId, [hashtable]$Change, [switch]$Disable)
 
     $record = $null
-    if (-not (Get-RestIndex $Context).TryGetValue($InternalNumber, [ref]$record)) { throw "Leerling '$InternalNumber' bestaat niet in het programma." }
+    if (-not (Get-RestIndex $Context).TryGetValue($AccountId, [ref]$record)) { throw "Het account met nummer '$AccountId' bestaat niet in het programma." }
     $apart = $Disable -and $Context.DisablePath
     $path = if ($apart) { $Context.DisablePath } else { $Context.UpdatePath }
     $method = if ($apart) { 'POST' } else { $Context.UpdateMethod }
-    $uri = Get-RestUri $Context $path "$(Get-RestField $record $Context.Fields.Id)" $InternalNumber
+    $uri = Get-RestUri $Context $path "$(Get-RestField $record $Context.Fields.Id)" (Get-RestNumber $Context $record)
 
     $updated = ConvertFrom-Json (ConvertTo-Json $record -Depth 20) -AsHashtable -Depth 50
     $body = [ordered]@{}
@@ -202,28 +237,34 @@ function Edit-RestAccount {
     if ($method -eq 'PUT') { $body = $updated }
     try { Invoke-RestCall $Context $method $uri $(if (-not $apart) { $body }) | Out-Null }
     catch { $Context.Index = $null; throw }
-    $Context.Index[$InternalNumber] = $updated
+    $Context.Index[$AccountId] = $updated
 }
 
 function Add-RestAccount {
+    # Geeft het ID van het nieuwe record terug.
     param([hashtable]$Context, [string]$InternalNumber, [hashtable]$Value)
 
     $body = [ordered]@{}
-    Edit-RestField $body $Context.Fields.InternalNumber $InternalNumber
+    if ($Context.Fields.InternalNumber -ne '-') { Edit-RestField $body $Context.Fields.InternalNumber $InternalNumber }
     foreach ($field in $Value.Keys) { if ($Context.Fields[$field] -ne '-') { Edit-RestField $body $Context.Fields[$field] $Value[$field] } }
     try { $answer = (Invoke-RestCall $Context $Context.CreateMethod (Get-RestUri $Context $Context.CreatePath '' $InternalNumber) $body).Data }
     catch { $Context.Index = $null; throw }
 
-    # Staat het nieuwe record in het antwoord (soms in 'data')? Anders opnieuw lezen: zo blijkt meteen of het internnummer bewaard is.
+    $isOurs = {
+        param($Record)
+        if ($Context.Fields.InternalNumber -ne '-') { (Get-RestNumber $Context $Record) -eq $InternalNumber }
+        else { "$(Get-RestField $Record $Context.Fields.Username)" -eq $Value.Username }
+    }
+    # Staat het nieuwe record in het antwoord (soms in 'data')? Anders opnieuw lezen: zo blijkt meteen of het echt bewaard is.
     foreach ($candidate in @(, $answer; if ($answer -is [Collections.IDictionary]) { $answer.Values })) {
-        if ($candidate -is [Collections.IDictionary] -and "$(Get-RestField $candidate $Context.Fields.InternalNumber)" -eq $InternalNumber -and "$(Get-RestField $candidate $Context.Fields.Id)") {
-            $Context.Index[$InternalNumber] = $candidate
-            return
+        if ($candidate -is [Collections.IDictionary] -and (& $isOurs $candidate) -and "$(Get-RestField $candidate $Context.Fields.Id)") {
+            $key = Get-RestKey $Context $candidate
+            $Context.Index[$key] = $candidate
+            return $key
         }
     }
-    if (-not (Get-RestIndex $Context -Refresh).ContainsKey($InternalNumber)) {
-        throw "Leerling '$InternalNumber' is verstuurd, maar staat daarna niet in de lijst met dit internnummer. Controleer het account in het programma."
-    }
+    foreach ($entry in (Get-RestIndex $Context -Refresh).GetEnumerator()) { if (& $isOurs $entry.Value) { return $entry.Key } }
+    throw "Leerling '$InternalNumber' is verstuurd, maar staat daarna niet in de lijst. Controleer het account in het programma."
 }
 
 function New-RestApiProvider {
@@ -295,13 +336,17 @@ function New-RestApiProvider {
         foreach ($field in $Settings['Fields'].Keys) {
             if (-not $context.Fields.ContainsKey($field)) { throw "REST API: onbekend veld '$field'." }
             $name = "$($Settings['Fields'][$field])".Trim()
-            if ($name -eq '-' -and $field -notin 'Username', 'FirstName', 'LastName') { throw "REST API: het veld voor '$field' is nodig en kan niet - zijn." }
+            if ($name -eq '-' -and $field -notin 'InternalNumber', 'Username', 'FirstName', 'LastName') { throw "REST API: het veld voor '$field' is nodig en kan niet - zijn." }
             if (-not $name -or $name -match '(^|\.)(\.|$)') { throw "REST API: ongeldige veldnaam '$name'." }
             $context.Fields[$field] = $name
         }
     }
     $names = @($context.Fields.Values | Where-Object { $_ -ne '-' })
     if (@($names | Sort-Object -Unique).Count -ne $names.Count) { throw 'REST API: dezelfde veldnaam staat er twee keer in.' }
+    if ($context.Fields.InternalNumber -eq '-') {
+        if ($context.Fields.Username -eq '-') { throw 'REST API: vul het veld voor het internnummer of voor de gebruikersnaam in; anders is een nieuw account niet terug te vinden.' }
+        foreach ($key in 'CreatePath', 'UpdatePath', 'DisablePath') { if ("$($context[$key])".Contains('{internnummer}')) { throw "REST API: pad '$($context[$key])' gebruikt {internnummer}, maar dat veld staat op -." } }
+    }
     if ($context.ActiveValue -eq $context.InactiveValue) { throw 'REST API: de waarden voor actief en inactief zijn gelijk.' }
 
     New-AccountProvider -Name 'RestApi' -Context $context -NoEffectiveDate -NoPassword `
@@ -309,7 +354,8 @@ function New-RestApiProvider {
             param($Context)
             foreach ($entry in (Get-RestIndex $Context -Refresh).GetEnumerator()) {
                 [pscustomobject]@{
-                    InternalNumber = $entry.Key
+                    ExternalId     = $entry.Key
+                    InternalNumber = Get-RestNumber $Context $entry.Value
                     Username       = if ($Context.Fields.Username -ne '-') { Get-RestField $entry.Value $Context.Fields.Username }
                     ClassCode      = "$(Get-RestField $entry.Value $Context.Fields.ClassCode)"
                     Enabled        = "$(Get-RestField $entry.Value $Context.Fields.Status)" -eq $Context.ActiveValue
@@ -317,29 +363,30 @@ function New-RestApiProvider {
             }
         } `
         -NewAccount {
-            param($Context, $Student, $Username)
-            $id = "$($Student.InternalNumber)"
+            param($Context, $Student, $Username, [securestring]$Password, $EffectiveDate, $AccountId)
+            $null = $Password, $EffectiveDate   # het programma beheert zijn eigen wachtwoorden
             $value = @{
                 Username = $Username; FirstName = $Student.FirstName; LastName = $Student.LastName
                 ClassCode = $Student.ClassCode; Status = ConvertTo-RestStatus $Context.ActiveValue
             }
             $record = $null
-            if ((Get-RestIndex $Context).TryGetValue($id, [ref]$record)) {
+            if (-not $AccountId -or -not (Get-RestIndex $Context).ContainsKey($AccountId)) { $AccountId = Find-RestOwnRecord $Context $Student $Username }
+            if ($AccountId -and (Get-RestIndex $Context).TryGetValue($AccountId, [ref]$record)) {
                 # Bestaand account: de gebruikersnaam van het programma behouden.
                 $current = if ($Context.Fields.Username -ne '-') { "$(Get-RestField $record $Context.Fields.Username)" }
                 if ($current) { $value.Remove('Username'); $Username = $current }
-                Edit-RestAccount $Context $id $value
+                Edit-RestAccount $Context $AccountId $value
             }
-            else { Add-RestAccount $Context $id $value }
-            [pscustomobject]@{ PSTypeName = 'Leerlingenbeheer.AccountResult'; Username = $Username; PasswordSet = $false }
+            else { $AccountId = Add-RestAccount $Context "$($Student.InternalNumber)" $value }
+            [pscustomobject]@{ PSTypeName = 'Leerlingenbeheer.AccountResult'; ExternalId = "$AccountId"; Username = $Username; PasswordSet = $false }
         } `
         -DisableAccount {
-            param($Context, $InternalNumber)
-            Edit-RestAccount $Context "$InternalNumber" @{ Status = ConvertTo-RestStatus $Context.InactiveValue } -Disable
+            param($Context, $AccountId)
+            Edit-RestAccount $Context "$AccountId" @{ Status = ConvertTo-RestStatus $Context.InactiveValue } -Disable
         } `
         -MoveClass {
-            param($Context, $InternalNumber, $ClassCode)
-            Edit-RestAccount $Context "$InternalNumber" @{ ClassCode = "$ClassCode" }
+            param($Context, $AccountId, $ClassCode)
+            Edit-RestAccount $Context "$AccountId" @{ ClassCode = "$ClassCode" }
         }
 }
 

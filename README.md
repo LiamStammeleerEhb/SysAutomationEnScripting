@@ -67,7 +67,11 @@ Dit bestand bevat altijd alle leerlingen, met status `Actief` of `Inactief`, en 
 Licenties worden niet door de module toegewezen: gebruik groepsgebaseerde licenties in Entra.
 
 ## Gebruik
-De invoerlijst heeft minstens de kolommen internnummer, voornaam, naam en klas. Voorbeelden met fictieve leerlingen staan in `examples/`.
+De invoerlijst heeft minstens de kolommen voornaam, naam en klas. Voorbeelden met fictieve leerlingen staan in `examples/` (`leerlingen2.csv` is een lijst zonder nummers).
+
+**Nummers:** Leerlingenbeheer geeft elke leerling zelf een nummer (`L00001`). Daarbij houdt het per platform het ID van het account bij: AD, Smartschool, Microsoft 365 en elke extensie. Een nummer uit de lijst wordt onthouden en dient om de leerling later te herkennen, maar is nooit de sleutel.
+
+**Lijst zonder nummers:** een leerling wordt herkend aan zijn gebruikersnaam (als die in de lijst staat) of zijn naam. Het plan toont wie zo herkend is. Bij twijfel (tikfout, andere geboortedatum, meerdere leerlingen met die naam) vraagt de website het je. Het script kan niets vragen: het stopt met uitleg en wijzigt niets. Een geboortedatum in de lijst geeft minder vragen.
 
 ```bash
 # 1. preview: toont het plan en wijzigt niets (preview-run staat wel in de audit)
@@ -78,13 +82,14 @@ docker compose run --rm pwsh -File ./scripts/Sync-Students.ps1 -InputPath ./exam
 docker compose run --rm pwsh -NonInteractive -File ./scripts/Sync-Students.ps1 -InputPath ./examples/leerlingen.csv -Force
 ```
 
+- **Enkel toevoegen of wijzigen:** met `-Partial` (website: *Enkel nieuwe of gewijzigde leerlingen*) blijft iedereen die niet in de lijst staat zoals hij is. Zonder wordt die uitgeschreven.
 - **Codering:** een CSV wordt als UTF-8 gelezen (met of zonder BOM). Lukt dat niet, dan als Windows-1252 (zoals Excel vaak bewaart), met een waarschuwing. Geldt voor alle CSV-invoer.
 - **Startwachtwoorden** komen eenmalig in `out/wachtwoorden-<tijd>.csv` (klas, naam, voornaam, internnummer, gebruikersnaam, startwachtwoord, platform; gesorteerd per klas), enkel voor nieuw aangemaakte of geheractiveerde accounts. Bezorg ze en verwijder het bestand daarna. Ze worden nergens anders opgeslagen.
   - Enkel de gebruiker die het script of de website draait, kan het bestand lezen. In Docker is dat root: `sudo cat out/wachtwoorden-<tijd>.csv`.
   - Valt de run hard uit, dan staan alle wachtwoorden tot dan in het bestand. De laatste regel kan "(onzeker)" vermelden: dat account was net in behandeling en bestaat misschien nog niet. Start de run gewoon opnieuw en bewaar **beide** bestanden.
 - **Log**: transcript per run in `logs/`. **State**: `data/state.sqlite`.
 - **Beveiliging tegen een onvolledige lijst:** zou een import meer dan 30% van de leerlingen uitschrijven (bij minder dan 10 leerlingen: meer dan de helft), dan stopt het script, ook met `-Force`. Klopt de lijst echt, voeg dan `-AllowMassDisable` toe. Op de website moet je dit apart aanvinken.
-- **Accounts die al bestaan** worden herkend aan het internnummer. Is zo'n account actief, dan blijven gebruikersnaam en wachtwoord zoals ze zijn. Het staat niet op de wachtwoordlijst; bij de run lees je "Bestond al en was actief".
+- **Accounts die al gekoppeld zijn** worden teruggevonden met hun ID op het platform, ook als de gebruikersnaam daar gewijzigd is. Is zo'n account actief, dan blijven gebruikersnaam en wachtwoord zoals ze zijn. Het staat niet op de wachtwoordlijst; bij de run lees je "Bestond al en was actief".
 - **Exitcodes**: `0` ok, afgebroken of niets te doen · `1` run (deels) mislukt · `2` config- of invoerfout (bv. een ongeldige rij: de run stopt, anders zou die leerling uitgeschreven worden).
 - `-CompareLive` vergelijkt de state met de providers zelf en toont verschillen (drift) als waarschuwing.
 
@@ -189,12 +194,13 @@ Import-Module ./src/Leerlingenbeheer
 $config = Import-SchoolConfig ./config/school.psd1
 $db = Initialize-StateDatabase -Path ./data/state.sqlite
 $providers = Initialize-AccountProvider -Config $config
-$plan = New-SyncPlan -Student (Import-StudentList ./examples/leerlingen.csv) -Database $db -Provider $providers -Config $config
+$invoer = (Import-SyncInput -Config $config -Database $db -InputPath ./examples/leerlingen.csv).PlanArguments   # herkent leerlingen en geeft nummers
+$plan = New-SyncPlan -Database $db -Provider $providers -Config $config @invoer
 $plan | Invoke-SyncPlan -Database $db -Provider $providers -WhatIf
 $plan | Invoke-SyncPlan -Database $db -Provider $providers -PasswordExportPath ./out/pw.csv
 Get-SyncReport -Database $db
 # één leerling, zonder de rest te raken
-New-StudentPlan -Database $db -Provider $providers -Config $config -InternalNumber 9001 -ClassCode 1AB | Invoke-SyncPlan -Database $db -Provider $providers -WhatIf
+New-StudentPlan -Database $db -Provider $providers -Config $config -InternalNumber L00001 -ClassCode 1AB | Invoke-SyncPlan -Database $db -Provider $providers -WhatIf
 Get-StudentOverview -Database $db -Provider Smartschool | Where-Object Deviates
 # jaarovergang via klasmapping
 $keuzes = Import-ClassChoiceList ./examples/keuzes.csv
@@ -272,7 +278,7 @@ docs/                   functions.md, decisions.md, smartschool-api.md
 - Naam- of geboortedatumwijzigingen worden in de state bijgewerkt, maar niet naar de providers gestuurd. De gebruikersnaam blijft bewust gelijk.
 - Bij doorschuiven via de klasmapping wordt de groep (`GroupCode`) leeg; een volgende import vult ze aan.
 - CSV-export: 'geslaagd' betekent dat het bestand klopt, niet dat het platform bijgewerkt is. Het bestand wordt per leerling herschreven (ongeveer 20 s voor 1000 nieuwe leerlingen). Is het verwijderd, dan mislukken klaswissels en uitschrijvingen tot je een kopie terugzet.
-- Bestaande accounts zonder internnummer op het platform (AD: `employeeID` leeg) worden niet herkend. De import geeft dan een fout of maakt een tweede account.
+- Accounts die al bestonden vóór Leerlingenbeheer kan je nog niet koppelen. Is de gebruikersnaam bezet, dan mislukt die leerling met een melding; er wordt niets overschreven.
 - REST API: geen OAuth-aanmelding, geen API's met meerdere stappen per leerling, geen wachtwoorden. Nog niet tegen een echt programma getest.
 - Lege klas-OU's van vorig jaar worden niet opgeruimd. Een rollback verwijdert ook geen klassen die de jaarovergang aangemaakt heeft.
 - Smartschool-klassen worden niet aangemaakt: die komen uit WISA.

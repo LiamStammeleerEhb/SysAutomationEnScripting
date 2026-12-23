@@ -11,6 +11,7 @@
         'Import-SchoolConfig'
         'New-Student'
         'Import-StudentList'
+        'Resolve-StudentIdentity'
         'New-AccountProvider'
         'Invoke-ProviderOperation'
         'Initialize-AccountProvider'

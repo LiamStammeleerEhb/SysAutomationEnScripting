@@ -44,15 +44,28 @@ Describe 'Sync-Students.ps1' {
         $pw = Join-Path $TestDrive 'pw.csv'
         $log = Join-Path $TestDrive 'logs/run.log'
         Invoke-SyncScript @{ Force = $true; PasswordExportPath = $pw; LogPath = $log } | Should -Be 0
-        $fake.Context.Calls | Should -Be @('NewAccount:1001', 'NewAccount:1002')
+        $fake.Context.Calls | Should -Be @('NewAccount:L00001', 'NewAccount:L00002')
         (Import-Csv $pw -Delimiter ';').Count | Should -Be 2
         Get-Content $log -Raw | Should -Match 'Succeeded'
         Get-Content $log -Raw | Should -Not -Match ([regex]::Escape((Import-Csv $pw -Delimiter ';')[0].Startwachtwoord))
     }
 
+    It '-Partial schrijft niemand uit; een twijfelgeval stopt met uitleg en exitcode 2' {
+        Invoke-SyncScript @{ Force = $true } | Should -Be 0
+        "Voornaam;Naam;Klas`nLien;Maes;1AA" | Set-Content $script:InputPath
+        Invoke-SyncScript @{ Force = $true; Partial = $true } | Should -Be 0
+        $db = Initialize-StateDatabase -Path $script:DatabasePath
+        @(Get-StateStudent -Database $db -Status Active).Count | Should -Be 3
+        "Voornaam;Naam;Klas`nSara;Peters;1AA" | Set-Content $script:InputPath
+        $before = Get-StateFingerprint -Database $db
+        Invoke-SyncScript @{ Force = $true; Partial = $true } | Should -Be 2
+        $script:HostOutput | Should -Match 'Rij 2: Sara Peters, 1AA lijkt op Sara Peeters, 1AA \(L00001\)'
+        Get-StateFingerprint -Database $db | Should -Be $before
+    }
+
     It '-JaarOvergang voorziet klassen en registreert de run-soort' {
         Invoke-SyncScript @{ Force = $true; JaarOvergang = $true; EffectiveDate = '2026-09-01' } | Should -Be 0
-        $fake.Context.Calls | Should -Be @('EnsureClass:1AA', 'EnsureClass:1AB', 'NewAccount:1001', 'NewAccount:1002')
+        $fake.Context.Calls | Should -Be @('EnsureClass:1AA', 'EnsureClass:1AB', 'NewAccount:L00001', 'NewAccount:L00002')
         $db = Initialize-StateDatabase -Path $script:DatabasePath
         (Get-StateRun -Database $db).Kind | Should -Be 'JaarOvergang'
         $script:HostOutput | Should -Match 'ingangsdatum 2026-09-01'
