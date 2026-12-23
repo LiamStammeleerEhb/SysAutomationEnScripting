@@ -79,7 +79,9 @@ docker compose run --rm pwsh -NonInteractive -File ./scripts/Sync-Students.ps1 -
 ```
 
 - **Codering:** een CSV wordt als UTF-8 gelezen (met of zonder BOM). Lukt dat niet, dan als Windows-1252 (zoals Excel vaak bewaart), met een waarschuwing. Geldt voor alle CSV-invoer.
-- **Startwachtwoorden** komen eenmalig in `out/wachtwoorden-<tijd>.csv` (klas, naam, voornaam, internnummer, gebruikersnaam, startwachtwoord; gesorteerd per klas), enkel voor nieuw aangemaakte of geheractiveerde accounts. Bezorg ze en verwijder het bestand daarna. Ze worden nergens anders opgeslagen.
+- **Startwachtwoorden** komen eenmalig in `out/wachtwoorden-<tijd>.csv` (klas, naam, voornaam, internnummer, gebruikersnaam, startwachtwoord, platform; gesorteerd per klas), enkel voor nieuw aangemaakte of geheractiveerde accounts. Bezorg ze en verwijder het bestand daarna. Ze worden nergens anders opgeslagen.
+  - Enkel de gebruiker die het script of de website draait, kan het bestand lezen. In Docker is dat root: `sudo cat out/wachtwoorden-<tijd>.csv`.
+  - Valt de run hard uit, dan staan alle wachtwoorden tot dan in het bestand. De laatste regel kan "(onzeker)" vermelden: dat account was net in behandeling en bestaat misschien nog niet. Start de run gewoon opnieuw en bewaar **beide** bestanden.
 - **Log**: transcript per run in `logs/`. **State**: `data/state.sqlite`.
 - **Beveiliging tegen een onvolledige lijst:** zou een import meer dan 30% van de leerlingen uitschrijven (bij minder dan 10 leerlingen: meer dan de helft), dan stopt het script, ook met `-Force`. Klopt de lijst echt, voeg dan `-AllowMassDisable` toe. Op de website moet je dit apart aanvinken.
 - **Accounts die al bestaan** worden herkend aan het internnummer. Is zo'n account actief, dan blijven gebruikersnaam en wachtwoord zoals ze zijn. Het staat niet op de wachtwoordlijst; bij de run lees je "Bestond al en was actief".

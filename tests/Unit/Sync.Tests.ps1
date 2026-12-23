@@ -368,7 +368,7 @@ Describe 'Sync-kern' {
             $run = Invoke-SyncPlan -Plan $plan -Database $db -Provider $a, $b -PasswordExportPath $export
             $rows = @(Import-Csv $export -Delimiter ';')
             $rows.Count | Should -Be 3
-            $rows[0].PSObject.Properties.Name | Should -Be @('Klas', 'Naam', 'Voornaam', 'Internnummer', 'Gebruikersnaam', 'Startwachtwoord')
+            $rows[0].PSObject.Properties.Name | Should -Be @('Klas', 'Naam', 'Voornaam', 'Internnummer', 'Gebruikersnaam', 'Startwachtwoord', 'Platform')
             $rows | ForEach-Object { "$($_.Klas) $($_.Naam) $($_.Voornaam)" } | Should -Be @('1AA Dubois Émile', '1AA Peeters Sara', '1AB Dubois Emile')
             [IO.File]::ReadAllBytes($export)[0..2] | Should -Be @(0xEF, 0xBB, 0xBF)   # BOM voor Excel
             $rows[0].Startwachtwoord.Length | Should -Be 12

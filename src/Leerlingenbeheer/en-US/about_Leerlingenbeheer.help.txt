@@ -104,8 +104,9 @@ JAAROVERGANG
     de klasmapping).
 
 WACHTWOORDEN, LOGS EN EXITCODES
-    Startwachtwoorden bestaan enkel in het geheugen en komen eenmalig in de
-    CSV van -PasswordExportPath. Ze staan nooit in de state, de audit of het
+    Startwachtwoorden komen enkel in de CSV van -PasswordExportPath. Elk
+    wachtwoord staat er al in voor het account gemaakt wordt, zodat een crash
+    niets wist. Enkel wie de run start, kan het bestand lezen. Ze staan nooit in de state, de audit of het
     log.
 
     Exitcodes van Sync-Students.ps1:

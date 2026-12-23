@@ -76,6 +76,8 @@ function Invoke-SyncPlan {
             $runId = Start-StateRun -Database $Database -Kind $Plan.Kind -Preview:$preview -Initiator $Initiator
             $passwords = @{}      # internnummer -> SecureString (enkel in geheugen)
             $exported = [ordered]@{}  # internnummer + gebruikersnaam -> exportregel, enkel als het wachtwoord echt gezet is
+            $journal = @{ Path = $PasswordExportPath; Stream = $null; Mark = 0 }   # wachtwoordbestand, per account bijgewerkt
+            $pending = $null      # regel van de actie die nu loopt
             $runStatus = $null
             try {
                 if (-not $preview) {
@@ -118,6 +120,19 @@ function Invoke-SyncPlan {
                             'Disable' { $arguments = @($id) + $dateArg }
                             'EnsureClass' { $arguments = @($id) }
                         }
+                        if ($item.Operation -eq 'Create' -and $password) {
+                            # Vóór de oproep: valt het proces erna uit, dan staat het wachtwoord al in het bestand.
+                            $pending = [pscustomobject]@{
+                                InternalNumber = $id
+                                FirstName      = $item.Student.FirstName
+                                LastName       = $item.Student.LastName
+                                Username       = $username
+                                ClassCode      = $item.ClassCode
+                                Password       = $password
+                                Platform       = @($item.Provider)
+                            }
+                            Write-PasswordJournal -Journal $journal -State Pending -Entry $pending
+                        }
                         $result = Invoke-ProviderOperation -Provider $p -Operation $operation -ArgumentList $arguments -Target $id -WhatIf:$false -Confirm:$false
                     }
 
@@ -126,18 +141,19 @@ function Invoke-SyncPlan {
                         $account = @($result.Output) | Where-Object { $_ -and $_.PSObject.TypeNames -contains 'Leerlingenbeheer.AccountResult' } | Select-Object -Last 1
                         if ($account) { $username = $account.Username }
                         $passwordSet = if ($account) { $account.PasswordSet } else { $result.Status -eq 'Succeeded' }
-                        if (-not $p.NoPassword -and $passwords.ContainsKey($id)) {
+                        if ($pending) {
                             if ($passwordSet) {
-                                $exported["$id|$username"] = [pscustomobject]@{
-                                    InternalNumber = $id
-                                    FirstName      = $item.Student.FirstName
-                                    LastName       = $item.Student.LastName
-                                    Username       = $username
-                                    ClassCode      = $item.ClassCode
-                                    Password       = $passwords[$id]
-                                }
+                                $pending.Username = $username
+                                Write-PasswordJournal -Journal $journal -State Confirmed -Entry $pending
+                                # Zelfde aanmelding op meerdere platformen = één regel.
+                                if ($exported.Contains("$id|$username")) { $exported["$id|$username"].Platform += $item.Provider }
+                                else { $exported["$id|$username"] = $pending }
                             }
-                            elseif ($result.Status -eq 'Succeeded') { $result.Message = 'Bestond al en was actief: gebruikersnaam en wachtwoord behouden.' }
+                            else {
+                                Write-PasswordJournal -Journal $journal -State Undo
+                                if ($result.Status -eq 'Succeeded') { $result.Message = 'Bestond al en was actief: gebruikersnaam en wachtwoord behouden.' }
+                            }
+                            $pending = $null
                         }
                     }
 
@@ -170,9 +186,13 @@ function Invoke-SyncPlan {
                 throw
             }
             finally {
-                # Ook bij een fout: wachtwoorden van al aangemaakte accounts mogen niet verloren gaan.
-                if ($PasswordExportPath -and $exported.Count) {
-                    Export-StudentPassword -Path $PasswordExportPath -Entry @($exported.Values) -WhatIf:$false -Confirm:$false
+                # Ook bij een fout of afbreken. Lukt het opmaken niet, dan blijft het bestand van tijdens de run staan: daar staat alles al in.
+                if ($journal.Stream) {
+                    $journal.Stream.Dispose()
+                    if (-not $pending) {
+                        try { Export-StudentPassword -Path $PasswordExportPath -Entry @($exported.Values) }
+                        catch { Write-Warning "Wachtwoordbestand '$PasswordExportPath' is volledig, maar niet gesorteerd: $($_.Exception.Message)" }
+                    }
                 }
                 $passwords.Clear()
                 $completeArgs = @{ Database = $Database; RunId = $runId }

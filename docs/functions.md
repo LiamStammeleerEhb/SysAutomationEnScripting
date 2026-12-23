@@ -141,7 +141,7 @@ $plan.Items | Format-Table Provider, Operation, InternalNumber, Username, ClassC
 5. `Complete-StateRun` (status uit audit; exception = `Failed`).
 
 - `-WhatIf`: enkel run + `Skipped`-audit, geen provider- of state-wijzigingen.
-- `-PasswordExportPath`: één startwachtwoord per leerling (alle providers), enkel in geheugen als `SecureString`; na de run (ook bij exception) CSV met `Klas;Naam;Voornaam;Internnummer;Gebruikersnaam;Startwachtwoord`, gesorteerd per klas en naam, voor elk account waarvan het wachtwoord echt gezet is, met de gebruikersnaam op het platform. Verschilt die naam per platform, dan staan er twee regels. Bestaand bestand = exception vóór de run. Zonder pad: geen wachtwoord meegegeven.
+- `-PasswordExportPath`: één startwachtwoord per leerling (alle providers), als CSV met `Klas;Naam;Voornaam;Internnummer;Gebruikersnaam;Startwachtwoord;Platform`, gesorteerd per klas en naam, voor elk account waarvan het wachtwoord echt gezet is, met de gebruikersnaam op het platform. Eén regel per aanmelding: `Platform` somt de platformen op (`AD, Smartschool`); verschilt de naam per platform, dan staan er twee regels. Tijdens de run wordt het bestand per account bijgewerkt (`Write-PasswordJournal`): vóór de oproep een regel met `(onzeker)`, erna bevestigd of weggehaald. Op het einde gesorteerd en samengevoegd; lukt dat niet, dan blijft de lijst van tijdens de run staan. Kan het bestand niet gemaakt of afgeschermd worden, dan stopt de run vóór het eerste account. Bestaand bestand = exception vóór de run. Zonder pad: geen wachtwoord meegegeven.
 - Uitvoeringen nemen een exclusief slot (`<database>.lock`): een tweede, ook uit een ander proces, stopt met een exception vóór er een run geregistreerd is. Previews hebben geen slot nodig.
 - `-ExpectedState`: vingerafdruk (`Get-StateFingerprint`) van vóór het plan; verschilt de state, dan exception en geen run. 
 - `-AllowMassDisable`: nodig bij `Plan.MassDisable`, niet voor een preview. Zonder: exception en geen run. Deze drie weigeringen hebben `Exception.Data['Refused']`.
@@ -400,7 +400,10 @@ Get-StateRun -Database $db -Last 1 -IncludeAudit | Select-Object -ExpandProperty
 | `Get-ClassTarget` | Doelklassen van een klas uit `ClassProgression`. |
 | `Get-FieldLabel`, `Get-ManualChangeWarning` | Nederlandse veldnamen; vaste waarschuwing over WISA. |
 | `Import-ListFile` | `-Path -Field[] [-ColumnMap]` → `@{ Rows; Columns }`: CSV met `;`/`,`, kolom per veld via aliassen. Gedeeld door blijvers- en keuzelijst. |
-| `Export-StudentPassword` | `-Path -Entry` → CSV (`;`, UTF-8 met BOM voor Excel). Overschrijft nooit. Enige plek waar een wachtwoord als platte tekst bestaat. |
+| `New-ProtectedFile` | `-Path` → open stream van een nieuw, leeg bestand dat enkel de huidige gebruiker kan lezen (Linux: 600, Windows: eigen ACL zonder overerving). Overschrijft nooit |
+| `Write-PasswordJournal` | `-Journal -State Pending/Confirmed/Undo [-Entry]`: wachtwoordbestand tijdens de run, telkens tot op de schijf |
+| `ConvertTo-PasswordRow` | regels voor het wachtwoordbestand (`;`). Enige plek waar een wachtwoord platte tekst wordt |
+| `Export-StudentPassword` | `-Path -Entry`: vervangt het bestand van tijdens de run door de gesorteerde lijst (UTF-8 met BOM voor Excel) |
 
 ## Smartschool (Providers/Smartschool)
 

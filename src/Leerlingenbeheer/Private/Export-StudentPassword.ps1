@@ -1,37 +1,33 @@
 function Export-StudentPassword {
     <#
     .SYNOPSIS
-        Schrijft startwachtwoorden eenmalig naar CSV, gesorteerd per klas en naam. Overschrijft nooit.
+        Vervangt het wachtwoordbestand van een run door de definitieve lijst, gesorteerd per klas en naam.
     .PARAMETER Entry
-        Objecten met InternalNumber, FirstName, LastName, ClassCode, Username en Password (SecureString).
+        Zie ConvertTo-PasswordRow. Zonder regels verdwijnt het bestand.
     #>
-    [CmdletBinding(SupportsShouldProcess)]
+    [CmdletBinding()]
     param(
-        [Parameter(Mandatory)]
-        [string]$Path,
-
-        [Parameter(Mandatory)]
-        [AllowEmptyCollection()]
-        [object[]]$Entry
+        [Parameter(Mandatory)] [string]$Path,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [object[]]$Entry
     )
 
-    if (Test-Path $Path) { throw "Wachtwoordexport '$Path' bestaat al; wordt niet overschreven." }
-    if (-not $Entry.Count) { return }
-    if (-not $PSCmdlet.ShouldProcess($Path, "$($Entry.Count) wachtwoord(en) exporteren")) { return }
+    $full = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($Path)
+    if (-not $Entry.Count) { [IO.File]::Delete($full); return }
 
-    $dir = Split-Path $Path -Parent
-    if ($dir -and -not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-
-    # Met BOM: anders toont Excel op Windows namen met accenten verminkt.
-    # Enige plek waar een wachtwoord als platte tekst bestaat: dit bestand, voor uitdelen aan leerlingen.
-    $Entry | Sort-Object ClassCode, LastName, FirstName, InternalNumber | ForEach-Object {
-        [pscustomobject]@{
-            Klas            = $_.ClassCode
-            Naam            = $_.LastName
-            Voornaam        = $_.FirstName
-            Internnummer    = $_.InternalNumber
-            Gebruikersnaam  = $_.Username
-            Startwachtwoord = ConvertFrom-SecureString -SecureString $_.Password -AsPlainText
-        }
-    } | Export-Csv -Path $Path -Delimiter ';' -Encoding utf8BOM -NoTypeInformation
+    $lines = $Entry | Sort-Object ClassCode, LastName, FirstName, InternalNumber, Username | ConvertTo-PasswordRow -Header
+    # Eerst volledig wegschrijven, dan pas vervangen: het bestand van tijdens de run blijft tot het laatste moment bestaan.
+    $temp = "$full.tmp"
+    $stream = New-ProtectedFile -Path $temp
+    try {
+        $bytes = [Text.Encoding]::UTF8.GetBytes([char]0xFEFF + ($lines -join "`r`n") + "`r`n")
+        $stream.Write($bytes, 0, $bytes.Length)
+        $stream.Flush($true)
+        $stream.Dispose()
+        [IO.File]::Move($temp, $full, $true)
+    }
+    catch {
+        $stream.Dispose()
+        [IO.File]::Delete($temp)
+        throw
+    }
 }
