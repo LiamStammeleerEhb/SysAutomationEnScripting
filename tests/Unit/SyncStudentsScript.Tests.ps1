@@ -53,12 +53,13 @@ Describe 'Sync-Students.ps1' {
     It '-Partial schrijft niemand uit; een twijfelgeval stopt met uitleg en exitcode 2' {
         Invoke-SyncScript @{ Force = $true } | Should -Be 0
         "Voornaam;Naam;Klas`nLien;Maes;1AA" | Set-Content $script:InputPath
-        Invoke-SyncScript @{ Force = $true; Partial = $true } | Should -Be 0
+        Invoke-SyncScript @{ Force = $true } | Should -Be 0
+        $script:HostOutput | Should -Match '2 actieve leerling\(en\) staan niet in de lijst en blijven'
         $db = Initialize-StateDatabase -Path $script:DatabasePath
         @(Get-StateStudent -Database $db -Status Active).Count | Should -Be 3
         "Voornaam;Naam;Klas`nSara;Peters;1AA" | Set-Content $script:InputPath
         $before = Get-StateFingerprint -Database $db
-        Invoke-SyncScript @{ Force = $true; Partial = $true } | Should -Be 2
+        Invoke-SyncScript @{ Force = $true } | Should -Be 2
         $script:HostOutput | Should -Match 'Rij 2: Sara Peters, 1AA lijkt op Sara Peeters, 1AA \(L00001\)'
         Get-StateFingerprint -Database $db | Should -Be $before
     }
@@ -137,11 +138,12 @@ Describe 'Sync-Students.ps1' {
         "Internnummer;Voornaam;Naam;Klas`n1001;Sara;Peeters;1AA`n1002;Tom;Janssens;1AB`n1003;Lien;Maes;1AB" | Set-Content $script:InputPath
         Invoke-SyncScript @{ Force = $true } | Should -Be 0
         "Internnummer;Voornaam;Naam;Klas`n1001;Sara;Peeters;1AA" | Set-Content $script:InputPath
-        Invoke-SyncScript @{ Force = $true } | Should -Be 2
+        Invoke-SyncScript @{ Force = $true; Full = $true } | Should -Be 2
+        $script:HostOutput | Should -Match '2 leerling\(en\) worden uitgeschreven'
         $script:HostOutput | Should -Match 'GESTOPT'
         @($fake.Context.Accounts.Values | Where-Object Enabled).Count | Should -Be 3
-        Invoke-SyncScript @{ WhatIf = $true } | Should -Be 0
-        Invoke-SyncScript @{ Force = $true; AllowMassDisable = $true } | Should -Be 0
+        Invoke-SyncScript @{ WhatIf = $true; Full = $true } | Should -Be 0
+        Invoke-SyncScript @{ Force = $true; Full = $true; AllowMassDisable = $true } | Should -Be 0
         @($fake.Context.Accounts.Values | Where-Object Enabled).Count | Should -Be 1
     }
 

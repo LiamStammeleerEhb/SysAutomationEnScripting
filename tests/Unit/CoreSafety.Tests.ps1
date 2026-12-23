@@ -28,7 +28,7 @@ BeforeAll {
     }
     function Invoke-List($Student, [hashtable]$Extra = @{}) {
         $script:export = Join-Path $TestDrive "pw-$([guid]::NewGuid()).csv"
-        New-SyncPlan -Student $Student -Database $db -Provider $provider -WarningAction SilentlyContinue |
+        New-SyncPlan -Student $Student -Database $db -Provider $provider -Full -WarningAction SilentlyContinue |
             Invoke-SyncPlan -Database $db -Provider $provider -PasswordExportPath $export -WarningAction SilentlyContinue @Extra
     }
     # Het account is al gekoppeld aan de leerling, met zijn ID op het platform.

@@ -354,7 +354,9 @@ function Save-WebPlan {
             Fingerprint  = $fingerprint
             RunId        = $null
             Message      = $null
-            MassDisable  = $false   # apart bevestigd dat er zoveel leerlingen uit mogen
+            # Uitschrijven apart bevestigen: bij een import altijd, anders enkel bij uitzonderlijk veel leerlingen.
+            ConfirmLeave = [bool]($result.Plan.MassDisable -or ($result.Plan.Kind -eq 'Import' -and @($result.Plan.Leavers | Where-Object Status -EQ 'Active')))
+            MassDisable  = $false   # die bevestiging is gegeven
             Notice       = $null
             PasswordPath = $null
             RollbackPath = $null
@@ -383,8 +385,8 @@ function Add-WebPlan {
         [Nullable[datetime]]$EffectiveDate,
         [hashtable]$Choice = @{},
         [hashtable]$ClassDecision = @{},
-        # Import: de lijst is niet volledig, niemand uitschrijven.
-        [switch]$Partial,
+        # Import: de lijst is volledig, schrijf uit wie er niet in staat.
+        [switch]$Full,
         # Import: antwoorden op vragen over wie wie is (rijnummer -> nummer of NIEUW).
         [hashtable]$Answer = @{}
     )
@@ -394,7 +396,7 @@ function Add-WebPlan {
     $names = @{}
     try {
         $inputArgs = @{ Kind = $Kind }
-        if ($Partial) { $inputArgs.Partial = $true }
+        if ($Full) { $inputArgs.Full = $true }
         if ($Answer.Count) { $inputArgs.Answer = $Answer }
         if ($EffectiveDate) { $inputArgs.EffectiveDate = $EffectiveDate }
         foreach ($field in 'InputPath', 'RepeaterPath', 'ChoicePath') {
@@ -454,7 +456,7 @@ function Add-WebImport {
         [Parameter(Mandatory)] [hashtable]$Context,
         [Parameter(Mandatory)] $User,
         $Upload,
-        [switch]$Partial,
+        [switch]$Full,
         [string]$QuestionId,
         [hashtable]$Answer = @{}
     )
@@ -472,13 +474,13 @@ function Add-WebImport {
             UserId    = $User.Id
             CreatedAt = [datetime]::UtcNow
             Upload    = $Upload
-            Partial   = [bool]$Partial
+            Full      = [bool]$Full
             Answer    = @{}
         }
     }
 
     try {
-        $planId = Add-WebPlan -Context $Context -User $User -Kind Import -Upload @{ InputPath = $entry.Upload } -Partial:$entry.Partial -Answer $entry.Answer
+        $planId = Add-WebPlan -Context $Context -User $User -Kind Import -Upload @{ InputPath = $entry.Upload } -Full:$entry.Full -Answer $entry.Answer
         $Context.Questions.Remove($entry.Id)
         @{ PlanId = $planId }
     }
@@ -660,8 +662,8 @@ function Approve-WebPlan {
             $entry.Status = 'Refused'
             return $false
         }
-        if ($entry.Plan.MassDisable -and -not $AllowMassDisable) {
-            $entry.Notice = 'Er is niets uitgevoerd. Vink aan dat de lijst volledig is.'
+        if ($entry.ConfirmLeave -and -not $AllowMassDisable) {
+            $entry.Notice = 'Er is niets uitgevoerd. Vink aan dat de leerlingen uitgeschreven mogen worden.'
             return $false
         }
         $entry.MassDisable = [bool]$AllowMassDisable

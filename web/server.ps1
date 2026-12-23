@@ -297,7 +297,7 @@ Start-PodeServer -Threads 1 -Browse:$Browse {
     Add-PodeRoute -Method Post -Path '/import' -ContentType 'application/octet-stream' -ScriptBlock {
         $web = Get-PodeState -Name 'web'
         try {
-            $result = Add-WebImport -Context $web -User $WebEvent.WebSession.User -Upload $WebEvent.WebUpload['InputPath'] -Partial:($WebEvent.WebForm['soort'] -eq 'aanvulling')
+            $result = Add-WebImport -Context $web -User $WebEvent.WebSession.User -Upload $WebEvent.WebUpload['InputPath'] -Full:($WebEvent.WebForm['volledig'] -eq 'ja')
             if ($result['PlanId']) { Move-PodeResponseUrl -Url "/plan/$($result.PlanId)" }
             else { Write-PodeHtmlResponse -Value (ConvertTo-WebQuestionPage -Session $WebEvent.WebSession -Question $result) }
         }

@@ -22,8 +22,8 @@ function Import-SyncInput {
         Beslissingen per leerling als objecten (zoals uit Import-ClassChoiceList); gaan voor op -ChoicePath en -RepeaterPath.
     .PARAMETER ClassDecision
         Beslissing per klas (klascode -> klas, BLIJVER, ONZEKER of UITSCHRIJVEN) voor wie in die klas zelf geen beslissing heeft en nog niet verwerkt is.
-    .PARAMETER Partial
-        De lijst is niet volledig (enkel Import): enkel toevoegen en wijzigen, niemand uitschrijven.
+    .PARAMETER Full
+        De lijst bevat alle leerlingen van de school (enkel Import): wie er niet in staat, wordt uitgeschreven. Zonder blijft die zoals hij is.
     .PARAMETER Answer
         Antwoorden op vragen over wie wie is: rijnummer -> eigen nummer, of NIEUW. Open vragen geven een fout met Data['Questions'].
     .EXAMPLE
@@ -58,7 +58,7 @@ function Import-SyncInput {
 
         [hashtable]$ClassDecision = @{},
 
-        [switch]$Partial,
+        [switch]$Full,
 
         [hashtable]$Answer = @{}
     )
@@ -66,7 +66,7 @@ function Import-SyncInput {
     if (-not $InputPath -and $Kind -ne 'JaarOvergang') { throw '-InputPath is verplicht (behalve bij -JaarOvergang).' }
     if ($ChoicePath -and ($InputPath -or $Kind -ne 'JaarOvergang')) { throw '-ChoicePath enkel bij -JaarOvergang zonder -InputPath.' }
     if (($Choice -or $ClassDecision.Count) -and ($InputPath -or $Kind -ne 'JaarOvergang')) { throw '-Choice en -ClassDecision enkel bij -JaarOvergang zonder -InputPath.' }
-    if ($Partial -and $Kind -ne 'Import') { throw '-Partial kan enkel bij een gewone import.' }
+    if ($Full -and $Kind -ne 'Import') { throw '-Full kan enkel bij een gewone import.' }
     if ($Kind -eq 'JaarOvergang' -and -not $EffectiveDate) { throw 'Jaarovergang vereist -EffectiveDate.' }
 
     if ($RepeaterPath) { $Repeater = @($Repeater) + @(Import-RepeaterList -Path $RepeaterPath -ColumnMap $Config.ColumnMap) }
@@ -83,7 +83,7 @@ function Import-SyncInput {
     if ($InputPath) {
         $students = @(Import-StudentList -Path $InputPath -ColumnMap $Config.ColumnMap -ErrorAction SilentlyContinue -ErrorVariable rowErrors)
         if ($rowErrors) {
-            # Ongeldige rijen zouden als uitschrijving gepland worden: liever stoppen.
+            # Ongeldige rijen zouden met -Full als uitschrijving gepland worden, en anders stil ontbreken: liever stoppen.
             $exception = [IO.InvalidDataException]::new("$(@($rowErrors).Count) ongeldige rij(en) in '$InputPath'; corrigeer de lijst.")
             $exception.Data['RowErrors'] = [string[]]@($rowErrors | ForEach-Object { "$_" })
             throw $exception
@@ -129,7 +129,7 @@ function Import-SyncInput {
     }
 
     $planArgs = @{ Student = $students; Kind = $Kind }
-    if ($Partial) { $planArgs.Partial = $true }
+    if ($Full) { $planArgs.Full = $true }
     if ($EffectiveDate) { $planArgs.EffectiveDate = $EffectiveDate }
     if ($Repeater) { $planArgs.Repeater = $Repeater }
     if ($promotions) { $planArgs.Promotion = $promotions }

@@ -82,18 +82,18 @@ docker compose run --rm pwsh -File ./scripts/Sync-Students.ps1 -InputPath ./exam
 docker compose run --rm pwsh -NonInteractive -File ./scripts/Sync-Students.ps1 -InputPath ./examples/leerlingen.csv -Force
 ```
 
-- **Enkel toevoegen of wijzigen:** met `-Partial` (website: *Enkel nieuwe of gewijzigde leerlingen*) blijft iedereen die niet in de lijst staat zoals hij is. Zonder wordt die uitgeschreven.
+- **Uitschrijven is een bewuste keuze:** een import voegt enkel toe en wijzigt. Wie niet in de lijst staat, blijft zoals hij is; het plan toont hoeveel leerlingen dat zijn. Bevat de lijst alle leerlingen van de school, geef dan `-Full` mee (website: *Anders…* → *Dit is de volledige lijst van de school*). Enkel dan wordt uitgeschreven wie ontbreekt. De website vraagt daarvoor altijd een aparte bevestiging.
 - **Codering:** een CSV wordt als UTF-8 gelezen (met of zonder BOM). Lukt dat niet, dan als Windows-1252 (zoals Excel vaak bewaart), met een waarschuwing. Geldt voor alle CSV-invoer.
 - **Startwachtwoorden** komen eenmalig in `out/wachtwoorden-<tijd>.csv` (klas, naam, voornaam, internnummer, gebruikersnaam, startwachtwoord, platform; gesorteerd per klas), enkel voor nieuw aangemaakte of geheractiveerde accounts. Bezorg ze en verwijder het bestand daarna. Ze worden nergens anders opgeslagen.
   - Enkel de gebruiker die het script of de website draait, kan het bestand lezen. In Docker is dat root: `sudo cat out/wachtwoorden-<tijd>.csv`.
   - Valt de run hard uit, dan staan alle wachtwoorden tot dan in het bestand. De laatste regel kan "(onzeker)" vermelden: dat account was net in behandeling en bestaat misschien nog niet. Start de run gewoon opnieuw en bewaar **beide** bestanden.
 - **Log**: transcript per run in `logs/`. **State**: `data/state.sqlite`.
-- **Beveiliging tegen een onvolledige lijst:** zou een import meer dan 30% van de leerlingen uitschrijven (bij minder dan 10 leerlingen: meer dan de helft), dan stopt het script, ook met `-Force`. Klopt de lijst echt, voeg dan `-AllowMassDisable` toe. Op de website moet je dit apart aanvinken.
+- **Beveiliging tegen een onvolledige lijst:** zou een import met `-Full` meer dan 30% van de leerlingen uitschrijven (bij minder dan 10 leerlingen: meer dan de helft), dan stopt het script, ook met `-Force`. Klopt de lijst echt, voeg dan `-AllowMassDisable` toe.
 - **Accounts die al gekoppeld zijn** worden teruggevonden met hun ID op het platform, ook als de gebruikersnaam daar gewijzigd is. Is zo'n account actief, dan blijven gebruikersnaam en wachtwoord zoals ze zijn. Het staat niet op de wachtwoordlijst; bij de run lees je "Bestond al en was actief".
-- **Exitcodes**: `0` ok, afgebroken of niets te doen · `1` run (deels) mislukt · `2` config- of invoerfout (bv. een ongeldige rij: de run stopt, anders zou die leerling uitgeschreven worden).
+- **Exitcodes**: `0` ok, afgebroken of niets te doen · `1` run (deels) mislukt · `2` config- of invoerfout (bv. een ongeldige rij: de run stopt, anders zou die leerling stil ontbreken, of met `-Full` uitgeschreven worden).
 - `-CompareLive` vergelijkt de state met de providers zelf en toont verschillen (drift) als waarschuwing.
 
-Leerlingen die niet meer in de lijst staan, worden uitgeschakeld, nooit verwijderd. AD verplaatst ze naar `DisabledOU`. Smartschool schrijft ze uit. Staat iemand later weer in de lijst, dan wordt het account geheractiveerd met dezelfde gebruikersnaam.
+Uitgeschreven leerlingen worden uitgeschakeld, nooit verwijderd. AD verplaatst ze naar `DisabledOU`. Smartschool schrijft ze uit. Staat iemand later weer in de lijst, dan wordt het account geheractiveerd met dezelfde gebruikersnaam.
 
 ### Jaarovergang
 **Via de klasmapping (standaard).** Het script schuift de leerlingen uit de state door volgens `ClassProgression`:
@@ -118,9 +118,9 @@ Voor beide routes:
 - Niemand schuift ongemerkt twee keer door: een schooljaar vóór het laatst verwerkte is een fout. Een later schooljaar geeft een waarschuwing met aantallen zolang het verwerkte schooljaar nog loopt (tot 1 juni).
 - Het plan (ook van een gewone import) waarschuwt als meer dan 30% van de actieve leerlingen uitgeschreven zou worden (onder de 10 leerlingen: meer dan de helft), als een hele klas verdwijnt (laatstejaars bij een jaarovergang niet), en bij klassen die nergens gekend zijn.
 - **Blijvers** houden hun huidige klas, ook als de lijst iets anders zegt. Geef ze mee met `-RepeaterPath ./examples/blijvers.csv` (kolom `Internnummer`) of `-Repeater 9003,9005`. De preview toont een tabel met blijvers. Een blijver die niet in de lijst staat, blijft actief in zijn klas. Een blijver die niet in de state staat, wordt gemeld.
-- **Rollback:** vlak voor de uitvoering schrijft het script de huidige state weg als `out/rollback-<tijdstip>.csv` (`-RollbackPath`). Terugdraaien is een gewone run met dat bestand:
+- **Rollback:** vlak voor de uitvoering schrijft het script de huidige state weg als `out/rollback-<tijdstip>.csv` (`-RollbackPath`). Terugdraaien is een gewone run met dat bestand en `-Full` (zonder blijven nieuw aangemaakte accounts actief):
   ```bash
-  docker compose run --rm pwsh -File ./scripts/Sync-Students.ps1 -InputPath ./out/rollback-20270831-090000.csv -WhatIf
+  docker compose run --rm pwsh -File ./scripts/Sync-Students.ps1 -InputPath ./out/rollback-20270831-090000.csv -Full -WhatIf
   ```
   Klassen gaan terug en uitgeschreven leerlingen worden geheractiveerd (met een nieuw startwachtwoord). Accounts die tijdens de jaarovergang nieuw aangemaakt zijn, worden uitgeschakeld. Het bestand bevat persoonsgegevens: bewaar het veilig en verwijder het na de schoolstart.
   Bij de klasmapping daarna ook de doorschuifregistratie terugzetten (het script toont de regel): `Undo-Promotion -Database ./data/state.sqlite -RunId <run>`.

@@ -7,9 +7,9 @@ BeforeAll {
     # Pagina's en plannen horen bij een aangemelde gebruiker; login en rollen: tests/Unit/WebLogin.Tests.ps1.
     $admin = [pscustomobject]@{ Id = 1; Username = 'beheer'; DisplayName = 'Beheer'; Role = 'Beheerder'; MustChangePassword = $false; SessionVersion = 1 }
     function New-Upload([string]$Name, [string]$Text) { @{ FileName = $Name; Bytes = [Text.Encoding]::UTF8.GetBytes($Text) } }
-    function Add-ImportPlan([string]$Text = $script:List) { Add-WebPlan -Context $web -User $admin -Kind Import -Upload @{ InputPath = New-Upload 'lijst.csv' $Text } }
-    function Invoke-Approved([string]$Id) {
-        Approve-WebPlan -Context $web -User $admin -Id $Id | Should -BeTrue
+    function Add-ImportPlan([string]$Text = $script:List, [switch]$Full) { Add-WebPlan -Context $web -User $admin -Kind Import -Full:$Full -Upload @{ InputPath = New-Upload 'lijst.csv' $Text } }
+    function Invoke-Approved([string]$Id, [switch]$Leave) {
+        Approve-WebPlan -Context $web -User $admin -Id $Id -AllowMassDisable:$Leave | Should -BeTrue
         Invoke-WebPlan -Context $web -Id $Id
         $web.Plans[$Id]
     }
@@ -33,7 +33,7 @@ Describe 'Webinterface: logica' {
 
     It 'voert een massale uitschrijving enkel uit na een aparte bevestiging' {
         Invoke-Approved (Add-ImportPlan "$List`n1003;Lien;Maes;1AB") | Out-Null
-        $id = Add-ImportPlan "Internnummer;Voornaam;Naam;Klas`n1001;Sara;Peeters;1AA"
+        $id = Add-ImportPlan "Internnummer;Voornaam;Naam;Klas`n1001;Sara;Peeters;1AA" -Full
         ConvertTo-WebPlanPage -Entry $web.Plans[$id] -Session $session | Should -Match 'name="massaal" value="ja" required'
         Approve-WebPlan -Context $web -User $admin -Id $id | Should -BeFalse
         $web.Plans[$id].Status | Should -Be 'Open'
@@ -42,6 +42,34 @@ Describe 'Webinterface: logica' {
         Invoke-WebPlan -Context $web -Id $id
         $web.Plans[$id].Status | Should -Be 'Done'
         @($fake.Context.Accounts.Values | Where-Object Enabled).Count | Should -Be 1
+    }
+
+    It 'schrijft zonder de keuze "volledige lijst" niemand uit, en toont wie er ontbreekt' {
+        Invoke-Approved (Add-ImportPlan) | Out-Null
+        $entry = Invoke-Approved (Add-ImportPlan "Voornaam;Naam;Klas`nSara;Peeters;1AB")
+        $entry.Plan.Leavers | Should -BeNullOrEmpty
+        @($fake.Context.Accounts.Values | Where-Object Enabled).Count | Should -Be 2
+        $entry.Status = 'Open'
+        $page = ConvertTo-WebPlanPage -Entry $entry -Session $session
+        $page | Should -Match '1 actieve leerling staat niet in de lijst en blijft zoals hij is'
+        $page | Should -Not -Match 'massaal'
+    }
+
+    It 'vraagt ook voor één uitschrijving uit een volledige lijst een bevestiging' {
+        $rows = 1..12 | ForEach-Object { "$(2000 + $_);Kind$([char](64 + $_));Familie$([char](64 + $_));1AA" }
+        $head = 'Internnummer;Voornaam;Naam;Klas'
+        Invoke-Approved (Add-ImportPlan (@($head) + $rows -join "`n")) | Out-Null
+        $id = Add-ImportPlan (@($head) + $rows[0..10] -join "`n") -Full
+        $web.Plans[$id].Plan.MassDisable | Should -BeFalse
+        ConvertTo-WebPlanPage -Entry $web.Plans[$id] -Session $session | Should -Match '(?s)1 leerling wordt uitgeschreven\..*name="massaal" value="ja" required> Ja, deze leerling mag'
+        Approve-WebPlan -Context $web -User $admin -Id $id | Should -BeFalse
+        Approve-WebPlan -Context $web -User $admin -Id $id -AllowMassDisable | Should -BeTrue
+    }
+
+    It 'importpagina: uitschrijven zit dichtgeklapt onder Anders en staat niet aan' {
+        $page = ConvertTo-WebImportPage -Session $session
+        $page | Should -Match '(?s)<details class="other"><summary>Anders….*name="volledig" value="ja">'
+        $page | Should -Not -Match 'checked'
     }
 
     It 'aanvaardt enkel de eigen Host-header' {
@@ -251,7 +279,7 @@ Describe 'Webinterface: leerlingen' {
         Invoke-Approved (Add-ImportPlan) | Out-Null
         # L00002 wijkt af: klaswissel mislukt. L00004 wijkt af: uitschrijving mislukt.
         $script:fake.Context.FailOn = 'MoveClass', 'DisableAccount'
-        Invoke-Approved (Add-ImportPlan ($script:List -replace '1AB', '1AC' -replace '\n1004.*', '')) | Out-Null
+        Invoke-Approved (Add-ImportPlan ($script:List -replace '1AB', '1AC' -replace '\n1004.*', '') -Full) -Leave | Out-Null
         $script:fake.Context.FailOn = @()
         $script:fake.Context.Calls.Clear()
     }
@@ -360,7 +388,7 @@ Describe 'Webinterface: leerlingen' {
 
     It 'import: vragen houden de lijst op de server, tot elk antwoord er is' {
         function New-List([string]$Text) { @{ FileName = 'lijst.csv'; Bytes = [Text.Encoding]::UTF8.GetBytes($Text) } }
-        $r = Add-WebImport -Context $web -User $admin -Upload (New-List "Voornaam;Naam;Klas`nChloe;Van den Müller;1AA`nTom;Jansens;1AB`n<i>;Nieuw;1AA") -Partial
+        $r = Add-WebImport -Context $web -User $admin -Upload (New-List "Voornaam;Naam;Klas`nChloe;Van den Müller;1AA`nTom;Jansens;1AB`n<i>;Nieuw;1AA")
         $r.Questions.Key | Should -Be @('2', '3')
         $page = ConvertTo-WebQuestionPage -Session $session -Question $r
         $page | Should -Match 'name="rij:2" value="L00001"'
@@ -370,8 +398,8 @@ Describe 'Webinterface: leerlingen' {
         { Add-WebImport -Context $web -User @{ Id = 999; Role = 'Beheerder' } -QuestionId $r.QuestionId } | Should -Throw '*niet meer geldig*'
         $done = Add-WebImport -Context $web -User $admin -QuestionId $r.QuestionId -Answer @{ '3' = 'NIEUW' }
         $entry = $web.Plans[$done.PlanId]
-        $entry.Plan.Partial | Should -BeTrue
-        $entry.Plan.Leavers | Should -BeNullOrEmpty
+        $entry.Plan.Full | Should -BeFalse
+        $entry.Plan.Leavers | Where-Object Status -EQ 'Active' | Should -BeNullOrEmpty   # L00004 was al uitgeschreven: enkel de mislukte actie opnieuw
         $entry.Plan.NewNumbers | Should -Be @('L00005', 'L00006')
         $entry.Matches.How | Should -Be 'Antwoord'
         $web.Questions.Count | Should -Be 0

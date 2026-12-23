@@ -20,7 +20,7 @@ Describe 'Keten: lijst naar AD en Smartschool-testapp' -Skip:$skip {
             Invoke-WebRequest "$base/_mock/fault" -Method Post -ContentType 'application/json' -Body ($Fault | ConvertTo-Json) | Out-Null
         }
         function Invoke-List([object[]]$Student) {
-            New-SyncPlan -Student $Student -Database $db -Provider $providers |
+            New-SyncPlan -Student $Student -Database $db -Provider $providers -Full |
                 Invoke-SyncPlan -Database $db -Provider $providers -PasswordExportPath (Join-Path $TestDrive "pw-$([guid]::NewGuid()).csv") -WarningAction SilentlyContinue
         }
         # Toestand per provider als 'klas/actief', zodat beide platformen te vergelijken zijn.

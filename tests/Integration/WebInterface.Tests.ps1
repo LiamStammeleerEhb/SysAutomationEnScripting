@@ -79,6 +79,21 @@ Describe 'Webinterface' -Tag 'Mock' {
         $response.Content | Should -Match 'Rij 2'
     }
 
+    It 'schrijft enkel uit als "volledige lijst" aangevinkt en apart bevestigd is' {
+        $list = Join-Path $TestDrive 'kort.csv'
+        @(Get-Content "$root/examples/leerlingen.csv")[0..1] | Set-Content $list
+        $token = Get-Token
+        $safe = (Send-Form '/import' @{ token = $token; InputPath = Get-Item $list }).Content
+        $safe | Should -Match 'staan niet in de lijst en blijven zoals ze zijn'
+        $safe | Should -Not -Match 'name="massaal"'
+
+        $response = Send-Form '/import' @{ token = $token; InputPath = Get-Item $list; volledig = 'ja' }
+        $response.Content | Should -Match 'leerlingen worden uitgeschreven'
+        $page = (Invoke-WebRequest "$base$(Get-PlanPath $response)" -Method Post -Body @{ token = $token }).Content
+        $page | Should -Match 'Er is niets uitgevoerd'
+        @(Get-StateRun -Database $db -Last 10).Count | Should -Be 1
+    }
+
     It 'jaarovergang met keuzelijst en blijvers uit examples/' {
         $token = Get-Token
         $response = Send-Form '/jaarovergang' @{

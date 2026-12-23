@@ -14,7 +14,7 @@ In PowerShell: `Get-Help about_Leerlingenbeheer` (flow, `src/Leerlingenbeheer/en
 
 **`Leerlingenbeheer.Run`**: `RunId`, `Kind`, `Preview`, `Status` (`Running`/`Succeeded`/`PartiallyFailed`/`Failed`), `StartedAt`, `FinishedAt`, `Succeeded`/`Failed`/`Skipped` (tellingen), `Audit`.
 
-**`Leerlingenbeheer.SyncPlan`**: `CreatedAt`, `Kind` (`Import`/`JaarOvergang`/`Manual`), `EffectiveDate` (of `$null`), `Providers` (namen), `Students` (lijst, eerste bij dubbel internnummer), `Leavers` (uit te schrijven, uit state), `Items` (PlanItems), `StateChanges` (aantal leerlingen dat nieuw is of van klas/status wijzigt, plus nieuwe blijvers en nieuwe `Pending`; ook zonder actie op een platform), `Scoped` (plan met `-InternalNumber`), `Repeaters`, `Promotions` (uit `-Promotion`), `Warnings` (drift, dubbels, toekomstige ingangsdatum, massale uitschrijving, verdwenen klas, onbekende klas, blijvers, openstaande klaskeuzes).
+**`Leerlingenbeheer.SyncPlan`**: `CreatedAt`, `Kind` (`Import`/`JaarOvergang`/`Manual`), `EffectiveDate` (of `$null`), `Providers` (namen), `Students` (lijst, eerste bij dubbel internnummer), `Leavers` (uit te schrijven, uit state), `Full` (volledige lijst), `NotListed` (aantal actieve leerlingen dat niet in de lijst staat en blijft zoals het is), `Items` (PlanItems), `StateChanges` (aantal leerlingen dat nieuw is of van klas/status wijzigt, plus nieuwe blijvers en nieuwe `Pending`; ook zonder actie op een platform), `Scoped` (plan met `-InternalNumber`), `Repeaters`, `Promotions` (uit `-Promotion`), `Warnings` (drift, dubbels, toekomstige ingangsdatum, massale uitschrijving, verdwenen klas, onbekende klas, blijvers, openstaande klaskeuzes).
 
 **`Leerlingenbeheer.Repeater`**: `InternalNumber`, `CurrentClass` (state, of `$null`), `ListedClass` (lijst, of `$null`), `Status` (`Kept`/`KeptNotListed`/`NotInState`).
 
@@ -110,7 +110,7 @@ $providers = Initialize-AccountProvider -Config $config
 ```
 
 ### New-SyncPlan
-`-Student[] -Database -Provider[] [-Config] [-CompareLive] [-IncludeNoChange] [-Kind Import] [-EffectiveDate] [-Repeater[]] [-Promotion[]] [-InternalNumber[]] [-Partial]`. Wijzigt niets. Bron = state-DB. Elke leerling moet een nummer hebben (`Resolve-StudentIdentity`).
+`-Student[] -Database -Provider[] [-Config] [-CompareLive] [-IncludeNoChange] [-Kind Import] [-EffectiveDate] [-Repeater[]] [-Promotion[]] [-InternalNumber[]] [-Full]`. Wijzigt niets. Bron = state-DB. Elke leerling moet een nummer hebben (`Resolve-StudentIdentity`).
 
 | Situatie (per leerling × provider) | Actie |
 |---|---|
@@ -118,18 +118,19 @@ $providers = Initialize-AccountProvider -Config $config
 | in lijst, account uitgeschakeld | `Create`, reden `Heractivatie` (bestaande gebruikersnaam) |
 | in lijst, andere klas | `MoveClass` |
 | in lijst, alles gelijk | `NoChange` (enkel met `-IncludeNoChange`) |
-| niet in lijst, account actief | `Disable` |
+| niet in lijst, leerling actief | niets, geteld in `NotListed`; met `-Full` of bij `JaarOvergang`: `Disable` |
+| niet in lijst, al uitgeschreven maar account nog actief (eerdere fout) | `Disable` |
 | `-Kind JaarOvergang`, per klas in de lijst × provider met `EnsureClass` | `EnsureClass` |
 
 - Eén gebruikersnaam per leerling over alle providers (`Config.Username.Format`/`MaxLength`), uniek t.o.v. state én eerder in hetzelfde plan.
-- Leerlingen die niet in de lijst staan en nog `Active` zijn (of een actief account hebben) komen in `Leavers`.
+- `Leavers`: wie uitgeschreven wordt, en wie al uitgeschreven is maar nog een actief account heeft.
 - `-Kind JaarOvergang` vereist `-EffectiveDate`. Kind en datum staan op het plan; `Invoke-SyncPlan` gebruikt ze, zodat preview en uitvoering gelijk zijn.
 - Waarschuwingen:
   - ingangsdatum in de toekomst, enkel als een platform met `NoEffectiveDate` (AD, Graph) meedoet;
   - meer dan 30% van de actieve leerlingen uitgeschreven (vanaf 10 actieve), of meer dan de helft bij minder leerlingen (niet bij doorschuiven via de mapping). Het plan krijgt dan `MassDisable = $true` en `Invoke-SyncPlan` weigert zonder `-AllowMassDisable`;
   - een klas met minstens 2 actieve leerlingen die volledig uitgeschreven wordt, behalve laatstejaars bij `JaarOvergang` (`Graduated`, of `$null` in `ClassProgression`);
   - klassen die niet in `ClassProgression` en niet in de state voorkomen (enkel met een mapping).
-- `-Partial` (enkel bij `Import`): de lijst is een aanvulling; wie er niet in staat, blijft zoals hij is.
+- `-Full` (enkel bij `Import`): de lijst bevat alle leerlingen van de school; wie er niet in staat, wordt uitgeschreven. Zonder blijft die zoals hij is.
 - `NewNumbers` op het plan: nummers die dit plan uitdeelt. Heeft intussen iemand anders zo'n nummer, dan weigert `Invoke-SyncPlan` (`Refused`).
 - `-InternalNumber`: enkel deze leerlingen plannen. Anderen blijven volledig buiten het plan (`Items`, `Students`, `Leavers`, `Promotions`, drift), ook met mislukte of openstaande acties. Wie opgegeven is maar niet in `-Student` staat, wordt uitgeschreven. Niet samen met `-Repeater`; een lege waarde is een exception.
 - `-Repeater` (blijvers, enkel bij `JaarOvergang`, anders exception), per internnummer:
@@ -144,7 +145,8 @@ $providers = Initialize-AccountProvider -Config $config
 - `-Promotion` (enkel bij `JaarOvergang`): resultaat van `Get-PromotedStudent`, komt op het plan als `Promotions`; `-Student` = de `Student` van elke promotie. Waarschuwing met aantal `Pending` per klas.
 - `-CompareLive`: `GetState` per provider, verschillen met de state als `Warnings` (+ `Write-Warning`). Fout bij `GetState` = waarschuwing, geen exception.
 ```powershell
-$plan = New-SyncPlan -Student (Import-StudentList ./in/lijst.csv) -Database $db -Provider $providers -Config $config
+$planArgs = (Import-SyncInput -Config $config -Database $db -InputPath ./in/lijst.csv).PlanArguments   # -Full bij een volledige lijst
+$plan = New-SyncPlan -Database $db -Provider $providers -Config $config @planArgs
 $plan.Items | Format-Table Provider, Operation, InternalNumber, Username, ClassCode, Reason
 ```
 
@@ -188,9 +190,9 @@ New-ClassChoicePlan -Database $db -Provider $providers -Config $config -Choice (
 `-Database [-Config]`. Actieve leerlingen die in het laatst geregistreerde schooljaar nog `Pending` zijn, met hun geldige doelen. Wie intussen al in een doelklas zit (import, manuele wijziging), wacht niet meer.
 
 ### Import-SyncInput
-`-Config -Database [-Kind Import|JaarOvergang] [-InputPath] [-EffectiveDate] [-Repeater[]] [-RepeaterPath] [-ChoicePath]`. Leest en controleert alle invoer van een run; gedeeld door `Sync-Students.ps1` en de webinterface. Geeft een `SyncInput`. Maakt of migreert de state-database indien nodig.
+`-Config -Database [-Kind Import|JaarOvergang] [-InputPath] [-EffectiveDate] [-Repeater[]] [-RepeaterPath] [-ChoicePath] [-Full]`. Leest en controleert alle invoer van een run; gedeeld door `Sync-Students.ps1` en de webinterface. Geeft een `SyncInput`. Maakt of migreert de state-database indien nodig.
 - Met `-InputPath`: leerlingenlijst. Zonder (enkel `JaarOvergang`): doorschuiven via `ClassProgression`.
-- Ongeldige rijen = exception, met de rijen in `Exception.Data['RowErrors']` (anders zouden die leerlingen uitgeschreven worden). Ook exception bij een lege lijst of een ongeldige combinatie van parameters.
+- Ongeldige rijen = exception, met de rijen in `Exception.Data['RowErrors']` (anders zouden die leerlingen stil ontbreken, of met `-Full` uitgeschreven worden). Ook exception bij een lege lijst of een ongeldige combinatie van parameters.
 ```powershell
 $planArgs = (Import-SyncInput -Config $config -Database $db -InputPath ./in/lijst.csv).PlanArguments
 $plan = New-SyncPlan -Database $db -Provider $providers -Config $config @planArgs
@@ -207,7 +209,7 @@ $blijvers = Import-RepeaterList ./in/blijvers.csv -ColumnMap $config.ColumnMap
 
 ### Export-StateSnapshot
 `-Database -Path [-ColumnMap] [-WhatIf]`. Schrijft de actieve leerlingen uit de state als leerlingenlijst (`;`, UTF-8, kolomkoppen = eerste naam per veld uit `ColumnMap` of de standaard). Geeft het `FileInfo` terug. Bestaand bestand = exception.
-- Rollback van een jaarovergang = dit bestand als gewone import draaien: klassen terug, uitgeschreven leerlingen geheractiveerd (nieuw startwachtwoord), nieuw aangemaakte accounts uitgeschakeld. Klassen van `EnsureClass` blijven bestaan.
+- Rollback van een jaarovergang = dit bestand als gewone import met `-Full` draaien: klassen terug, uitgeschreven leerlingen geheractiveerd (nieuw startwachtwoord), nieuw aangemaakte accounts uitgeschakeld. Klassen van `EnsureClass` blijven bestaan.
 ```powershell
 Export-StateSnapshot -Database $db -Path ./out/rollback.csv -ColumnMap $config.ColumnMap
 ```
@@ -265,7 +267,7 @@ Get-SyncReport -Database $db | Format-Table Provider, Succeeded, Failed, Skipped
 `[-ConfigPath] [-ShortcutPath] [-Force] [-ExampleClasses] [-WhatIf]`. Gaat na wat ontbreekt (modules, config, OU's, klassen via `EnsureClass`, snelkoppeling), toont dat, vraagt bevestiging en voert uit. Idempotent. Exitcodes: 0 ok of afgebroken, 1 stap mislukt, 2 voorwaarde ontbreekt (PowerShell-versie, AD-module, AD onbereikbaar). Moet ASCII en 5.1-compatibel blijven: start ook in Windows PowerShell om uit te leggen dat PowerShell 7 nodig is (test bewaakt dat).
 
 ### scripts/Sync-Students.ps1
-`[-InputPath] [-ConfigPath] [-DatabasePath] [-PasswordExportPath] [-LogPath] [-CompareLive] [-Force] [-AllowMassDisable] [-JaarOvergang] [-EffectiveDate] [-Repeater[]] [-RepeaterPath] [-ChoicePath] [-RollbackPath] [-WhatIf]`. Volledige flow: config → lijst → providers → plan → (bevestigen) → apply → rapport.
+`[-InputPath] [-ConfigPath] [-DatabasePath] [-PasswordExportPath] [-LogPath] [-CompareLive] [-Force] [-Full] [-AllowMassDisable] [-JaarOvergang] [-EffectiveDate] [-Repeater[]] [-RepeaterPath] [-ChoicePath] [-RollbackPath] [-WhatIf]`. Volledige flow: config → lijst → providers → plan → (bevestigen) → apply → rapport.
 - Standaardpaden: `config/school.psd1`, `data/state.sqlite`, `out/wachtwoorden-<tijd>.csv`, `logs/import-<tijd>.log` of `logs/jaarovergang-<tijd>.log` (transcript).
 - `-InputPath` verplicht, behalve bij `-JaarOvergang`: zonder lijst schuift het script door via `ClassProgression` (`Get-PromotedStudent`, schooljaar uit `-EffectiveDate`), met optioneel `-ChoicePath` (`Import-ClassChoiceList`; enkel zonder `-InputPath`). Blijvers gaan dan naar `Get-PromotedStudent`. Toont tellingen per status en de blijvers/openstaande leerlingen; na de run de `Undo-Promotion`-regel voor terugdraaien. Klas zonder mapping = exitcode 2.
 - `-JaarOvergang -InputPath`: lijst = klasindeling volgend schooljaar (uitzonderingen, bv. herindeling); plan met `-Kind JaarOvergang`, `-EffectiveDate` standaard volgens `Get-NextEffectiveDate` (wachtenden eerst).
@@ -273,17 +275,19 @@ Get-SyncReport -Database $db | Format-Table Provider, Succeeded, Failed, Skipped
 - `-JaarOvergang`, na bevestiging en vóór de apply: `Export-StateSnapshot` naar `-RollbackPath` (standaard `out/rollback-<tijd>.csv`). Niet bij `-WhatIf` of afbreken.
 - Toont waarschuwingen, aantallen per provider/operatie en de items. Leeg plan = stoppen.
 - `-WhatIf`: preview-run (in audit), geen wijzigingen. Zonder `-Force`: `Doorvoeren? (j/n)`.
+- Zonder `-Full` schrijft een import niemand uit; het script toont hoeveel actieve leerlingen niet in de lijst staan. Niet samen met `-JaarOvergang` (exitcode 2).
 - Massale uitschrijving (`Plan.MassDisable`): stopt met exitcode 2, ook met `-Force`, tenzij met `-AllowMassDisable`.
-- Ongeldige rij in de lijst = stoppen (anders zou die leerling uitgeschreven worden).
+- Ongeldige rij in de lijst = stoppen (anders zou die leerling stil ontbreken, of met `-Full` uitgeschreven worden).
 - Exitcode: `0` ok/afgebroken/niets te doen, `1` run `PartiallyFailed`/`Failed` of onverwachte fout, `2` config-/invoerfout.
 ```powershell
 ./scripts/Sync-Students.ps1 -InputPath ./in/lijst.csv -WhatIf
 ./scripts/Sync-Students.ps1 -InputPath ./in/lijst.csv           # vraagt bevestiging
 ./scripts/Sync-Students.ps1 -InputPath ./in/lijst.csv -Force    # geplande taak
+./scripts/Sync-Students.ps1 -InputPath ./in/lijst.csv -Full     # volledige lijst: schrijft uit wie ontbreekt
 ./scripts/Sync-Students.ps1 -JaarOvergang -EffectiveDate 2027-09-01 -ChoicePath ./in/keuzes.csv -WhatIf   # via klasmapping
 ./scripts/Sync-Students.ps1 -InputPath ./in/klassen-2027.csv -JaarOvergang -EffectiveDate 2027-09-01 -WhatIf
 ./scripts/Sync-Students.ps1 -InputPath ./in/klassen-2027.csv -JaarOvergang -RepeaterPath ./in/blijvers.csv
-./scripts/Sync-Students.ps1 -InputPath ./out/rollback-20270831-090000.csv   # jaarovergang terugdraaien
+./scripts/Sync-Students.ps1 -InputPath ./out/rollback-20270831-090000.csv -Full   # jaarovergang terugdraaien
 ```
 
 ## Webinterface (web/)
@@ -307,7 +311,7 @@ Elke aanvraag gaat eerst door één middleware: headers, Host-controle, sessie, 
 | `POST /leerling` | M; `actie` = `klas`, `uitschrijven` of `keuze` (B) → plan voor die leerling |
 | `GET/POST /leerlingen/toevoegen` | één leerling toevoegen of opnieuw inschrijven → plan; lijkt de naam op een bestaande leerling, dan vraagt het formulier het (`InternalNumber` = nummer of `NIEUW`) |
 | `POST /jaarovergang/keuzes` | B; beslissingen (`keuze:<internnummer>`: klas, `BLIJVER`, `UITSCHRIJVEN`, of leeg = nog niet beslist) van wachtenden → plan |
-| `GET/POST /import` | B; lijst opladen (.csv/.xlsx), `soort` = `volledig` of `aanvulling` → plan, of vragen bij twijfel |
+| `GET/POST /import` | B; lijst opladen (.csv/.xlsx), `volledig` = `ja` schrijft uit wie ontbreekt (standaard niet) → plan, of vragen bij twijfel |
 | `POST /import/vragen` | B; antwoorden (`rij:<rijnummer>` = nummer of `NIEUW`) → plan. Enkel voor wie de lijst oplaadde, tot een uur erna |
 | `GET/POST /jaarovergang` | B; ingangsdatum, beslissing per klas (`klas:<klascode>`) en per leerling (`keuze:<internnummer>`), keuze- en blijverslijst (.csv) → plan; wie nog niet beslist is. Voorrang: leerling, lijst, klas |
 | `GET /plan/<id>` | plan, voortgang of rapport, naargelang de status. M: enkel eigen plannen voor één leerling, anders 404 (ook bij POST) |
@@ -335,7 +339,7 @@ Een plan staat enkel in het geheugen van de server: `Open` → `Running` → `Do
 | `Add-WebPlan` | uploads → `Import-SyncInput` → `New-SyncPlan`; verwijdert de uploads altijd; geeft het plan-ID |
 | `Add-WebImport` | lijst → `Add-WebPlan`; bij twijfel blijft de lijst op de server tot alles beantwoord is |
 | `Get-WebPlanProblem` | waarom een open plan niet meer mag: andere uitvoering bezig, ouder dan een uur, config of state gewijzigd |
-| `Approve-WebPlan` | zet `Open` op `Running` onder een slot; `$true` voor precies één oproep |
+| `Approve-WebPlan` | zet `Open` op `Running` onder een slot; `$true` voor precies één oproep. Schrijft een import iemand uit (`ConfirmLeave`), dan is `-AllowMassDisable` (vinkje op het plan) nodig |
 | `Invoke-WebPlan` | rollback-bestand (jaarovergang), dan `Invoke-SyncPlan -ExpectedState`; zet run-ID en bestandspaden op het plan |
 | `Get-WebStudentList`, `Get-WebStudent` | lijst (zoeken zonder hoofdletters/accenten) en detail, op basis van `Get-StudentOverview`/`Get-StudentHistory` |
 | `Get-WebClass`, `Get-WebStudentName`, `Get-WebConfig` | klassen uit config en state; namen bij internnummers; config met ingeschakelde platformen of foutmelding |
@@ -615,4 +619,4 @@ Webinterface: `tests/Unit/WebInterface.Tests.ps1` (logica en pagina's met fake p
 
 `tests/Unit/ADProvider.Tests.ps1`: stubs voor de AD-cmdlets (globale functies, enkel als de module ontbreekt) zodat Pester ze kan mocken.
 
-`tests/Unit/StudentIdentity.Tests.ps1`: leerlingen herkennen, `-Partial`, vragen en het ID per platform (`Resolve-AccountId`).
+`tests/Unit/StudentIdentity.Tests.ps1`: leerlingen herkennen, `-Full`, vragen en het ID per platform (`Resolve-AccountId`).

@@ -16,8 +16,8 @@
     Vergelijk de state met de live toestand van elke provider (waarschuwingen).
 .PARAMETER Force
     Niet om bevestiging vragen (geplande taak).
-.PARAMETER Partial
-    De lijst is niet volledig: enkel toevoegen en wijzigen, niemand uitschrijven. Niet samen met -JaarOvergang.
+.PARAMETER Full
+    De lijst bevat alle leerlingen van de school: wie er niet in staat, wordt uitgeschreven. Zonder blijft die zoals hij is. Niet samen met -JaarOvergang.
 .PARAMETER AllowMassDisable
     Toelaten dat uitzonderlijk veel leerlingen uitgeschreven worden. Zonder stopt het script dan, ook met -Force.
 .PARAMETER JaarOvergang
@@ -45,7 +45,7 @@ param(
     [switch]$CompareLive,
     [switch]$Force,
     [switch]$AllowMassDisable,
-    [switch]$Partial,
+    [switch]$Full,
     [switch]$JaarOvergang,
     [Nullable[datetime]]$EffectiveDate,
     [string[]]$Repeater,
@@ -73,7 +73,7 @@ Start-Transcript -Path $LogPath -WhatIf:$false | Out-Null
 function Invoke-Sync {
     # Geeft de exitcode terug: 0 ok, 1 run (deels) mislukt, 2 invoer-/configfout.
     param($InputPath, $ConfigPath, $DatabasePath, $PasswordExportPath, [bool]$CompareLive, [bool]$Force, [bool]$Preview,
-        $Kind, $EffectiveDate, [string[]]$Repeater, $RepeaterPath, $ChoicePath, $RollbackPath, [bool]$Partial)
+        $Kind, $EffectiveDate, [string[]]$Repeater, $RepeaterPath, $ChoicePath, $RollbackPath, [bool]$Full)
     try {
         $db = $DatabasePath
         $config = Import-SchoolConfig -Path $ConfigPath -Database $db
@@ -81,7 +81,7 @@ function Invoke-Sync {
             $EffectiveDate = Get-NextEffectiveDate -Database (Initialize-StateDatabase -Path $db) -Config $config
         }
         $syncInput = Import-SyncInput -Config $config -Database $db -Kind $Kind -InputPath $InputPath -EffectiveDate $EffectiveDate `
-            -Repeater $Repeater -RepeaterPath $RepeaterPath -ChoicePath $ChoicePath -Partial:$Partial
+            -Repeater $Repeater -RepeaterPath $RepeaterPath -ChoicePath $ChoicePath -Full:$Full
         $promotions = $syncInput.Promotions
         $planArgs = $syncInput.PlanArguments
         $providers = @(Initialize-AccountProvider -Config $config)
@@ -120,6 +120,9 @@ function Invoke-Sync {
         $promotions | Where-Object Status -In 'Repeated', 'Pending' | Sort-Object Status, FromClass, InternalNumber |
             Format-Table InternalNumber, FromClass, Status -AutoSize | Out-String | Write-Host
     }
+    $leaving = @($plan.Leavers | Where-Object Status -EQ 'Active').Count
+    if ($leaving) { Write-Host "$leaving leerling(en) worden uitgeschreven." -ForegroundColor Yellow }
+    if ($plan.NotListed) { Write-Host "$($plan.NotListed) actieve leerling(en) staan niet in de lijst en blijven zoals ze zijn. Is de lijst volledig en moeten ze weg, gebruik dan -Full." }
     if (-not $plan.Items -and -not $plan.StateChanges) {
         Write-Host 'Niets te doen.' -ForegroundColor Green
         return 0
@@ -144,7 +147,7 @@ function Invoke-Sync {
         }
         if ($Kind -eq 'JaarOvergang') {
             $snapshot = Export-StateSnapshot -Database $db -Path $RollbackPath -ColumnMap $config.ColumnMap -Confirm:$false
-            Write-Host "Rollback-bestand: $($snapshot.FullName) (persoonsgegevens; terugdraaien = gewone run met dit bestand als -InputPath)"
+            Write-Host "Rollback-bestand: $($snapshot.FullName) (persoonsgegevens; terugdraaien = gewone run met dit bestand als -InputPath en -Full)"
         }
         $run = $plan | Invoke-SyncPlan -Database $db -Provider $providers -PasswordExportPath $PasswordExportPath -Initiator ([Environment]::UserName) -AllowMassDisable:$AllowMassDisable -Confirm:$false
     }
@@ -157,7 +160,7 @@ function Invoke-Sync {
     $color = if ($run.Status -eq 'Succeeded') { 'Green' } else { 'Red' }
     Write-Host "Run $($run.RunId): $($run.Status)$(if ($Preview) { ' (preview)' })" -ForegroundColor $color
     if ($promotions -and -not $Preview) {
-        Write-Host "Terugdraaien: rollback-bestand importeren en daarna Undo-Promotion -Database '$db' -RunId $($run.RunId)"
+        Write-Host "Terugdraaien: rollback-bestand importeren met -Full en daarna Undo-Promotion -Database '$db' -RunId $($run.RunId)"
     }
     if (-not $Preview -and (Test-Path $PasswordExportPath)) {
         Write-Host "Startwachtwoorden: $((Resolve-Path $PasswordExportPath).Path) (veilig bewaren, daarna verwijderen)"
@@ -168,7 +171,7 @@ function Invoke-Sync {
 try {
     $exitCode = Invoke-Sync -InputPath $InputPath -ConfigPath $ConfigPath -DatabasePath $DatabasePath `
         -PasswordExportPath $PasswordExportPath -CompareLive $CompareLive -Force $Force -AllowMassDisable $AllowMassDisable -Preview $preview -Kind $kind -EffectiveDate $EffectiveDate `
-        -Repeater $Repeater -RepeaterPath $RepeaterPath -ChoicePath $ChoicePath -RollbackPath $RollbackPath -Partial $Partial
+        -Repeater $Repeater -RepeaterPath $RepeaterPath -ChoicePath $ChoicePath -RollbackPath $RollbackPath -Full $Full
 }
 catch {
     Write-Host "FOUT: $($_.Exception.Message)" -ForegroundColor Red

@@ -70,6 +70,10 @@ WERKWIJZE
     anders met scripts/New-WebUser.ps1.
     Een beheerder stelt extra platformen en geheimen in op de pagina Extensies.
 
+    Een import voegt toe en wijzigt. Wie niet in de lijst staat, blijft
+    zoals hij is. Enkel met -Full (de lijst bevat alle leerlingen van de
+    school) wordt uitgeschreven wie ontbreekt.
+
     Er loopt nooit meer dan één uitvoering tegelijk per database; een tweede
     stopt met een foutmelding.
 
@@ -104,7 +108,7 @@ JAAROVERGANG
 
     Rollback: vóór de uitvoering wordt de state weggeschreven als
     leerlingenlijst (Export-StateSnapshot). Terugdraaien = dat bestand als
-    gewone import draaien en daarna Undo-Promotion -RunId <run> (alleen bij
+    gewone import met -Full draaien en daarna Undo-Promotion -RunId <run> (alleen bij
     de klasmapping).
 
 WACHTWOORDEN, LOGS EN EXITCODES
@@ -124,8 +128,10 @@ EXAMPLES
         $config    = Import-SchoolConfig ./config/school.psd1
         $db        = Initialize-StateDatabase -Path ./data/state.sqlite
         $providers = Initialize-AccountProvider -Config $config
-        $plan = New-SyncPlan -Student (Import-StudentList ./in/lijst.csv) `
-            -Database $db -Provider $providers -Config $config
+        $planArgs  = (Import-SyncInput -Config $config -Database $db `
+            -InputPath ./in/lijst.csv).PlanArguments
+        $plan = New-SyncPlan -Database $db -Provider $providers `
+            -Config $config @planArgs
         $plan | Invoke-SyncPlan -Database $db -Provider $providers -WhatIf
         $plan | Invoke-SyncPlan -Database $db -Provider $providers `
             -PasswordExportPath ./out/wachtwoorden.csv

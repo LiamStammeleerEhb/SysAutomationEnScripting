@@ -27,7 +27,7 @@ Describe 'Leerlingen' {
         # Onafgewerkt werk bij anderen: 1002 klaswissel mislukt op B, 1005 uitschrijving mislukt op B, 1006 aanmaken mislukt op B.
         $b.Context.FailOn = 'MoveClass', 'DisableAccount', 'NewAccount'
         $students[1].ClassCode = '1AB'
-        Invoke-TestPlan (New-SyncPlan -Student (@($students[0..3]) + (New-TestStudent 1006 'Lien' 'Wouters' '1AA')) -Database $db -Provider $a, $b @quiet) | Out-Null
+        Invoke-TestPlan (New-SyncPlan -Student (@($students[0..3]) + (New-TestStudent 1006 'Lien' 'Wouters' '1AA')) -Database $db -Provider $a, $b -Full @quiet) | Out-Null
         $b.Context.FailOn = @()
         $a.Context.Calls.Clear(); $b.Context.Calls.Clear()
         $args1 = @{ Database = $db; Provider = @($a, $b); Config = $config; WarningAction = 'SilentlyContinue' }

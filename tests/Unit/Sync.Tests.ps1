@@ -14,7 +14,7 @@ Describe 'Export-StateSnapshot en Import-RepeaterList' {
         $s1 = New-Student -InternalNumber 1001 -FirstName 'Émile' -LastName 'Dubois' -ClassCode '1AA' -GroupCode '1A' -BirthDate '2014-03-14'
         $s2 = New-TestStudent 1002 'Sara' 'Peeters' '1AB'
         New-SyncPlan -Student $s1, $s2 -Database $db -Provider $a | Invoke-SyncPlan -Database $db -Provider $a | Out-Null
-        New-SyncPlan -Student $s1 -Database $db -Provider $a | Invoke-SyncPlan -Database $db -Provider $a | Out-Null
+        New-SyncPlan -Student $s1 -Database $db -Provider $a -Full | Invoke-SyncPlan -Database $db -Provider $a | Out-Null
         $file = Join-Path $TestDrive "snap-$([guid]::NewGuid()).csv"
     }
 
@@ -106,19 +106,19 @@ Describe 'Sync-kern' {
         It 'plant MoveClass, Disable en niets voor ongewijzigd' {
             New-SyncPlan -Student $students -Database $db -Provider $a | Invoke-SyncPlan -Database $db -Provider $a | Out-Null
             $students[0].ClassCode = '2AA'
-            $plan = New-SyncPlan -Student $students[0], $students[1] -Database $db -Provider $a
+            $plan = New-SyncPlan -Student $students[0], $students[1] -Database $db -Provider $a -Full
             $plan.Items.Count | Should -Be 2
             ($plan.Items | Where-Object Operation -EQ 'MoveClass').InternalNumber | Should -Be '1001'
             ($plan.Items | Where-Object Operation -EQ 'Disable').InternalNumber | Should -Be '1003'
             $plan.Leavers.InternalNumber | Should -Be '1003'
 
-            $full = New-SyncPlan -Student $students[0], $students[1] -Database $db -Provider $a -IncludeNoChange
+            $full = New-SyncPlan -Student $students[0], $students[1] -Database $db -Provider $a -Full -IncludeNoChange
             ($full.Items | Where-Object Operation -EQ 'NoChange').InternalNumber | Should -Be '1002'
         }
 
         It 'plant heractivatie als Create met bestaande gebruikersnaam' {
             New-SyncPlan -Student $students -Database $db -Provider $a | Invoke-SyncPlan -Database $db -Provider $a | Out-Null
-            New-SyncPlan -Student $students[0], $students[2] -Database $db -Provider $a | Invoke-SyncPlan -Database $db -Provider $a | Out-Null
+            New-SyncPlan -Student $students[0], $students[2] -Database $db -Provider $a -Full | Invoke-SyncPlan -Database $db -Provider $a | Out-Null
             $plan = New-SyncPlan -Student $students -Database $db -Provider $a
             $plan.Items | Should -HaveCount 1
             $plan.Items[0].Operation | Should -Be 'Create'
@@ -230,7 +230,7 @@ Describe 'Sync-kern' {
                 Invoke-SyncPlan -Database $db -Provider $a | Out-Null
             $a.Context.Calls.Clear()
 
-            $plan = New-SyncPlan -Student (Import-StudentList -Path $file) -Database $db -Provider $a
+            $plan = New-SyncPlan -Student (Import-StudentList -Path $file) -Database $db -Provider $a -Full
             ($plan.Items | ForEach-Object { "$($_.Operation):$($_.InternalNumber)" } | Sort-Object) |
                 Should -Be @('Create:1003', 'Disable:1004', 'MoveClass:1001', 'MoveClass:1002')
             $plan | Invoke-SyncPlan -Database $db -Provider $a | Out-Null
@@ -250,8 +250,8 @@ Describe 'Sync-kern' {
         It 'waarschuwt boven 30% vanaf 10 actieve leerlingen' {
             $many = 1..10 | ForEach-Object { New-TestStudent (2000 + $_) 'Leerling' "Nummer$_" '1AA' }
             New-SyncPlan -Student $many -Database $db -Provider $a | Invoke-SyncPlan -Database $db -Provider $a | Out-Null
-            (New-SyncPlan -Student $many[0..6] -Database $db -Provider $a).Warnings | Should -BeNullOrEmpty
-            $plan = New-SyncPlan -Student $many[0..5] -Database $db -Provider $a -WarningAction SilentlyContinue
+            (New-SyncPlan -Student $many[0..6] -Database $db -Provider $a -Full).Warnings | Should -BeNullOrEmpty
+            $plan = New-SyncPlan -Student $many[0..5] -Database $db -Provider $a -Full -WarningAction SilentlyContinue
             $plan.Warnings -join "`n" | Should -Match '4 van 10 .*40%'
         }
     }
@@ -265,7 +265,7 @@ Describe 'Sync-kern' {
                 1..2 | ForEach-Object { New-TestStudent (3300 + $_) 'Leerling' "Laatste$_" '6HA' }
             )
             New-SyncPlan -Student $school -Database $db -Provider $a | Invoke-SyncPlan -Database $db -Provider $a | Out-Null
-            function Get-PlanWarning([hashtable]$Arguments) { (New-SyncPlan -Database $db -Provider $a @Arguments -WarningAction SilentlyContinue).Warnings -join "`n" }
+            function Get-PlanWarning([hashtable]$Arguments) { (New-SyncPlan -Database $db -Provider $a -Full:(-not $Arguments.Kind) @Arguments -WarningAction SilentlyContinue).Warnings -join "`n" }
         }
 
         It 'waarschuwt als een klas volledig uit de lijst verdwijnt' {
@@ -347,7 +347,7 @@ Describe 'Sync-kern' {
 
         It 'zet uitgeschreven leerlingen op Left en schakelt accounts uit' {
             New-SyncPlan -Student $students -Database $db -Provider $a | Invoke-SyncPlan -Database $db -Provider $a | Out-Null
-            New-SyncPlan -Student $students[0] -Database $db -Provider $a -WarningAction SilentlyContinue | Invoke-SyncPlan -Database $db -Provider $a -AllowMassDisable | Out-Null
+            New-SyncPlan -Student $students[0] -Database $db -Provider $a -Full -WarningAction SilentlyContinue | Invoke-SyncPlan -Database $db -Provider $a -AllowMassDisable | Out-Null
             @(Get-StateStudent -Database $db -Status Left).InternalNumber | Should -Be @('1002', '1003')
             $a.Context.Accounts['1003'].Enabled | Should -BeFalse
             (Get-StateAccount -Database $db -InternalNumber 1003).Enabled | Should -BeFalse

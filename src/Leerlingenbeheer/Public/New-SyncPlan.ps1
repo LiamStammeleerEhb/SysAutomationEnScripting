@@ -3,7 +3,7 @@ function New-SyncPlan {
     .SYNOPSIS
         Vergelijkt een leerlingenlijst met de state en bouwt een plan per (leerling, provider). Wijzigt niets. Zie docs/functions.md.
     .PARAMETER Student
-        Leerlingen met hun eigen nummer (Import-SyncInput). Wie ontbreekt, wordt uitgeschreven, behalve met -Partial.
+        Leerlingen met hun eigen nummer (Import-SyncInput). Wie ontbreekt, blijft zoals hij is, behalve met -Full of bij een jaarovergang.
     .PARAMETER Provider
         Providers waarvoor gepland wordt (Initialize-AccountProvider).
     .PARAMETER Config
@@ -22,8 +22,8 @@ function New-SyncPlan {
         Resultaat van Get-PromotedStudent (enkel JaarOvergang); komt op het plan en wordt bij de apply in de state gezet.
     .PARAMETER InternalNumber
         Enkel deze leerlingen plannen. Alle anderen blijven volledig buiten het plan, ook met openstaande acties; ontbreken in de lijst betekent dan enkel voor hen uitschrijven.
-    .PARAMETER Partial
-        De lijst is niet volledig (enkel Import): enkel toevoegen en wijzigen, niemand uitschrijven.
+    .PARAMETER Full
+        De lijst bevat alle leerlingen van de school (enkel Import): wie er niet in staat, wordt uitgeschreven. Zonder blijft die zoals hij is.
     .PARAMETER Database
         Pad naar de state-database (bron van het plan).
     .EXAMPLE
@@ -65,7 +65,7 @@ function New-SyncPlan {
 
         [string[]]$InternalNumber,
 
-        [switch]$Partial
+        [switch]$Full
     )
 
     if ($Kind -eq 'JaarOvergang' -and -not $EffectiveDate) { throw 'Jaarovergang vereist -EffectiveDate.' }
@@ -73,7 +73,7 @@ function New-SyncPlan {
     if ($Repeater -and $Kind -ne 'JaarOvergang') { throw 'Blijvers (-Repeater) enkel bij -Kind JaarOvergang.' }
     if ($Promotion -and $Kind -ne 'JaarOvergang') { throw 'Doorschuiven (-Promotion) enkel bij -Kind JaarOvergang.' }
 
-    if ($Partial -and $Kind -ne 'Import') { throw '-Partial kan enkel bij -Kind Import.' }
+    if ($Full -and $Kind -ne 'Import') { throw '-Full kan enkel bij -Kind Import.' }
     if (@($Student | Where-Object { -not $_.InternalNumber })) { throw 'Leerling zonder internnummer; lees de lijst met Import-SyncInput.' }
 
     $scope = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -224,11 +224,15 @@ function New-SyncPlan {
         }
     }
 
-    # Uitschrijven: leerlingen in de state die niet meer in de lijst staan. Ook status Left met nog actief
-    # account (eerdere Disable mislukt), zodat een volgende run het herstelt.
+    # Uitschrijven: leerlingen in de state die niet in de lijst staan. Bij een import enkel met -Full: een vergeten
+    # klas mag nooit vanzelf accounts uitschakelen. Status Left met nog actief account (eerdere Disable mislukt)
+    # gaat altijd mee: dat uitschrijven was al beslist, een volgende run herstelt het.
+    $leaveMissing = $Full -or $Kind -ne 'Import'
+    $notListed = 0
     $leavers = [Collections.Generic.List[object]]::new()
     $leaveReason = if ($Kind -eq 'Manual') { 'Manueel uitgeschreven' } else { 'Niet meer in lijst' }
-    foreach ($s in $stateStudents | Where-Object { -not $Partial -and -not $listed.ContainsKey($_.InternalNumber) -and (-not $scope.Count -or $scope.Contains($_.InternalNumber)) }) {
+    foreach ($s in $stateStudents | Where-Object { -not $listed.ContainsKey($_.InternalNumber) -and (-not $scope.Count -or $scope.Contains($_.InternalNumber)) }) {
+        if ($s.Status -eq 'Active' -and -not $leaveMissing) { $notListed++; continue }
         $planned = $false
         foreach ($p in $Provider) {
             $account = $byKey["$($p.Name)|$($s.InternalNumber)"]
@@ -312,7 +316,8 @@ function New-SyncPlan {
         PSTypeName    = 'Leerlingenbeheer.SyncPlan'
         CreatedAt     = [datetime]::UtcNow
         Kind          = $Kind
-        Partial       = [bool]$Partial
+        Full          = [bool]$Full
+        NotListed     = $notListed   # actief, niet in de lijst en niet uitgeschreven (import zonder -Full)
         NewNumbers    = @($listedStudents | Where-Object { -not $stateById.ContainsKey($_.InternalNumber) } | ForEach-Object InternalNumber)
         Scoped        = [bool]$scope.Count   # enkel bepaalde leerlingen (-InternalNumber)
         EffectiveDate = $EffectiveDate

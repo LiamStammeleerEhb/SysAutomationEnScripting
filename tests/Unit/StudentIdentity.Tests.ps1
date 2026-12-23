@@ -136,14 +136,19 @@ Describe 'Import zonder nummers' {
         (Get-StateStudent -Database $db).InternalNumber | Should -Be (1..5 | ForEach-Object { "L0000$_" })
     }
 
-    It '-Partial voegt toe en wijzigt, maar schrijft niemand uit' {
+    It 'schrijft standaard niemand uit, enkel met -Full' {
         Invoke-Import "Sara;Peeters;1AA`nTom;Claes;1AA" | Out-Null
-        Invoke-Import "Tom;Claes;1AB`nLien;Maes;1AB" @{ Partial = $true } | Out-Null
+        Invoke-Import "Tom;Claes;1AB`nLien;Maes;1AB" | Out-Null
         $plan.Items.Operation | Sort-Object | Should -Be @('Create', 'MoveClass')
         $plan.MassDisable | Should -BeFalse
+        $plan.NotListed | Should -Be 1
         @(Get-StateStudent -Database $db -Status Active).Count | Should -Be 3
-        { Import-SyncInput -Config $config -Database $db -Kind JaarOvergang -EffectiveDate 2027-09-01 -Partial } | Should -Throw '*Partial*'
-        { New-SyncPlan -Student @() -Database $db -Provider $fake -Kind Manual -Partial } | Should -Throw '*Partial*'
+        Invoke-Import "Tom;Claes;1AB`nLien;Maes;1AB" @{ Full = $true } | Out-Null
+        $plan.Items.Operation | Should -Be 'Disable'
+        $plan.NotListed | Should -Be 0
+        (Get-StateStudent -Database $db -Status Active).FirstName | Sort-Object | Should -Be @('Lien', 'Tom')
+        { Import-SyncInput -Config $config -Database $db -Kind JaarOvergang -EffectiveDate 2027-09-01 -Full } | Should -Throw '*Full*'
+        { New-SyncPlan -Student @() -Database $db -Provider $fake -Kind Manual -Full } | Should -Throw '*Full*'
     }
 
     It 'een open vraag geeft een fout met de vragen, zonder iets te wijzigen' {
@@ -174,7 +179,7 @@ Describe 'ID per platform' {
             -NewAccount { param($c, $s, $u, $pw, $date, $id) $calls.Add("New:$id"); [pscustomobject]@{ PSTypeName = 'Leerlingenbeheer.AccountResult'; ExternalId = 'guid-1'; Username = $u; PasswordSet = $false } } `
             -DisableAccount { param($c, $id) $calls.Add("Disable:$id") } -MoveClass { param($c, $id, $class) $calls.Add("Move:${id}:$class") }
         $sara = New-Student -InternalNumber L00001 -FirstName Sara -LastName Peeters -ClassCode 1AA
-        function Invoke-List($Student) { New-SyncPlan -Student $Student -Database $db -Provider $platform -WarningAction SilentlyContinue | Invoke-SyncPlan -Database $db -Provider $platform -AllowMassDisable -WarningAction SilentlyContinue }
+        function Invoke-List($Student) { New-SyncPlan -Student $Student -Database $db -Provider $platform -Full -WarningAction SilentlyContinue | Invoke-SyncPlan -Database $db -Provider $platform -AllowMassDisable -WarningAction SilentlyContinue }
     }
 
     It 'bewaart het ID van het platform en gebruikt het bij elke volgende actie' {

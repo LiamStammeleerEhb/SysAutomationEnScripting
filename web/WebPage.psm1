@@ -232,13 +232,14 @@ function ConvertTo-WebImportPage {
         '<form class="card" method="post" action="/import" enctype="multipart/form-data">'
         ConvertTo-WebTokenField $Session.Token
         '<label for="list">Leerlingenlijst</label><input type="file" id="list" name="InputPath" accept=".csv,.xlsx" required>'
-        '<fieldset><legend>Wat staat er in de lijst?</legend>'
-        '<label class="option"><input type="radio" name="soort" value="volledig" checked> <span>Alle leerlingen van de school<small>Wie niet in de lijst staat, wordt uitgeschreven.</small></span></label>'
-        '<label class="option"><input type="radio" name="soort" value="aanvulling"> <span>Enkel nieuwe of gewijzigde leerlingen<small>Niemand wordt uitgeschreven.</small></span></label></fieldset>'
+        '<p>Leerlingen uit de lijst worden toegevoegd of bijgewerkt. Wie niet in de lijst staat, blijft zoals hij is.</p>'
         '<p class="muted">CSV of Excel (.xlsx), maximum 5 MB. CSV bij voorkeur als "CSV UTF-8"; een lijst in Windows-codering wordt ook gelezen, met een waarschuwing.</p>'
         '<p><strong>Verplichte kolommen:</strong> Voornaam, Naam en Klas. Optioneel: Geboortedatum, Gebruikersnaam, Internnummer en Groep.</p>'
         '<p class="muted">Leerlingenbeheer geeft elke leerling zelf een nummer. Zonder nummer in de lijst herkent het een leerling op zijn naam; bij twijfel vraagt het wie het is.</p>'
         '<p class="muted">Worden ook herkend: Stamboeknummer, Achternaam, Familienaam, Klascode en de namen uit <code>ColumnMap</code> in de configuratie.</p>'
+        # Dichtgeklapt en nooit vooraf aangevinkt: uitschrijven is een bewuste keuze.
+        '<details class="other"><summary>Anders…</summary>'
+        '<label class="option"><input type="checkbox" name="volledig" value="ja"> <span>Dit is de volledige lijst van de school<small>Wie er niet in staat, wordt uitgeschreven. Je bevestigt dat nog eens bij het plan.</small></span></label></details>'
         '<button>Plan maken</button></form>'
     )
 }
@@ -434,7 +435,7 @@ function ConvertTo-WebPlanPage {
     $active = if ($isPromotion) { '/jaarovergang' } elseif ($plan.Kind -eq 'Manual') { '/leerlingen' } else { '/import' }
     $returnUrl = ConvertTo-WebText $Entry.ReturnUrl
     $count = @($plan.Items).Count
-    $intro = "<p class=`"muted`">$(if ($Entry.Source) { "$(if ($plan.Partial) { 'Aanvulling' } else { 'Volledige lijst' }): $(ConvertTo-WebText $Entry.Source). " })$(@($plan.Students).Count + @($plan.Leavers).Count) leerling(en) in het plan.$(if ($plan.EffectiveDate) { " Ingangsdatum $($plan.EffectiveDate.ToString('dd/MM/yyyy', [cultureinfo]::InvariantCulture))." }) Providers: $(ConvertTo-WebText ($plan.Providers -join ', ')).</p>"
+    $intro = "<p class=`"muted`">$(if ($Entry.Source) { "$(if ($plan.Full) { 'Volledige lijst' } else { 'Lijst' }): $(ConvertTo-WebText $Entry.Source). " })$(@($plan.Students).Count + @($plan.Leavers).Count) leerling(en) in het plan.$(if ($plan.EffectiveDate) { " Ingangsdatum $($plan.EffectiveDate.ToString('dd/MM/yyyy', [cultureinfo]::InvariantCulture))." }) Providers: $(ConvertTo-WebText ($plan.Providers -join ', ')).</p>"
 
     if ($Entry.Status -eq 'Running') {
         $done = $Run.Succeeded + $Run.Failed + $Run.Skipped
@@ -460,7 +461,7 @@ function ConvertTo-WebPlanPage {
             if ($Entry.PasswordPath -or $Entry.RollbackPath) {
                 '<h2>Bestanden op de server</h2><div class="card">'
                 if ($Entry.PasswordPath) { "<p>Startwachtwoorden: <code>$(ConvertTo-WebText $Entry.PasswordPath)</code></p><p class=`"muted`">Bewaar veilig en verwijder na het uitdelen.</p>" }
-                if ($Entry.RollbackPath) { "<p>Rollback-bestand: <code>$(ConvertTo-WebText $Entry.RollbackPath)</code></p><p class=`"muted`">Bevat persoonsgegevens. Terugdraaien: dit bestand importeren en daarna in PowerShell <code>Undo-Promotion</code> met run <code>$(ConvertTo-WebText $Entry.RunId)</code>.</p>" }
+                if ($Entry.RollbackPath) { "<p>Rollback-bestand: <code>$(ConvertTo-WebText $Entry.RollbackPath)</code></p><p class=`"muted`">Bevat persoonsgegevens. Terugdraaien: dit bestand importeren als volledige lijst (onder <em>Anders…</em>) en daarna in PowerShell <code>Undo-Promotion</code> met run <code>$(ConvertTo-WebText $Entry.RunId)</code>.</p>" }
                 '</div>'
             }
             if ($returnUrl) { "<p><a class=`"button`" href=`"$returnUrl`">Terug</a></p>" }
@@ -468,11 +469,14 @@ function ConvertTo-WebPlanPage {
     }
 
     if ($Entry.Status -eq 'Refused') { $Problem = $Entry.Message }
+    $leaving = @($plan.Leavers | Where-Object Status -EQ 'Active').Count
     $names = @{}
     foreach ($s in @($plan.Students) + @($plan.Leavers)) { $names[$s.InternalNumber] = "$($s.FirstName) $($s.LastName)" }
     ConvertTo-WebLayout -Session $Session -Title "Plan: $(if ($isPromotion -and $plan.Scoped) { 'Klaskeuze' } elseif ($plan.Kind -eq 'Manual') { 'Manuele wijziging' } else { Get-WebLabel $script:KindLabel $plan.Kind })" -Active $active -Body @(
         $intro
         if ($Problem) { "<div class=`"error`" role=`"alert`"><strong class=`"bad`">Dit plan kan niet uitgevoerd worden.</strong> $(ConvertTo-WebText $Problem)</div>" }
+        if ($Entry['ConfirmLeave']) { "<div class=`"error`" role=`"alert`"><strong class=`"bad`">$(if ($leaving -eq 1) { '1 leerling wordt' } else { "$leaving leerlingen worden" }) uitgeschreven.</strong> Hun accounts worden uitgeschakeld.</div>" }
+        if ($plan.NotListed) { "<p class=`"muted`">$(if ($plan.NotListed -eq 1) { '1 actieve leerling staat niet in de lijst en blijft zoals hij is' } else { "$($plan.NotListed) actieve leerlingen staan niet in de lijst en blijven zoals ze zijn" }).</p>" }
         ConvertTo-WebList -Class 'notice' -Title 'Waarschuwingen' -Item $Entry.Warnings
         if ($Entry['Matches']) {
             "<details class=`"class-row`"><summary>$(@($Entry.Matches).Count) leerling(en) herkend zonder nummer</summary>"
@@ -489,7 +493,7 @@ function ConvertTo-WebPlanPage {
         else {
             if ($Entry.Notice) { "<div class=`"error`" role=`"alert`">$(ConvertTo-WebText $Entry.Notice)</div>" }
             "<form method=`"post`" action=`"/plan/$(ConvertTo-WebText $Entry.Id)`">$(ConvertTo-WebTokenField $Session.Token)"
-            if ($plan.MassDisable) { "<p><label><input type=`"checkbox`" name=`"massaal`" value=`"ja`" required> De lijst is volledig: deze leerlingen mogen echt uitgeschreven worden.</label></p>" }
+            if ($Entry['ConfirmLeave']) { "<p><label><input type=`"checkbox`" name=`"massaal`" value=`"ja`" required> $(if ($leaving -eq 1) { 'Ja, deze leerling mag' } else { "Ja, deze $leaving leerlingen mogen" }) uitgeschreven worden.</label></p>" }
             "<button>$(if ($count) { 'Goedkeuren en uitvoeren' } else { 'Goedkeuren' })</button></form>"
         }
         if ($plan.Promotions) {

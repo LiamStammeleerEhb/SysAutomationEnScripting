@@ -34,7 +34,7 @@ Describe 'Sync naar Smartschool-mock' -Tag 'Mock' {
         @(Import-Csv $export -Delimiter ';').Count | Should -Be 2
 
         $students[0].ClassCode = '2AA'
-        $plan = New-SyncPlan -Student $students[0] -Database $db -Provider $providers
+        $plan = New-SyncPlan -Student $students[0] -Database $db -Provider $providers -Full
         $plan.Items.Operation | Sort-Object | Should -Be @('Disable', 'MoveClass')
         $run = Invoke-SyncPlan -Plan $plan -Database $db -Provider $providers
         $run.Status | Should -Be 'Succeeded'
@@ -44,7 +44,7 @@ Describe 'Sync naar Smartschool-mock' -Tag 'Mock' {
         ($state | Where-Object InternalNumber -EQ '1002').Enabled | Should -BeFalse
 
         # Daarna in sync: leeg plan, geen drift.
-        $plan = New-SyncPlan -Student $students[0] -Database $db -Provider $providers -CompareLive -WarningAction SilentlyContinue
+        $plan = New-SyncPlan -Student $students[0] -Database $db -Provider $providers -Full -CompareLive -WarningAction SilentlyContinue
         $plan.Items | Should -BeNullOrEmpty
         $plan.Warnings | Should -BeNullOrEmpty
     }
