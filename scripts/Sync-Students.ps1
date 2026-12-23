@@ -16,6 +16,8 @@
     Vergelijk de state met de live toestand van elke provider (waarschuwingen).
 .PARAMETER Force
     Niet om bevestiging vragen (geplande taak).
+.PARAMETER AllowMassDisable
+    Toelaten dat uitzonderlijk veel leerlingen uitgeschreven worden. Zonder stopt het script dan, ook met -Force.
 .PARAMETER JaarOvergang
     Jaarovergang: zonder -InputPath doorschuiven via de klasmapping, met -InputPath is de lijst de klasindeling van volgend schooljaar.
 .PARAMETER EffectiveDate
@@ -40,6 +42,7 @@ param(
     [string]$LogPath,
     [switch]$CompareLive,
     [switch]$Force,
+    [switch]$AllowMassDisable,
     [switch]$JaarOvergang,
     [Nullable[datetime]]$EffectiveDate,
     [string[]]$Repeater,
@@ -119,6 +122,10 @@ function Invoke-Sync {
         $run = $plan | Invoke-SyncPlan -Database $db -Provider $providers -Initiator ([Environment]::UserName) -WhatIf
     }
     else {
+        if ($plan.MassDisable -and -not $AllowMassDisable) {
+            Write-Host 'GESTOPT, niets gewijzigd: dit plan schrijft uitzonderlijk veel leerlingen uit. Kijk na of de lijst volledig is. Klopt ze echt, voeg dan -AllowMassDisable toe.' -ForegroundColor Red
+            return 2
+        }
         if (-not $Force -and (Read-Host 'Doorvoeren? (j/n)') -notmatch '^(j|ja|y|yes)$') {
             Write-Host 'Afgebroken, niets gewijzigd.' -ForegroundColor Yellow
             return 0
@@ -127,7 +134,7 @@ function Invoke-Sync {
             $snapshot = Export-StateSnapshot -Database $db -Path $RollbackPath -ColumnMap $config.ColumnMap -Confirm:$false
             Write-Host "Rollback-bestand: $($snapshot.FullName) (persoonsgegevens; terugdraaien = gewone run met dit bestand als -InputPath)"
         }
-        $run = $plan | Invoke-SyncPlan -Database $db -Provider $providers -PasswordExportPath $PasswordExportPath -Initiator ([Environment]::UserName) -Confirm:$false
+        $run = $plan | Invoke-SyncPlan -Database $db -Provider $providers -PasswordExportPath $PasswordExportPath -Initiator ([Environment]::UserName) -AllowMassDisable:$AllowMassDisable -Confirm:$false
     }
 
     $reports = @(Get-SyncReport -Database $db -RunId $run.RunId)
@@ -148,7 +155,7 @@ function Invoke-Sync {
 
 try {
     $exitCode = Invoke-Sync -InputPath $InputPath -ConfigPath $ConfigPath -DatabasePath $DatabasePath `
-        -PasswordExportPath $PasswordExportPath -CompareLive $CompareLive -Force $Force -Preview $preview -Kind $kind -EffectiveDate $EffectiveDate `
+        -PasswordExportPath $PasswordExportPath -CompareLive $CompareLive -Force $Force -AllowMassDisable $AllowMassDisable -Preview $preview -Kind $kind -EffectiveDate $EffectiveDate `
         -Repeater $Repeater -RepeaterPath $RepeaterPath -ChoicePath $ChoicePath -RollbackPath $RollbackPath
 }
 catch {

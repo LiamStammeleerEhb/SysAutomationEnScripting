@@ -9,7 +9,7 @@ Bron: documentatie van de ICT-coördinator. Alle methodes krijgen eerst `accessc
 |---|---|---|
 | `Get-State` | `getAllAccountsExtended(code, recursive)` | per klas of root, recursive=1 |
 | | `getAllGroupsAndClasses()` | klassen/groepen bestaan? |
-| | `getUserDetails(userIdentifier)` | detail per leerling |
+| | `getUserDetails(userIdentifier)` | bestaat de leerling al? Vóór elke `New-Account` |
 | `New-Account` | `saveUser(internnumber, username, passwd1..3, name, surname, …, basisrol, untis)` | basisrol voor leerling: te verifiëren |
 | | `saveUserToClass(userIdentifier, class, officialDate?)` | officiële klas |
 | | `savePassword(userIdentifier, password, accountType, changePasswordAtNextLogin)` | `PasswordMode` (extra 8) |
@@ -37,7 +37,9 @@ Accesscode = `$env:SMARTSCHOOL_ACCESSCODE`. Onbekende methode → SOAP-fault. Wa
 | Succes | `'0'` | idem voor alle schrijfmethodes? |
 | `getAllAccountsExtended` | JSON-array: `internnummer, gebruikersnaam, voornaam, naam, basisrol, status, klas` | formaat (JSON/base64-XML?) en veldnamen |
 | `getAllGroupsAndClasses` | JSON-array: `code, name, desc, type (K/G), parent` | formaat |
+| `saveUser` met `passwd1` | zet het wachtwoord van de hoofdaccount | idem? |
 | `saveUser` | `name` = voornaam, `surname` = familienaam; verplicht: internnumber, username, name, surname, basisrol | betekenis + waarde basisrol leerling |
+| `getUserDetails` | JSON met `internnummer, gebruikersnaam, status, klas`; onbekend = foutcode met omschrijving "niet gevonden" | formaat, veldnamen en omschrijving. Wijkt het af, dan mislukt elke `New-Account` met een melding (bewust: anders worden accounts overschreven) |
 | `saveUserToClass` | enkel klassen (type K), niet groepen | gedrag bij groep |
 | `setAccountStatus` | `active/inactive/administrative` (+ NL-varianten) | toegelaten waarden |
 | `unregisterStudent` | status `unregistered`, klas blijft | effect op klas en account |

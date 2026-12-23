@@ -323,7 +323,15 @@ function New-RestApiProvider {
                 Username = $Username; FirstName = $Student.FirstName; LastName = $Student.LastName
                 ClassCode = $Student.ClassCode; Status = ConvertTo-RestStatus $Context.ActiveValue
             }
-            if ((Get-RestIndex $Context).ContainsKey($id)) { Edit-RestAccount $Context $id $value } else { Add-RestAccount $Context $id $value }
+            $record = $null
+            if ((Get-RestIndex $Context).TryGetValue($id, [ref]$record)) {
+                # Bestaand account: de gebruikersnaam van het programma behouden.
+                $current = if ($Context.Fields.Username -ne '-') { "$(Get-RestField $record $Context.Fields.Username)" }
+                if ($current) { $value.Remove('Username'); $Username = $current }
+                Edit-RestAccount $Context $id $value
+            }
+            else { Add-RestAccount $Context $id $value }
+            [pscustomobject]@{ PSTypeName = 'Leerlingenbeheer.AccountResult'; Username = $Username; PasswordSet = $false }
         } `
         -DisableAccount {
             param($Context, $InternalNumber)

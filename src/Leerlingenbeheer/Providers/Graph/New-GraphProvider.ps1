@@ -98,25 +98,29 @@ function New-GraphProvider {
                     }
                 }
                 $created = Invoke-GraphRequest -Context $Context -Method Post -Path '/users' -Body $body
-                Set-GraphStudentClassGroup -Context $Context -UserId $created.id -NewClassCode $Student.ClassCode
-                return $Username
+                $account = New-AccountResult -Username $Username -PasswordSet ([bool]$Password)
+                try { Set-GraphStudentClassGroup -Context $Context -UserId $created.id -NewClassCode $Student.ClassCode }
+                catch { $_.Exception.Data['Account'] = $account; throw }   # account bestaat al met dit wachtwoord: niet verliezen
+                return $account
             }
 
-            # Heractivatie: bestaand account hergebruiken (gebruikersnaam blijft die van M365).
+            # Bestaand account hergebruiken: de gebruikersnaam blijft die van M365. Was het al actief, dan is het in gebruik: wachtwoord niet aanraken.
             # Na uitschrijving is het account uit de klasgroep gehaald: dan geen oude groep.
             $oldClass = if ($user.accountEnabled) { $user.department } else { $null }
+            $setPassword = $Password -and -not $user.accountEnabled
             $patch = [ordered]@{}
             if (-not $user.accountEnabled) { $patch.accountEnabled = $true }
             if ($user.department -ne $Student.ClassCode) { $patch.department = $Student.ClassCode }
-            if ($Password) {
+            if ($setPassword) {
                 $patch.passwordProfile = @{
                     password                      = ConvertFrom-SecureString $Password -AsPlainText
                     forceChangePasswordNextSignIn = $Context.ForcePasswordChange
                 }
             }
-            if ($patch.Count) { Invoke-GraphRequest -Context $Context -Method Patch -Path "/users/$($user.id)" -Body $patch | Out-Null }
+            # Groep vóór department: mislukt de groep, dan herhaalt een volgende run alles.
             Set-GraphStudentClassGroup -Context $Context -UserId $user.id -OldClassCode $oldClass -NewClassCode $Student.ClassCode
-            ($user.userPrincipalName -split '@')[0]
+            if ($patch.Count) { Invoke-GraphRequest -Context $Context -Method Patch -Path "/users/$($user.id)" -Body $patch | Out-Null }
+            New-AccountResult -Username ($user.userPrincipalName -split '@')[0] -PasswordSet ([bool]$setPassword)
         } `
         -DisableAccount {
             param($Context, $InternalNumber)
@@ -134,10 +138,10 @@ function New-GraphProvider {
             param($Context, $InternalNumber, $ClassCode)
             $user = Find-GraphStudentUser -Context $Context -InternalNumber $InternalNumber -Required
             $oldClass = $user.department
+            Set-GraphStudentClassGroup -Context $Context -UserId $user.id -OldClassCode $oldClass -NewClassCode $ClassCode   # vóór department, zie NewAccount
             if ($oldClass -ne $ClassCode) {
                 Invoke-GraphRequest -Context $Context -Method Patch -Path "/users/$($user.id)" -Body @{ department = $ClassCode } | Out-Null
             }
-            Set-GraphStudentClassGroup -Context $Context -UserId $user.id -OldClassCode $oldClass -NewClassCode $ClassCode
         } `
         -EnsureClass {
             param($Context, $ClassCode)

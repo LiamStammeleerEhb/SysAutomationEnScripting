@@ -351,6 +351,8 @@ function Save-WebPlan {
             Fingerprint  = $fingerprint
             RunId        = $null
             Message      = $null
+            MassDisable  = $false   # apart bevestigd dat er zoveel leerlingen uit mogen
+            Notice       = $null
             PasswordPath = $null
             RollbackPath = $null
         })
@@ -579,7 +581,7 @@ function Approve-WebPlan {
     <# .SYNOPSIS Zet een open plan op Running. $true = deze oproep mag uitvoeren; $false = niet (al gebruikt, geweigerd of onbekend). #>
     [CmdletBinding()]
     [OutputType([bool])]
-    param([Parameter(Mandatory)] [hashtable]$Context, [Parameter(Mandatory)] [string]$Id, [Parameter(Mandatory)] $User)
+    param([Parameter(Mandatory)] [hashtable]$Context, [Parameter(Mandatory)] [string]$Id, [Parameter(Mandatory)] $User, [switch]$AllowMassDisable)
 
     [Threading.Monitor]::Enter($Context.SyncRoot)
     try {
@@ -591,6 +593,11 @@ function Approve-WebPlan {
             $entry.Status = 'Refused'
             return $false
         }
+        if ($entry.Plan.MassDisable -and -not $AllowMassDisable) {
+            $entry.Notice = 'Er is niets uitgevoerd. Vink aan dat de lijst volledig is.'
+            return $false
+        }
+        $entry.MassDisable = [bool]$AllowMassDisable
         $entry.ApprovedAt = [datetime]::UtcNow
         $entry.Initiator = $User.Username
         $entry.Status = 'Running'
@@ -619,7 +626,7 @@ function Invoke-WebPlan {
         }
         # Foutstroom apart houden: 'uitgevoerd maar state niet bijgewerkt' staat niet in de audit. (-ErrorVariable bevat ook opgevangen fouten.)
         $output = $entry.Plan | Invoke-SyncPlan -Database $Context.DatabasePath -Provider $providers -PasswordExportPath $passwordPath `
-            -ExpectedState $entry.Fingerprint -Initiator $entry.Initiator -Confirm:$false -WarningAction SilentlyContinue -ErrorAction Continue 2>&1
+            -ExpectedState $entry.Fingerprint -Initiator $entry.Initiator -AllowMassDisable:$entry.MassDisable -Confirm:$false -WarningAction SilentlyContinue -ErrorAction Continue 2>&1
         $runErrors = @($output | Where-Object { $_ -is [Management.Automation.ErrorRecord] })
         $entry.RunId = ($output | Where-Object { $_ -isnot [Management.Automation.ErrorRecord] }).RunId
         if ($runErrors) { $entry.Message = @($runErrors | ForEach-Object { "$_" } | Select-Object -Unique) -join ' ' }

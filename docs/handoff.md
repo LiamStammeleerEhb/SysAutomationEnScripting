@@ -8,6 +8,7 @@ Webinterface v1.1 en installatiescript zijn gemerged. **CSV-export** op branch `
 
 **Extensies** op branch `feature/web-extensions` (bouwt verder op de login): pagina Extensies, instellingen en versleutelde geheimen in de database (migratie 004), sleutel in `config/school.key`, velden beschreven in het manifest (`PrivateData.Leerlingenbeheer`). Zie functions.md (Extensies, Extra providers) en decisions.md.
 **REST API** op branch `feature/rest-extension` (bouwt verder op Extensies): algemene koppeling met een JSON-API in `providers/RestApi`, test-API in `mock/rest` (compose-service `rest-mock`, poort 8081), `Group` in het manifest. Nog niet tegen een echt programma getest. Zie README en functions.md (New-RestApiProvider).
+**Kern veiliger** op branch `fix/core-safety` (bouwt verder op REST API), na een kritische review: stop bij massale uitschrijving (`-AllowMassDisable`), actieve bestaande accounts behouden naam en wachtwoord (`AccountResult`), klasgroepen herstellen zich. Tests over kern én provider: `tests/Unit/CoreSafety.Tests.ps1`. AD-deel nog niet op de lab-VM gedraaid.
 
 Klaar en getest: config, leerlingimport + normalisatie, gebruikersnamen, providercontract + fake provider, SQLite-state, Smartschool SOAP-laag + mock + provider, plan/apply-kern, entry-script `scripts/Sync-Students.ps1` (plan tonen → bevestigen/`-Force` → apply → rapport, transcript in `logs/`, exitcodes 0/1/2), AD-provider `Providers/AD/` (koppeling `employeeID`, klas = OU, optionele klasgroep, idempotente `NewAccount`), jaarovergang (`New-SyncPlan -Kind JaarOvergang -EffectiveDate`, optionele contractoperatie `EnsureClass` (AD: klas-OU + klasgroep), script `-JaarOvergang`, waarschuwingen toekomstige datum en > 30% uitschrijvingen; zie functions.md).
 **Graph-provider** `Providers/Graph/` (REST, certificaat-auth via JWT-assertion, koppeling `employeeId`, afbakening `employeeType`, klas = `department` + optionele klasgroep, uitschrijven = `accountEnabled=false` + sessies intrekken; zie functions.md en decisions.md).
@@ -19,7 +20,7 @@ README afgewerkt (installatie, config, gebruik, jaarovergang, tests, beperkingen
 **Webinterface v1** (2026-12-15) `web/`: overzicht, import, jaarovergang via `ClassProgression`, runs; zie README en functions.md. Nieuw in de module: `Import-SyncInput` (invoerlogica uit het script), `Get-NextEffectiveDate`, `Get-StateFingerprint`, `Invoke-SyncPlan -ExpectedState` en een slot tegen gelijktijdige uitvoeringen. Getest in de container tegen de testapp; nog niet met AD aan.
 **Installatiescript** (2026-12-15) `scripts/Install-Leerlingenbeheer.ps1`: modules, config uit het domein, OU's, klassen, snelkoppeling; zie README. Webinterface start op de lab-VM (overzicht gezien, nog zonder config); installatiescript zelf nog niet op Windows gedraaid.
 **Webinterface v1.1** (2026-12-16): pagina Leerlingen (zoeken, filters, afwijkingen), detail met geschiedenis, klas wijzigen/uitschrijven/toevoegen, klaskeuzes per leerling en in bulk. Module: `New-SyncPlan -InternalNumber`, `New-StudentPlan`, `New-ClassChoicePlan`, `Get-PendingPromotion`, `Get-StudentOverview`, `Get-StudentHistory`. Opgelost: dubbel doorschuiven met een andere datum, geen waarschuwing bij een ontbrekende klas, CSV in Windows-codering, overzicht toonde de gewenste toestand als de echte. Geen migratie: bestaande databases werken zonder meer. Wachtwoordbestand heeft nieuwe (Nederlandse) kolommen. Wachtenden: klas, "Blijft zitten" of "Nog niet beslist". Plan toont een samenvatting in aantallen leerlingen (`Get-WebPlanSummary`). Jaarovergang: beslissing per klas met uitzonderingen per leerling (`BLIJVER`, `ONZEKER`, `UITSCHRIJVEN`, ook in de keuzelijst-CSV). Wie na de jaarovergang toegevoegd is, wordt bij een tweede run voor hetzelfde schooljaar `Pending` (module, script en pagina).
-Tests: 622 unit, 115 integratie (mock) + lab-tests AD en Graph (overgeslagen zonder AD/tenant), lint clean. CI: `.github/workflows/ci.yml` (unit + integratie tegen mock, via `docker compose` met `.env.example`).
+Tests: 638 unit, 115 integratie (mock) + lab-tests AD en Graph (overgeslagen zonder AD/tenant), lint clean. CI: `.github/workflows/ci.yml` (unit + integratie tegen mock, via `docker compose` met `.env.example`).
 
 Demo: `docker compose run --rm pwsh -File ./scripts/Sync-Students.ps1 -InputPath ./examples/leerlingen.csv -WhatIf`
 Jaarovergang (mapping): `... -JaarOvergang -EffectiveDate 2027-09-01 -ChoicePath ./examples/keuzes.csv -RepeaterPath ./examples/blijvers.csv -WhatIf`
@@ -38,15 +39,16 @@ Invoke-JaarOvergang -Database $db -Provider $providers -Config $config -Effectiv
 ```
 
 ## Volgende taak
-1. Branches `feature/csv-export-provider`, `feature/web-login`, `feature/web-extensions` en `feature/rest-extension` in die volgorde nakijken en mergen (gebruiker). Daarna meteen de webinterface openen en op `/setup` de eerste beheerder maken (of `./scripts/New-WebUser.ps1`).
+1. Branches `feature/csv-export-provider`, `feature/web-login`, `feature/web-extensions`, `feature/rest-extension` en `fix/core-safety` in die volgorde nakijken en mergen (gebruiker). Daarna meteen de webinterface openen en op `/setup` de eerste beheerder maken (of `./scripts/New-WebUser.ps1`).
 2. Op de lab-VM (gebruiker draait, Claude lost fouten op), in deze volgorde:
    1. `./scripts/Install-Leerlingenbeheer.ps1` (nog nooit op Windows gedraaid).
    2. `./web/server.ps1 -Browse` met AD aan: import en jaarovergang met de lijsten uit `examples/`.
    3. Pagina Leerlingen: kolom AD, één leerling uitschrijven en heractiveren, klas wijzigen naar een klas zonder OU (faalt bewust: enkel de jaarovergang maakt OU's), namen met accenten in het wachtwoordbestand in Excel.
    4. `Sync-Students.ps1` en de ketentest `ChainADSmartschool.Tests.ps1`.
-   5. Rollback: rollback-bestand importeren en `Undo-Promotion`.
+   5. Klasgroep: groep van een klas verwijderen, klas wijzigen (faalt), groep terugzetten, opnieuw: de leerling moet in de groep zitten. Een account met `employeeID` vooraf zelf maken en importeren: wachtwoord moet blijven werken.
+   6. Rollback: rollback-bestand importeren en `Undo-Promotion`.
 3. Fouten oplossen, elk met een test. Mocks moeten teruggeven wat echte AD teruggeeft.
-4. Daarna, elk met eerst een voorstel: bestaande accounts koppelen in plaats van aanmaken (een platform met accounts die niet in de state staan krijgt nu `Create`; Smartschool kan zo gebruikersnaam en wachtwoord overschrijven), optionele operaties (gegevens wijzigen, wachtwoord resetten), MCP-server. WISA wordt een bron met een eigen contract, geen provider.
+4. Daarna, elk met eerst een voorstel: wachtwoorden (per account meteen wegschrijven zodat een crash niets wist, kolom platform, bestandsrechten, resetten), bezette gebruikersnaam van een leerkracht, persoonsgegevens opruimen, bestaande accounts zonder internnummer koppelen, optionele operaties (gegevens wijzigen, wachtwoord resetten), MCP-server. WISA wordt een bron met een eigen contract, geen provider.
 5. Pagina Klassen en overgangen (`ClassProgression` in de database, zelfde aanpak als Extensies) en wachtwoord van een leerling resetten (per platform). Eerst een voorstel.
 
 Bewust niet in v1.1: config aanpassen, rollback via een knop, toegang vanaf andere computers, jaarovergang via een volledige lijst.

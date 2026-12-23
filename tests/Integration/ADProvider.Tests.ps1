@@ -44,7 +44,7 @@ Describe 'AD-provider tegen lab-AD' -Skip:$skip {
         Invoke-Step EnsureClass '1AA' | Out-Null
         Invoke-Step EnsureClass '2AA' | Out-Null
 
-        Invoke-Step NewAccount $student, 'test.labo', $pw | Should -Be 'test.labo'
+        (Invoke-Step NewAccount $student, 'test.labo', $pw).Username | Should -Be 'test.labo'
         Get-LabGroup | Should -Be 'LBTEST-1AA'
 
         Invoke-Step MoveClass $id, '2AA'
@@ -55,10 +55,19 @@ Describe 'AD-provider tegen lab-AD' -Skip:$skip {
         (Get-LabRow).Enabled | Should -BeFalse
         Get-LabGroup | Should -BeNullOrEmpty
 
-        Invoke-Step NewAccount $student, 'ander.naam', $pw | Should -Be 'test.labo'
+        $r = Invoke-Step NewAccount $student, 'ander.naam', $pw
+        $r.Username | Should -Be 'test.labo'
+        $r.PasswordSet | Should -BeTrue
         $row = Get-LabRow
         $row.Enabled | Should -BeTrue
         $row.ClassCode | Should -Be '1AA'
+        Get-LabGroup | Should -Be 'LBTEST-1AA'
+
+        # Actief bestaand account: wachtwoord blijft, een verdwenen klasgroep komt terug.
+        $user = Get-ADUser -Filter "employeeID -eq '$id'" -Properties pwdLastSet
+        Remove-ADGroupMember -Identity 'LBTEST-1AA' -Members $user.SamAccountName -Confirm:$false
+        (Invoke-Step NewAccount $student, 'ander.naam', $pw).PasswordSet | Should -BeFalse
+        (Get-ADUser -Filter "employeeID -eq '$id'" -Properties pwdLastSet).pwdLastSet | Should -Be $user.pwdLastSet
         Get-LabGroup | Should -Be 'LBTEST-1AA'
     }
 }

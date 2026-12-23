@@ -35,6 +35,7 @@ function Invoke-ProviderOperation {
         Status     = 'Skipped'   # Succeeded | Failed | Skipped
         Output     = $null
         Error      = $null
+        Message    = $null       # opmerking bij een geslaagde operatie
         Timestamp  = [datetime]::UtcNow
     }
 
@@ -51,6 +52,7 @@ function Invoke-ProviderOperation {
     }
 
     try {
+        $ErrorActionPreference = 'Stop'   # geldt ook in de scriptblock: een niet-stoppende fout mag geen 'Succeeded' geven
         $arguments = @(, $Provider.Context) + $ArgumentList
         $result.Output = & $Provider.$Operation @arguments
         $result.Status = 'Succeeded'
@@ -58,6 +60,7 @@ function Invoke-ProviderOperation {
     catch {
         $result.Status = 'Failed'
         $result.Error = $_.Exception.Message
+        $result.Output = $_.Exception.Data['Account']   # NewAccount: account bestaat al, maar een latere stap mislukte
         Write-Verbose "[$($Provider.Name)] $Operation '$Target' mislukt: $($result.Error)"
     }
     $result

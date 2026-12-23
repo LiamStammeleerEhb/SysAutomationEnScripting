@@ -13,7 +13,7 @@ function Find-ADStudentUser {
 
     $ad = $Context.AdParams
     $id = $InternalNumber -replace "'", "''"
-    $found = @(Get-ADUser @ad -Filter "employeeID -eq '$id'" -Properties employeeID)
+    $found = @(Get-ADUser @ad -Filter "employeeID -eq '$id'" -Properties employeeID, memberOf)
     if ($found.Count -gt 1) { throw "AD: meerdere accounts met employeeID '$InternalNumber'." }
     if ($found.Count -eq 0) {
         if ($Required) { throw "AD: geen account met employeeID '$InternalNumber'." }

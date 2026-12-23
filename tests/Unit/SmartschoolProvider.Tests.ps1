@@ -37,6 +37,7 @@ Describe 'New-SmartschoolProvider' {
     Context 'Operaties' {
         BeforeEach {
             Mock -ModuleName Leerlingenbeheer Invoke-SmartschoolCall { '0' }
+            Mock -ModuleName Leerlingenbeheer Get-SmartschoolStudent { }
             $p = New-SmartschoolProvider -Settings $settings
         }
 
@@ -59,12 +60,12 @@ Describe 'New-SmartschoolProvider' {
         It 'NewAccount: saveUser in API-volgorde, klas met datum, wachtwoord met wissel' {
             $r = Invoke-ProviderOperation $p NewAccount -ArgumentList $student, 'emile.dubois', (ConvertTo-SecureString 'Start1234!' -AsPlainText -Force), '2026-09-01'
             $r.Status | Should -Be 'Succeeded'
-            $r.Output | Should -Be 'emile.dubois'
+            $r.Output.Username | Should -Be 'emile.dubois'
             Should -Invoke -ModuleName Leerlingenbeheer Invoke-SmartschoolCall -Times 1 -ParameterFilter {
                 $Method -eq 'saveUser' -and
                 @($Parameters.Keys)[0] -eq 'internnumber' -and @($Parameters.Keys)[-1] -eq 'untis' -and
                 $Parameters.name -eq 'Émile' -and $Parameters.surname -eq 'Dubois' -and
-                $Parameters.birthday -eq '2013-09-03' -and $Parameters.passwd1 -eq ''
+                $Parameters.birthday -eq '2013-09-03' -and $Parameters.passwd1 -eq 'Start1234!'
             }
             Should -Invoke -ModuleName Leerlingenbeheer Invoke-SmartschoolCall -Times 1 -ParameterFilter {
                 $Method -eq 'saveUserToClass' -and $Parameters.class -eq '1AA' -and $Parameters.officialDate -eq '2026-09-01'
@@ -84,7 +85,7 @@ Describe 'New-SmartschoolProvider' {
             Mock -ModuleName Leerlingenbeheer Invoke-SmartschoolCall { $script:methods.Add("$Method $($Parameters['accountStatus'])".Trim()); '0' }
             $pw = ConvertTo-SecureString 'Start1234!' -AsPlainText -Force
             (Invoke-ProviderOperation $p NewAccount -ArgumentList $student, 'e.d', $pw).Status | Should -Be 'Succeeded'
-            $script:methods | Should -Be @('saveUser', 'saveUserToClass', 'savePassword', 'setAccountStatus active')
+            $script:methods | Should -Be @('saveUser', 'savePassword', 'saveUserToClass', 'setAccountStatus active')
         }
 
         It 'DisableAccount: standaard unregisterStudent, of setAccountStatus bij Inactive' {

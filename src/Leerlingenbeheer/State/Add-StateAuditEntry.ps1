@@ -24,7 +24,7 @@ function Add-StateAuditEntry {
             operation = $Result.Operation
             target    = [string]$Result.Target
             status    = $Result.Status
-            message   = $Result.Error
+            message   = if ($Result.Error) { $Result.Error } elseif ($Result.PSObject.Properties['Message']) { $Result.Message }
         } -Query @'
 INSERT INTO audit (run_id, timestamp, provider, operation, target, status, message)
 VALUES (@run, @ts, @provider, @operation, @target, @status, @message);

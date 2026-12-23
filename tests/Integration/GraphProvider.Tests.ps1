@@ -49,6 +49,6 @@ Describe 'Graph-provider tegen test-tenant' -Skip:$skip {
 
         $r = Invoke-ProviderOperation $p NewAccount -ArgumentList $student, 'test.labo', $pw
         $r.Status | Should -Be 'Succeeded'
-        $r.Output | Should -Be 'test.labo'
+        $r.Output.Username | Should -Be 'test.labo'
     }
 }

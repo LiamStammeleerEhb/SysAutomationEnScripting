@@ -429,7 +429,7 @@ Start-PodeServer -Threads 1 -Browse:$Browse {
             Write-PodeHtmlResponse -StatusCode 404 -Value (ConvertTo-WebMessagePage -Session $WebEvent.WebSession -Title 'Plan niet gevonden' -Message 'Dit plan bestaat niet meer. Er is niets uitgevoerd.')
             return
         }
-        if (Approve-WebPlan -Context $web -Id $id -User $WebEvent.WebSession.User) {
+        if (Approve-WebPlan -Context $web -Id $id -User $WebEvent.WebSession.User -AllowMassDisable:($WebEvent.Data['massaal'] -eq 'ja')) {
             try { Invoke-PodeTask -Name 'Plan uitvoeren' -ArgumentList @{ Id = $id } | Out-Null }
             catch {
                 $web.Plans[$id].Message = "Uitvoering niet gestart: $($_.Exception.Message)"

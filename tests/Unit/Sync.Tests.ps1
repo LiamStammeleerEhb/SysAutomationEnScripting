@@ -347,7 +347,7 @@ Describe 'Sync-kern' {
 
         It 'zet uitgeschreven leerlingen op Left en schakelt accounts uit' {
             New-SyncPlan -Student $students -Database $db -Provider $a | Invoke-SyncPlan -Database $db -Provider $a | Out-Null
-            New-SyncPlan -Student $students[0] -Database $db -Provider $a | Invoke-SyncPlan -Database $db -Provider $a | Out-Null
+            New-SyncPlan -Student $students[0] -Database $db -Provider $a -WarningAction SilentlyContinue | Invoke-SyncPlan -Database $db -Provider $a -AllowMassDisable | Out-Null
             @(Get-StateStudent -Database $db -Status Left).InternalNumber | Should -Be @('1002', '1003')
             $a.Context.Accounts['1003'].Enabled | Should -BeFalse
             (Get-StateAccount -Database $db -InternalNumber 1003).Enabled | Should -BeFalse

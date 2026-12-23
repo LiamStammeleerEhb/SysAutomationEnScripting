@@ -73,23 +73,34 @@ function New-ADProvider {
                     $new.ChangePasswordAtLogon = $Context.ForcePasswordChange
                 }
                 $user = New-ADUser @ad @new -PassThru
-            }
-            else {
-                # Heractivatie: bestaand account hergebruiken (gebruikersnaam blijft die van AD).
-                $oldClass = Get-ADStudentClass -Context $Context -DistinguishedName $user.DistinguishedName
-                if ($Password) {
-                    Set-ADAccountPassword @ad -Identity $user -Reset -NewPassword $Password
-                    if ($Context.ForcePasswordChange) { Set-ADUser @ad -Identity $user -ChangePasswordAtLogon $true }
+                try { Set-ADStudentClassGroup -Context $Context -User $user -NewClassCode $Student.ClassCode }
+                catch {
+                    # Het account bestaat al met dit wachtwoord: dat mag niet verloren gaan.
+                    $_.Exception.Data['Account'] = New-AccountResult -Username $Username -PasswordSet ([bool]$Password)
+                    throw
                 }
-                if (-not $user.Enabled) { Enable-ADAccount @ad -Identity $user }
-                if ((Get-ADParentPath $user.DistinguishedName) -ne $classOU) {
-                    Move-ADObject @ad -Identity $user -TargetPath $classOU   # geen -PassThru: geeft een ADObject zonder SamAccountName
-                }
-                Set-ADStudentClassGroup -Context $Context -User $user -OldClassCode $oldClass -NewClassCode $Student.ClassCode
-                return $user.SamAccountName
+                return New-AccountResult -Username $Username -PasswordSet ([bool]$Password)
             }
-            Set-ADStudentClassGroup -Context $Context -User $user -NewClassCode $Student.ClassCode
-            $Username
+
+            # Bestaand account hergebruiken: de gebruikersnaam blijft die van AD. Eerst groep en OU, dan pas aanzetten.
+            $oldClass = Get-ADStudentClass -Context $Context -DistinguishedName $user.DistinguishedName
+            Set-ADStudentClassGroup -Context $Context -User $user -OldClassCode $oldClass -NewClassCode $Student.ClassCode
+            if ((Get-ADParentPath $user.DistinguishedName) -ne $classOU) {
+                Move-ADObject @ad -Identity $user -TargetPath $classOU
+                $user = Find-ADStudentUser -Context $Context -InternalNumber $Student.InternalNumber -Required   # de DN is gewijzigd
+            }
+            # Was het al actief, dan is het in gebruik: wachtwoord niet aanraken.
+            if ($user.Enabled) { return New-AccountResult -Username $user.SamAccountName -PasswordSet $false }
+            if ($Password) { Set-ADAccountPassword @ad -Identity $user -Reset -NewPassword $Password }
+            try {
+                if ($Password -and $Context.ForcePasswordChange) { Set-ADUser @ad -Identity $user -ChangePasswordAtLogon $true }
+                Enable-ADAccount @ad -Identity $user
+            }
+            catch {
+                $_.Exception.Data['Account'] = New-AccountResult -Username $user.SamAccountName -PasswordSet ([bool]$Password)
+                throw
+            }
+            New-AccountResult -Username $user.SamAccountName -PasswordSet ([bool]$Password)
         } `
         -DisableAccount {
             param($Context, $InternalNumber)
@@ -108,10 +119,9 @@ function New-ADProvider {
             $classOU = Resolve-ADClassOU -Context $Context -ClassCode $ClassCode
             $user = Find-ADStudentUser -Context $Context -InternalNumber $InternalNumber -Required
             $oldClass = Get-ADStudentClass -Context $Context -DistinguishedName $user.DistinguishedName
-            if ((Get-ADParentPath $user.DistinguishedName) -ne $classOU) {
-                Move-ADObject @ad -Identity $user -TargetPath $classOU   # geen -PassThru: geeft een ADObject zonder SamAccountName
-            }
+            # Groep vóór OU: mislukt de groep, dan staat de leerling nog in de oude klas en herhaalt een volgende run alles.
             Set-ADStudentClassGroup -Context $Context -User $user -OldClassCode $oldClass -NewClassCode $ClassCode
+            if ((Get-ADParentPath $user.DistinguishedName) -ne $classOU) { Move-ADObject @ad -Identity $user -TargetPath $classOU }
         } `
         -EnsureClass {
             param($Context, $ClassCode)

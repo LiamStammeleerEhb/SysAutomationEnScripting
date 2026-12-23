@@ -15,6 +15,8 @@ function Invoke-SyncPlan {
         Vingerafdruk (Get-StateFingerprint) van vóór het plan. Is de state intussen gewijzigd, dan start de run niet.
     .PARAMETER Initiator
         Wie de run start (webgebruiker of gebruiker van het besturingssysteem); komt bij de run te staan.
+    .PARAMETER AllowMassDisable
+        Nodig als het plan uitzonderlijk veel leerlingen uitschrijft (Plan.MassDisable). Zonder deze schakelaar start de run niet.
     .EXAMPLE
         $plan | Invoke-SyncPlan -Database $db -Provider $providers -PasswordExportPath ./out/wachtwoorden.csv
     #>
@@ -38,13 +40,21 @@ function Invoke-SyncPlan {
 
         [string]$ExpectedState,
 
-        [string]$Initiator
+        [string]$Initiator,
+
+        [switch]$AllowMassDisable
     )
 
     process {
         $preview = [bool]$WhatIfPreference
         if ($PasswordExportPath -and -not $preview -and (Test-Path $PasswordExportPath)) {
             throw "Wachtwoordexport '$PasswordExportPath' bestaat al; kies een nieuw pad."
+        }
+
+        if (-not $preview -and -not $AllowMassDisable -and $Plan.PSObject.Properties['MassDisable'] -and $Plan.MassDisable) {
+            $exception = [InvalidOperationException]::new('Dit plan schrijft uitzonderlijk veel leerlingen uit. Klopt de lijst echt, bevestig dat dan apart (-AllowMassDisable).')
+            $exception.Data['Refused'] = $true
+            throw $exception
         }
 
         $providers = @{}
@@ -65,7 +75,7 @@ function Invoke-SyncPlan {
 
             $runId = Start-StateRun -Database $Database -Kind $Plan.Kind -Preview:$preview -Initiator $Initiator
             $passwords = @{}      # internnummer -> SecureString (enkel in geheugen)
-            $exported = [ordered]@{}  # internnummer -> exportregel, enkel na geslaagde Create
+            $exported = [ordered]@{}  # internnummer + gebruikersnaam -> exportregel, enkel als het wachtwoord echt gezet is
             $runStatus = $null
             try {
                 if (-not $preview) {
@@ -77,6 +87,7 @@ function Invoke-SyncPlan {
                 foreach ($item in $items) {
                     $operation = $operationOf[$item.Operation]
                     $isClass = $item.Operation -eq 'EnsureClass'
+                    $username = $item.Username
                     $id = if ($isClass) { $item.ClassCode } else { $item.InternalNumber }
                     $p = $providers[$item.Provider]
 
@@ -88,6 +99,7 @@ function Invoke-SyncPlan {
                         Status     = 'Skipped'
                         Output     = $null
                         Error      = $null
+                        Message    = $null
                         Timestamp  = [datetime]::UtcNow
                     }
 
@@ -109,6 +121,26 @@ function Invoke-SyncPlan {
                         $result = Invoke-ProviderOperation -Provider $p -Operation $operation -ArgumentList $arguments -Target $id -WhatIf:$false -Confirm:$false
                     }
 
+                    if ($p -and $item.Operation -eq 'Create' -and $result.Status -ne 'Skipped') {
+                        # De provider kent de echte gebruikersnaam en weet of het wachtwoord gezet is, ook als een latere stap mislukte.
+                        $account = @($result.Output) | Where-Object { $_ -and $_.PSObject.TypeNames -contains 'Leerlingenbeheer.AccountResult' } | Select-Object -Last 1
+                        if ($account) { $username = $account.Username }
+                        $passwordSet = if ($account) { $account.PasswordSet } else { $result.Status -eq 'Succeeded' }
+                        if (-not $p.NoPassword -and $passwords.ContainsKey($id)) {
+                            if ($passwordSet) {
+                                $exported["$id|$username"] = [pscustomobject]@{
+                                    InternalNumber = $id
+                                    FirstName      = $item.Student.FirstName
+                                    LastName       = $item.Student.LastName
+                                    Username       = $username
+                                    ClassCode      = $item.ClassCode
+                                    Password       = $passwords[$id]
+                                }
+                            }
+                            elseif ($result.Status -eq 'Succeeded') { $result.Message = 'Bestond al en was actief: gebruikersnaam en wachtwoord behouden.' }
+                        }
+                    }
+
                     $result | Add-StateAuditEntry -Database $Database -RunId $runId
                     if ($result.Status -ne 'Succeeded') {
                         if ($result.Status -eq 'Failed') { Write-Warning "[$($item.Provider)] $($item.Operation) '$id' mislukt: $($result.Error)" }
@@ -118,22 +150,11 @@ function Invoke-SyncPlan {
 
                     try {
                         $enabled = $item.Operation -ne 'Disable'
-                        Set-StateAccount -Database $Database -Provider $item.Provider -InternalNumber $id -Username $item.Username `
+                        Set-StateAccount -Database $Database -Provider $item.Provider -InternalNumber $id -Username $username `
                             -ClassCode $item.ClassCode -Enabled $enabled -WhatIf:$false -Confirm:$false
                     }
                     catch {
                         Write-Error "[$($item.Provider)] '$id' uitgevoerd maar state niet bijgewerkt: $($_.Exception.Message)"
-                    }
-
-                    if ($item.Operation -eq 'Create' -and -not $p.NoPassword -and $passwords.ContainsKey($id) -and -not $exported.Contains($id)) {
-                        $exported[$id] = [pscustomobject]@{
-                            InternalNumber = $id
-                            FirstName      = $item.Student.FirstName
-                            LastName       = $item.Student.LastName
-                            Username       = $item.Username
-                            ClassCode      = $item.ClassCode
-                            Password       = $passwords[$id]
-                        }
                     }
                 }
 

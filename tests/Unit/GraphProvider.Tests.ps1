@@ -100,7 +100,7 @@ Describe 'New-GraphProvider' {
         It 'NewAccount maakt het account aan en zet het in de klasgroep' {
             $r = Invoke-ProviderOperation $p NewAccount -ArgumentList $student, 'emile.dubois', $pw
             $r.Status | Should -Be 'Succeeded'
-            $r.Output | Should -Be 'emile.dubois'
+            $r.Output.Username | Should -Be 'emile.dubois'
 
             $post = $g.Calls | Where-Object { $_.Method -eq 'Post' -and $_.Path -eq '/users' }
             $post.Body.userPrincipalName | Should -Be 'emile.dubois@school.be'
@@ -128,7 +128,7 @@ Describe 'New-GraphProvider' {
         It 'NewAccount heractiveert een bestaand account (idempotent)' {
             $u = Add-FakeGraphUser $g -Upn 'emile.d@school.be' -EmployeeId '1001' -Department '2AA' -Enabled $false
             $r = Invoke-ProviderOperation $p NewAccount -ArgumentList $student, 'emile.dubois', $pw
-            $r.Output | Should -Be 'emile.d'
+            $r.Output.Username | Should -Be 'emile.d'
             $u.accountEnabled | Should -BeTrue
             $u.department | Should -Be '1AA'
             $g1.Members | Should -Contain $u.id

@@ -4,7 +4,7 @@ BeforeAll {
         'Get-ADUser'               = 'param($Filter, $SearchBase, $Properties, $Server)'
         'Get-ADOrganizationalUnit' = 'param($Identity, $Server)'
         'New-ADOrganizationalUnit' = 'param($Name, $Path, $Server)'
-        'Get-ADGroup'              = 'param($Identity, $Server)'
+        'Get-ADGroup'              = 'param($Identity, $Filter, $Server)'
         'New-ADGroup'              = 'param($Name, $SamAccountName, $GroupScope, $GroupCategory, $Path, $Server)'
         'New-ADUser'               = 'param($SamAccountName, $UserPrincipalName, $Name, $DisplayName, $GivenName, $Surname, $EmployeeID, $Path, $Enabled, $AccountPassword, $ChangePasswordAtLogon, [switch]$PassThru, $Server)'
         'Set-ADUser'               = 'param($Identity, $ChangePasswordAtLogon, $Server)'
@@ -28,8 +28,8 @@ BeforeAll {
     $student = New-Student -InternalNumber 1001 -FirstName 'Émile' -LastName 'Dubois' -ClassCode '1AA'
     $pw = ConvertTo-SecureString 'Start1234!' -AsPlainText -Force
 
-    function New-TestUser($Dn, [bool]$Enabled = $true) {
-        [pscustomobject]@{ SamAccountName = 'emile.dubois'; employeeID = '1001'; DistinguishedName = $Dn; Enabled = $Enabled }
+    function New-TestUser($Dn, [bool]$Enabled = $true, [string[]]$Group = 'LL-1AA') {
+        [pscustomobject]@{ SamAccountName = 'emile.dubois'; employeeID = '1001'; DistinguishedName = $Dn; Enabled = $Enabled; memberOf = @($Group | ForEach-Object { "CN=$_,DC=x" }) }
     }
 }
 
@@ -63,9 +63,10 @@ Describe 'New-ADProvider' {
             Mock -ModuleName Leerlingenbeheer New-ADUser { [pscustomobject]@{ SamAccountName = $SamAccountName; DistinguishedName = "CN=$Name,$Path" } }
             # Zoals echte AD: een ADObject zonder SamAccountName, en enkel met -PassThru.
             Mock -ModuleName Leerlingenbeheer Move-ADObject { if ($PassThru) { [pscustomobject]@{ Name = 'emile.dubois'; DistinguishedName = "CN=emile.dubois,$TargetPath" } } }
-            foreach ($c in 'New-ADOrganizationalUnit', 'Get-ADGroup', 'New-ADGroup', 'Set-ADUser', 'Set-ADAccountPassword', 'Enable-ADAccount', 'Disable-ADAccount', 'Add-ADGroupMember', 'Remove-ADGroupMember') {
+            foreach ($c in 'New-ADOrganizationalUnit', 'New-ADGroup', 'Set-ADUser', 'Set-ADAccountPassword', 'Enable-ADAccount', 'Disable-ADAccount', 'Add-ADGroupMember', 'Remove-ADGroupMember') {
                 Mock -ModuleName Leerlingenbeheer $c { }
             }
+            Mock -ModuleName Leerlingenbeheer Get-ADGroup { $n = if ($Filter) { ($Filter -split "'")[1] } else { $Identity }; [pscustomobject]@{ SamAccountName = $n; DistinguishedName = "CN=$n,DC=x" } }
             $p = New-ADProvider -Settings $settings
         }
 
@@ -90,7 +91,7 @@ Describe 'New-ADProvider' {
         It 'NewAccount maakt een nieuw account in de klas-OU met klasgroep' {
             $r = Invoke-ProviderOperation $p NewAccount -ArgumentList $student, 'emile.dubois', $pw
             $r.Status | Should -Be 'Succeeded'
-            $r.Output | Should -Be 'emile.dubois'
+            $r.Output.Username | Should -Be 'emile.dubois'
             Should -Invoke -ModuleName Leerlingenbeheer New-ADUser -Times 1 -ParameterFilter {
                 $Path -eq "OU=1AA,$base" -and $EmployeeID -eq '1001' -and $UserPrincipalName -eq 'emile.dubois@school.lan' -and
                 $DisplayName -eq 'Émile Dubois' -and $Enabled -and $ChangePasswordAtLogon -and $AccountPassword
@@ -112,9 +113,9 @@ Describe 'New-ADProvider' {
         }
 
         It 'NewAccount heractiveert een bestaand account (idempotent)' {
-            Mock -ModuleName Leerlingenbeheer Get-ADUser { New-TestUser "CN=emile.dubois,$gone" $false }
+            Mock -ModuleName Leerlingenbeheer Get-ADUser { New-TestUser "CN=emile.dubois,$gone" $false 'Andere' }
             $r = Invoke-ProviderOperation $p NewAccount -ArgumentList $student, 'emile.dubois2', $pw
-            $r.Output | Should -Be 'emile.dubois'
+            $r.Output.Username | Should -Be 'emile.dubois'
             Should -Invoke -ModuleName Leerlingenbeheer New-ADUser -Times 0
             Should -Invoke -ModuleName Leerlingenbeheer Set-ADAccountPassword -Times 1 -ParameterFilter { $Reset }
             Should -Invoke -ModuleName Leerlingenbeheer Set-ADUser -Times 1 -ParameterFilter { $ChangePasswordAtLogon }

@@ -31,6 +31,19 @@ Describe 'Webinterface: logica' {
         Mock Initialize-AccountProvider -ModuleName WebLogic { $script:fake }
     }
 
+    It 'voert een massale uitschrijving enkel uit na een aparte bevestiging' {
+        Invoke-Approved (Add-ImportPlan "$List`n1003;Lien;Maes;1AB") | Out-Null
+        $id = Add-ImportPlan "Internnummer;Voornaam;Naam;Klas`n1001;Sara;Peeters;1AA"
+        ConvertTo-WebPlanPage -Entry $web.Plans[$id] -Session $session | Should -Match 'name="massaal" value="ja" required'
+        Approve-WebPlan -Context $web -User $admin -Id $id | Should -BeFalse
+        $web.Plans[$id].Status | Should -Be 'Open'
+        ConvertTo-WebPlanPage -Entry $web.Plans[$id] -Session $session | Should -Match 'niets uitgevoerd'
+        Approve-WebPlan -Context $web -User $admin -Id $id -AllowMassDisable | Should -BeTrue
+        Invoke-WebPlan -Context $web -Id $id
+        $web.Plans[$id].Status | Should -Be 'Done'
+        @($fake.Context.Accounts.Values | Where-Object Enabled).Count | Should -Be 1
+    }
+
     It 'aanvaardt enkel de eigen Host-header' {
         foreach ($ok in '127.0.0.1:8090', 'localhost:8090') { Test-WebHost -Context $web -HostHeader $ok | Should -BeTrue }
         foreach ($bad in 'evil.test:8090', '127.0.0.1', 'localhost:80', '127.0.0.1:8090.evil.test', '', $null) { Test-WebHost -Context $web -HostHeader $bad | Should -BeFalse }

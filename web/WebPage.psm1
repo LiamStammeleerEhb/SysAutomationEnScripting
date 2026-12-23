@@ -444,7 +444,9 @@ function ConvertTo-WebPlanPage {
         elseif (-not $count) { '<p><strong>Niets te doen.</strong> Alles is al in orde.</p>' }
         if ($Problem -or -not ($count -or $plan.StateChanges)) { "<a class=`"button`" href=`"$(if ($returnUrl) { $returnUrl } else { $active })`">Nieuw plan maken</a>" }
         else {
+            if ($Entry.Notice) { "<div class=`"error`" role=`"alert`">$(ConvertTo-WebText $Entry.Notice)</div>" }
             "<form method=`"post`" action=`"/plan/$(ConvertTo-WebText $Entry.Id)`">$(ConvertTo-WebTokenField $Session.Token)"
+            if ($plan.MassDisable) { "<p><label><input type=`"checkbox`" name=`"massaal`" value=`"ja`" required> De lijst is volledig: deze leerlingen mogen echt uitgeschreven worden.</label></p>" }
             "<button>$(if ($count) { 'Goedkeuren en uitvoeren' } else { 'Goedkeuren' })</button></form>"
         }
         if ($plan.Promotions) {

@@ -81,6 +81,8 @@ docker compose run --rm pwsh -NonInteractive -File ./scripts/Sync-Students.ps1 -
 - **Codering:** een CSV wordt als UTF-8 gelezen (met of zonder BOM). Lukt dat niet, dan als Windows-1252 (zoals Excel vaak bewaart), met een waarschuwing. Geldt voor alle CSV-invoer.
 - **Startwachtwoorden** komen eenmalig in `out/wachtwoorden-<tijd>.csv` (klas, naam, voornaam, internnummer, gebruikersnaam, startwachtwoord; gesorteerd per klas), enkel voor nieuw aangemaakte of geheractiveerde accounts. Bezorg ze en verwijder het bestand daarna. Ze worden nergens anders opgeslagen.
 - **Log**: transcript per run in `logs/`. **State**: `data/state.sqlite`.
+- **Beveiliging tegen een onvolledige lijst:** zou een import meer dan 30% van de leerlingen uitschrijven (bij minder dan 10 leerlingen: meer dan de helft), dan stopt het script, ook met `-Force`. Klopt de lijst echt, voeg dan `-AllowMassDisable` toe. Op de website moet je dit apart aanvinken.
+- **Accounts die al bestaan** worden herkend aan het internnummer. Is zo'n account actief, dan blijven gebruikersnaam en wachtwoord zoals ze zijn. Het staat niet op de wachtwoordlijst; bij de run lees je "Bestond al en was actief".
 - **Exitcodes**: `0` ok, afgebroken of niets te doen · `1` run (deels) mislukt · `2` config- of invoerfout (bv. een ongeldige rij: de run stopt, anders zou die leerling uitgeschreven worden).
 - `-CompareLive` vergelijkt de state met de providers zelf en toont verschillen (drift) als waarschuwing.
 
@@ -268,6 +270,7 @@ docs/                   functions.md, decisions.md, smartschool-api.md
 - Naam- of geboortedatumwijzigingen worden in de state bijgewerkt, maar niet naar de providers gestuurd. De gebruikersnaam blijft bewust gelijk.
 - Bij doorschuiven via de klasmapping wordt de groep (`GroupCode`) leeg; een volgende import vult ze aan.
 - CSV-export: 'geslaagd' betekent dat het bestand klopt, niet dat het platform bijgewerkt is. Het bestand wordt per leerling herschreven (ongeveer 20 s voor 1000 nieuwe leerlingen). Is het verwijderd, dan mislukken klaswissels en uitschrijvingen tot je een kopie terugzet.
+- Bestaande accounts zonder internnummer op het platform (AD: `employeeID` leeg) worden niet herkend. De import geeft dan een fout of maakt een tweede account.
 - REST API: geen OAuth-aanmelding, geen API's met meerdere stappen per leerling, geen wachtwoorden. Nog niet tegen een echt programma getest.
 - Lege klas-OU's van vorig jaar worden niet opgeruimd. Een rollback verwijdert ook geen klassen die de jaarovergang aangemaakt heeft.
 - Smartschool-klassen worden niet aangemaakt: die komen uit WISA.

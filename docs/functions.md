@@ -68,10 +68,16 @@ Maakt een provider die het contract implementeert. De vier kernoperaties zijn ve
 | Operatie | Argumenten | Teruggave |
 |---|---|---|
 | `GetState` | `$Context` | objecten met `InternalNumber`, `Username`, `ClassCode`, `Enabled` |
-| `NewAccount` | `$Context, $Student, $Username, $Password` | vrij |
+| `NewAccount` | `$Context, $Student, $Username, $Password` | `Leerlingenbeheer.AccountResult` (`Username`, `PasswordSet`), of niets |
 | `DisableAccount` | `$Context, $InternalNumber` | vrij |
 | `MoveClass` | `$Context, $InternalNumber, $ClassCode` | vrij |
 | `EnsureClass` (optioneel) | `$Context, $ClassCode` | vrij; idempotent, enkel bij jaarovergang |
+
+**`NewAccount` op een account dat al bestaat** (gevonden op internnummer):
+- Actief: gebruikersnaam en wachtwoord blijven, enkel klas en klasgroep worden rechtgezet. `PasswordSet = $false`. In de audit staat dan "Bestond al en was actief".
+- Uitgeschakeld (heractivatie): gebruikersnaam blijft, nieuw startwachtwoord. `PasswordSet = $true`.
+- Mislukt een stap nadat het wachtwoord gezet is: het resultaat in `Exception.Data['Account']` zetten. De kern zet het wachtwoord dan toch op de lijst; een volgende run laat het account ongemoeid.
+- `AccountResult` in een eigen provider: `[pscustomobject]@{ PSTypeName = 'Leerlingenbeheer.AccountResult'; Username = ...; PasswordSet = ... }`. Zonder: de geplande naam telt, en het wachtwoord geldt als gezet bij succes.
 
 Kenmerken: `-NoEffectiveDate` (voert alles meteen uit) en `-NoPassword` (krijgt geen wachtwoord en telt niet mee voor het wachtwoordbestand).
 
@@ -106,7 +112,7 @@ $providers = Initialize-AccountProvider -Config $config
 - `-Kind JaarOvergang` vereist `-EffectiveDate`. Kind en datum staan op het plan; `Invoke-SyncPlan` gebruikt ze, zodat preview en uitvoering gelijk zijn.
 - Waarschuwingen:
   - ingangsdatum in de toekomst, enkel als een platform met `NoEffectiveDate` (AD, Graph) meedoet;
-  - meer dan 30% van de actieve leerlingen uitgeschreven (vanaf 10 actieve), of meer dan de helft bij minder leerlingen (niet bij doorschuiven via de mapping);
+  - meer dan 30% van de actieve leerlingen uitgeschreven (vanaf 10 actieve), of meer dan de helft bij minder leerlingen (niet bij doorschuiven via de mapping). Het plan krijgt dan `MassDisable = $true` en `Invoke-SyncPlan` weigert zonder `-AllowMassDisable`;
   - een klas met minstens 2 actieve leerlingen die volledig uitgeschreven wordt, behalve laatstejaars bij `JaarOvergang` (`Graduated`, of `$null` in `ClassProgression`);
   - klassen die niet in `ClassProgression` en niet in de state voorkomen (enkel met een mapping).
 - `-InternalNumber`: enkel deze leerlingen plannen. Anderen blijven volledig buiten het plan (`Items`, `Students`, `Leavers`, `Promotions`, drift), ook met mislukte of openstaande acties. Wie opgegeven is maar niet in `-Student` staat, wordt uitgeschreven. Niet samen met `-Repeater`; een lege waarde is een exception.
@@ -127,7 +133,7 @@ $plan.Items | Format-Table Provider, Operation, InternalNumber, Username, ClassC
 ```
 
 ### Invoke-SyncPlan
-`-Plan (pipeline) -Database -Provider[] [-PasswordExportPath] [-ExpectedState] [-Initiator] [-WhatIf]`. Run-soort en ingangsdatum komen uit het plan. Geeft de `Run` terug (met audit).
+`-Plan (pipeline) -Database -Provider[] [-PasswordExportPath] [-ExpectedState] [-Initiator] [-AllowMassDisable] [-WhatIf]`. Run-soort en ingangsdatum komen uit het plan. Geeft de `Run` terug (met audit).
 1. `Start-StateRun` (preview bij `-WhatIf`).
 2. Leerlingen uit het plan opslaan (`Active`).
 3. Items in volgorde `EnsureClass` → `Create` → `MoveClass` → `Disable`; `EnsureClass` krijgt de klascode als target en schrijft geen state; per item `Invoke-ProviderOperation` + auditregel. Bij succes: `Set-StateAccount`. Fout = waarschuwing, volgende item gaat door. Provider niet meegegeven = `Failed` in audit.
@@ -135,9 +141,10 @@ $plan.Items | Format-Table Provider, Operation, InternalNumber, Username, ClassC
 5. `Complete-StateRun` (status uit audit; exception = `Failed`).
 
 - `-WhatIf`: enkel run + `Skipped`-audit, geen provider- of state-wijzigingen.
-- `-PasswordExportPath`: één startwachtwoord per leerling (alle providers), enkel in geheugen als `SecureString`; na de run (ook bij exception) CSV met `Klas;Naam;Voornaam;Internnummer;Gebruikersnaam;Startwachtwoord`, gesorteerd per klas en naam, voor geslaagde `Create`s. Bestaand bestand = exception vóór de run. Zonder pad: geen wachtwoord meegegeven.
+- `-PasswordExportPath`: één startwachtwoord per leerling (alle providers), enkel in geheugen als `SecureString`; na de run (ook bij exception) CSV met `Klas;Naam;Voornaam;Internnummer;Gebruikersnaam;Startwachtwoord`, gesorteerd per klas en naam, voor elk account waarvan het wachtwoord echt gezet is, met de gebruikersnaam op het platform. Verschilt die naam per platform, dan staan er twee regels. Bestaand bestand = exception vóór de run. Zonder pad: geen wachtwoord meegegeven.
 - Uitvoeringen nemen een exclusief slot (`<database>.lock`): een tweede, ook uit een ander proces, stopt met een exception vóór er een run geregistreerd is. Previews hebben geen slot nodig.
-- `-ExpectedState`: vingerafdruk (`Get-StateFingerprint`) van vóór het plan; verschilt de state, dan exception en geen run. Beide weigeringen hebben `Exception.Data['Refused']`.
+- `-ExpectedState`: vingerafdruk (`Get-StateFingerprint`) van vóór het plan; verschilt de state, dan exception en geen run. 
+- `-AllowMassDisable`: nodig bij `Plan.MassDisable`, niet voor een preview. Zonder: exception en geen run. Deze drie weigeringen hebben `Exception.Data['Refused']`.
 - `-Initiator`: wie de run start; komt in `runs.initiator` (`Run.Initiator`). De webinterface geeft de gebruikersnaam mee, het script de gebruiker van het besturingssysteem. Zonder: leeg, de Runs-pagina's tonen "Onbekend".
 - `Plan.EffectiveDate`: doorgegeven als laatste argument aan `NewAccount`/`MoveClass`/`DisableAccount` (jaarovergang: 1 september).
 ```powershell
@@ -242,7 +249,7 @@ Get-SyncReport -Database $db | Format-Table Provider, Succeeded, Failed, Skipped
 `[-ConfigPath] [-ShortcutPath] [-Force] [-ExampleClasses] [-WhatIf]`. Gaat na wat ontbreekt (modules, config, OU's, klassen via `EnsureClass`, snelkoppeling), toont dat, vraagt bevestiging en voert uit. Idempotent. Exitcodes: 0 ok of afgebroken, 1 stap mislukt, 2 voorwaarde ontbreekt (PowerShell-versie, AD-module, AD onbereikbaar). Moet ASCII en 5.1-compatibel blijven: start ook in Windows PowerShell om uit te leggen dat PowerShell 7 nodig is (test bewaakt dat).
 
 ### scripts/Sync-Students.ps1
-`[-InputPath] [-ConfigPath] [-DatabasePath] [-PasswordExportPath] [-LogPath] [-CompareLive] [-Force] [-JaarOvergang] [-EffectiveDate] [-Repeater[]] [-RepeaterPath] [-ChoicePath] [-RollbackPath] [-WhatIf]`. Volledige flow: config → lijst → providers → plan → (bevestigen) → apply → rapport.
+`[-InputPath] [-ConfigPath] [-DatabasePath] [-PasswordExportPath] [-LogPath] [-CompareLive] [-Force] [-AllowMassDisable] [-JaarOvergang] [-EffectiveDate] [-Repeater[]] [-RepeaterPath] [-ChoicePath] [-RollbackPath] [-WhatIf]`. Volledige flow: config → lijst → providers → plan → (bevestigen) → apply → rapport.
 - Standaardpaden: `config/school.psd1`, `data/state.sqlite`, `out/wachtwoorden-<tijd>.csv`, `logs/import-<tijd>.log` of `logs/jaarovergang-<tijd>.log` (transcript).
 - `-InputPath` verplicht, behalve bij `-JaarOvergang`: zonder lijst schuift het script door via `ClassProgression` (`Get-PromotedStudent`, schooljaar uit `-EffectiveDate`), met optioneel `-ChoicePath` (`Import-ClassChoiceList`; enkel zonder `-InputPath`). Blijvers gaan dan naar `Get-PromotedStudent`. Toont tellingen per status en de blijvers/openstaande leerlingen; na de run de `Undo-Promotion`-regel voor terugdraaien. Klas zonder mapping = exitcode 2.
 - `-JaarOvergang -InputPath`: lijst = klasindeling volgend schooljaar (uitzonderingen, bv. herindeling); plan met `-Kind JaarOvergang`, `-EffectiveDate` standaard volgens `Get-NextEffectiveDate` (wachtenden eerst).
@@ -250,6 +257,7 @@ Get-SyncReport -Database $db | Format-Table Provider, Succeeded, Failed, Skipped
 - `-JaarOvergang`, na bevestiging en vóór de apply: `Export-StateSnapshot` naar `-RollbackPath` (standaard `out/rollback-<tijd>.csv`). Niet bij `-WhatIf` of afbreken.
 - Toont waarschuwingen, aantallen per provider/operatie en de items. Leeg plan = stoppen.
 - `-WhatIf`: preview-run (in audit), geen wijzigingen. Zonder `-Force`: `Doorvoeren? (j/n)`.
+- Massale uitschrijving (`Plan.MassDisable`): stopt met exitcode 2, ook met `-Force`, tenzij met `-AllowMassDisable`.
 - Ongeldige rij in de lijst = stoppen (anders zou die leerling uitgeschreven worden).
 - Exitcode: `0` ok/afgebroken/niets te doen, `1` run `PartiallyFailed`/`Failed` of onverwachte fout, `2` config-/invoerfout.
 ```powershell
@@ -409,7 +417,7 @@ Get-StateRun -Database $db -Last 1 -IncludeAudit | Select-Object -ExpandProperty
 | `DisableMethod` | `Unregister` | `Unregister` = `unregisterStudent`, `Inactive` = `setAccountStatus inactive` |
 | `ForcePasswordChange` | `$true` | `changePasswordAtNextLogin` bij `savePassword` |
 
-Mapping: `GetState` → `getAllAccountsExtended`; `NewAccount` → `saveUser` + `saveUserToClass` (+ `savePassword` als er een wachtwoord is) + `setAccountStatus active` als laatste stap (heractivatie); `DisableAccount` → zie `DisableMethod`; `MoveClass` → `saveUserToClass`. `NewAccount` is idempotent (`saveUser` = upsert); faalt de klastoewijzing, dan herstelt een nieuwe run dat.
+Mapping: `GetState` → `getAllAccountsExtended`; `NewAccount` → `getUserDetails` (bestaat het al?), dan `saveUser` (+ `savePassword` als er een wachtwoord is) + `saveUserToClass` + `setAccountStatus active` als laatste stap. Een nieuw account krijgt zijn wachtwoord al in `saveUser`. Is het account al actief, dan enkel `saveUserToClass` als de klas verschilt; `DisableAccount` → zie `DisableMethod`; `MoveClass` → `saveUserToClass`. Is niet na te gaan of een account bestaat, dan mislukt de actie zonder iets te wijzigen. `NewAccount` is idempotent; faalt de klastoewijzing, dan herstelt een nieuwe run dat.
 ```powershell
 $ss = New-SmartschoolProvider -Settings $config.Providers.Smartschool
 Invoke-ProviderOperation $ss GetState
@@ -511,9 +519,9 @@ Koppeling via `employeeID` = internnummer. Klas-OU moet bestaan; enkel `EnsureCl
 | Operatie | AD |
 |---|---|
 | `GetState` | `Get-ADUser` met `employeeID` onder `StudentsOU` en `DisabledOU`; klas = OU direct onder `StudentsOU`, anders leeg |
-| `NewAccount` | nieuw → `New-ADUser` (Name = gebruikersnaam, actief enkel met wachtwoord). Bestaat al → wachtwoord reset, enable, verplaatsen, klasgroep; geeft bestaande gebruikersnaam terug |
+| `NewAccount` | nieuw → `New-ADUser` (Name = gebruikersnaam, actief enkel met wachtwoord). Bestaat al → klasgroep, verplaatsen, en enkel als het uitgeschakeld was: nieuw wachtwoord en enable |
 | `DisableAccount` | disable, uit klasgroep, naar `DisabledOU`. Onbekend internnummer = fout |
-| `MoveClass` | naar klas-OU, klasgroep wisselen |
+| `MoveClass` | klasgroep wisselen, dan naar klas-OU. In die volgorde: mislukt de groep, dan herhaalt een volgende run alles |
 | `EnsureClass` | klas-OU onder `StudentsOU` aanmaken als ze ontbreekt; met `ClassGroupFormat` ook de klasgroep (Global, Security) in die OU. Geeft de OU-DN |
 
 `EffectiveDate` wordt genegeerd (AD kent geen ingangsdatum).
@@ -553,9 +561,9 @@ App-rechten (application, admin consent): `User.ReadWrite.All`; `User-PasswordPr
 | Operatie | Graph |
 |---|---|
 | `GetState` | `GET /users?$filter=employeeType eq '<EmployeeType>'` (paging); klas = `department`, gebruikersnaam = UPN vóór `@`. Zonder `employeeId` = waarschuwing, genegeerd |
-| `NewAccount` | nieuw → controle UPN vrij, `POST /users` (`employeeId`, `employeeType`, `department`, `usageLocation`, `passwordProfile`), klasgroep. Zonder startwachtwoord: onbekend random wachtwoord en `accountEnabled = false` (zoals AD). Bestaat al (op `employeeId`) → `PATCH` enable/klas/wachtwoord, klasgroep; geeft bestaande gebruikersnaam terug. UPN van een ander internnummer = fout |
+| `NewAccount` | nieuw → controle UPN vrij, `POST /users` (`employeeId`, `employeeType`, `department`, `usageLocation`, `passwordProfile`), klasgroep. Zonder startwachtwoord: onbekend random wachtwoord en `accountEnabled = false` (zoals AD). Bestaat al (op `employeeId`) → klasgroep, dan `PATCH` klas, en enkel als het uitgeschakeld was: enable en nieuw wachtwoord. UPN van een ander internnummer = fout |
 | `DisableAccount` | `accountEnabled = false`, sessies intrekken, uit klasgroep. `department` blijft (laatste klas). Onbekend internnummer = fout |
-| `MoveClass` | `PATCH department`, klasgroep wisselen. Klasgroep ontbreekt = fout |
+| `MoveClass` | klasgroep wisselen, dan `PATCH department`. Klasgroep ontbreekt = fout |
 | `EnsureClass` | enkel met `ClassGroupFormat`: beveiligingsgroep aanmaken als ze ontbreekt. Geeft groeps-id |
 
 `EffectiveDate` wordt genegeerd. Licenties worden niet toegewezen: gebruik groepsgebaseerde licenties in Entra.

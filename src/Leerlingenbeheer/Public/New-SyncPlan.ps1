@@ -237,12 +237,14 @@ function New-SyncPlan {
     $activeLeavers = @($leavers | Where-Object Status -EQ 'Active')
     $stateChanges += $activeLeavers.Count
     $progression = if ($Config['ClassProgression'] -is [hashtable]) { $Config['ClassProgression'] } else { @{} }
+    $massDisable = $false
     if (-not $scope.Count -and $activeLeavers) {
         $active = $activeStudents.Count
         $leaving = $activeLeavers.Count
         $share = $leaving / $active
         # Onder de 10 leerlingen zegt 30% weinig: daar pas als de meesten vertrekken. Doorschuiven via de mapping vertrekt niet van een lijst.
         if (($active -ge 10 -and $share -gt 0.3) -or ($share -gt 0.5 -and -not $Promotion)) {
+            $massDisable = $true   # Invoke-SyncPlan weigert dit zonder -AllowMassDisable
             $warnings.Add("$leaving van $active actieve leerlingen worden uitgeschreven ($([math]::Round(100 * $share))%). Is de lijst volledig?")
         }
 
@@ -304,6 +306,7 @@ function New-SyncPlan {
         StateChanges  = $stateChanges
         Repeaters     = $repeaters.ToArray()
         Promotions    = @($Promotion)
+        MassDisable   = $massDisable
         Warnings      = $warnings.ToArray()
     }
 }

@@ -120,6 +120,18 @@ Describe 'Sync-Students.ps1' {
         $fake.Context.Calls | Should -BeNullOrEmpty
     }
 
+    It 'stopt met 2 bij een massale uitschrijving, ook met -Force, tenzij met -AllowMassDisable' {
+        "Internnummer;Voornaam;Naam;Klas`n1001;Sara;Peeters;1AA`n1002;Tom;Janssens;1AB`n1003;Lien;Maes;1AB" | Set-Content $script:InputPath
+        Invoke-SyncScript @{ Force = $true } | Should -Be 0
+        "Internnummer;Voornaam;Naam;Klas`n1001;Sara;Peeters;1AA" | Set-Content $script:InputPath
+        Invoke-SyncScript @{ Force = $true } | Should -Be 2
+        $script:HostOutput | Should -Match 'GESTOPT'
+        @($fake.Context.Accounts.Values | Where-Object Enabled).Count | Should -Be 3
+        Invoke-SyncScript @{ WhatIf = $true } | Should -Be 0
+        Invoke-SyncScript @{ Force = $true; AllowMassDisable = $true } | Should -Be 0
+        @($fake.Context.Accounts.Values | Where-Object Enabled).Count | Should -Be 1
+    }
+
     It 'vraagt bevestiging en breekt af bij nee' {
         Mock Read-Host { 'n' }
         Invoke-SyncScript | Should -Be 0
