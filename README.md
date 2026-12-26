@@ -271,6 +271,30 @@ docs/                   functions.md, decisions.md, smartschool-api.md
 - [`docs/decisions.md`](docs/decisions.md): designkeuzes en alternatieven die afvielen
 - [`docs/smartschool-api.md`](docs/smartschool-api.md): gebruikte Smartschool-methodes en mapping
 
+## Gebruik van AI
+Voor dit project gebruikte ik Claude Code (Anthropic) als adviseur en om code, tests en documentatie te schrijven en na te kijken. Voor elke codeertaak kreeg ik eerst een voorstel; pas na mijn akkoord werd er code geschreven. De resultaten zijn gecontroleerd met Pester, PSScriptAnalyzer en CI. De labtest op AD voerde ik zelf uit op mijn VM. Ik lees de code na en zorg dat ik weet wat ze doet. Commits met hulp van AI zijn gemarkeerd met `Co-Authored-By: Claude`.
+
+## Bronnen
+
+### PowerShell en modules
+- PowerShell: https://learn.microsoft.com/powershell/
+- Pester (tests): https://pester.dev
+- PSScriptAnalyzer: https://github.com/PowerShell/PSScriptAnalyzer
+- PSResourceGet: https://learn.microsoft.com/powershell/module/microsoft.powershell.psresourceget/
+- Pode (webinterface en mocks): https://badgerati.github.io/Pode
+- PSSQLite: https://github.com/RamblingCookieMonster/PSSQLite
+- ImportExcel (Doug Finke): https://github.com/dfinke/ImportExcel
+
+### Platformen en technieken
+- ActiveDirectory-module: https://learn.microsoft.com/powershell/module/activedirectory/
+- Microsoft Graph, gebruikers: https://learn.microsoft.com/graph/api/resources/user
+- Aanmelden met certificaat: https://learn.microsoft.com/entra/identity-platform/certificate-credentials
+- PBKDF2 (wachtwoorden webgebruikers): https://learn.microsoft.com/dotnet/api/system.security.cryptography.rfc2898derivebytes
+- SQLite: https://www.sqlite.org/docs.html
+- Docker Compose: https://docs.docker.com/compose/
+- GitHub Actions: https://docs.github.com/actions
+- Smartschool-webservice: documentatie ontvangen van de ICT-coördinator (enkel met Smartschool-login beschikbaar), geraadpleegd voor `docs/smartschool-api.md` en de mock
+
 ## Beperkingen
 - Webinterface: enkel bruikbaar op de computer waar ze draait. Eigen gebruikers, geen koppeling met AD en geen tweestapsverificatie. AD, Smartschool, Graph en de klasmapping aanpassen, terugdraaien met één knop en een jaarovergang via een volledige lijst zitten er niet in (dat laatste kan met het script).
 - Afwijkingen per platform komen uit de eigen registratie (laatste geslaagde actie), niet live. Wie rechtstreeks in AD of Smartschool iets wijzigt, ziet dat enkel met `-CompareLive`.
