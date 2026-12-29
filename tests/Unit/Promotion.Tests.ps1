@@ -320,6 +320,15 @@ Describe 'Invoke-JaarOvergang en Undo-Promotion' {
         Test-Path $rollback | Should -BeFalse
     }
 
+    It '-WhatIf toont dezelfde acties als de echte run, ook EnsureClass' {
+        $format = { '{0}|{1}' -f $_.Operation, $_.Target }
+        $preview = Invoke-JaarOvergang -Database $db -Provider $fake -Config $config -EffectiveDate $date -WhatIf 3>$null
+        $run = Invoke-JaarOvergang -Database $db -Provider $fake -Config $config -EffectiveDate $date -RollbackPath $rollback -Confirm:$false 3>$null
+        $expected = @($run.Audit | ForEach-Object $format)
+        $expected | Should -Contain 'EnsureClass|2A'
+        @($preview.Audit | ForEach-Object $format) | Should -Be $expected
+    }
+
     It 'vereist een rollback-pad buiten -WhatIf' {
         { Invoke-JaarOvergang -Database $db -Provider $fake -Config $config -EffectiveDate $date -Confirm:$false } | Should -Throw '*RollbackPath*'
     }

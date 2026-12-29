@@ -68,6 +68,9 @@ function New-SyncPlan {
         [switch]$Full
     )
 
+    # Plannen wijzigt niets. Een geërfde -WhatIf zou o.a. 'ForEach-Object <eigenschap>' overslaan en het plan onvolledig maken.
+    $WhatIfPreference = $false
+
     if ($Kind -eq 'JaarOvergang' -and -not $EffectiveDate) { throw 'Jaarovergang vereist -EffectiveDate.' }
     $Repeater = @($Repeater | Where-Object { $_ -and "$_".Trim() } | ForEach-Object { "$_".Trim() } | Sort-Object -Unique)
     if ($Repeater -and $Kind -ne 'JaarOvergang') { throw 'Blijvers (-Repeater) enkel bij -Kind JaarOvergang.' }
