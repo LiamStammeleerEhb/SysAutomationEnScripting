@@ -1,6 +1,23 @@
-# Handoff — volgende stap: `feature/link-accounts`
+# Handoff — volgende stap: alles testen op de lab-VM
 
-Lees eerst `CLAUDE.md`. Daarna enkel wat hieronder nodig is (`docs/functions.md` voor signaturen).
+Lees eerst `CLAUDE.md`. **Feature freeze sinds 2026-12-30:** geen nieuwe functies of providers. Deadline: 8 januari 2027, 23:59.
+
+## Feedback docent (ontvangen 2026-12-30)
+- Testapp + lijst van te controleren aannames (`docs/smartschool-api.md`) is een aanvaardbaar alternatief voor de test op de echte Smartschool. Beide gebruiken in de demo.
+- Demo op eigen AD-VM met fictieve leerlingen volstaat.
+- Stoppen met uitbreiden: elke wijziging moet opnieuw getest worden.
+- Alles opnieuw draaien op de AD-VM: volledig script, installatiescript en webinterface.
+- Analyse uitwerken (meer punten dan extra's): hoe de school vandaag werkt, aantal wijzigingen, tijd, fouten, privacy.
+- AI mag, op voorwaarde dat alles uitgelegd kan worden op de mondelinge verdediging. Op tijd beginnen met demo en verdediging.
+
+## Planning
+| Wanneer | Wat | Wie |
+|---|---|---|
+| 30/12 – 2/1 | AD-VM: checklist hieronder | gebruiker draait, Claude lost fouten op |
+| 2/1 – 5/1 | Analyse in `docs/analyse.md` | gebruiker levert cijfers |
+| 4/1 – 5/1 | Quickstart fixen, akkoord docent in README en `smartschool-api.md` | Claude, na ok |
+| 6/1 – 7/1 | Zip maken en testen in een lege map | samen |
+| doorlopend | Verdediging en demo oefenen | gebruiker |
 
 ## Status (2026-12-23)
 Webinterface v1.1 en installatiescript zijn gemerged. **CSV-export** op branch `feature/csv-export-provider`: extra providers als losse module in `providers/<Type>/`, `Type` in de config, `NoPassword`, gedeelde contracttest `tests/Unit/ProviderContract.Tests.ps1`. Zie functions.md (Extra providers) en decisions.md.
@@ -41,26 +58,44 @@ Get-SyncReport -Database $db
 Invoke-JaarOvergang -Database $db -Provider $providers -Config $config -EffectiveDate 2027-09-01 -Choice (Import-ClassChoiceList ./examples/keuzes.csv) -WhatIf
 ```
 
-## Volgende taak
-Goedgekeurd door de gebruiker (2026-12-23), in deze volgorde:
-- `feature/link-accounts`: bestaande accounts één keer koppelen op gebruikersnaam. AD, Smartschool en M365 lezen, overzicht (past, ontbreekt, twijfel) laten goedkeuren, dan enkel het ID bewaren. Gebruikersnaam en wachtwoord blijven, en ons nummer komt nooit op een bestaand account. `GetState` geeft daarvoor al alle accounts met `ExternalId`.
-- `feature/web-classes`: jaarovergang gegroepeerd per jaar (kopjes *1ste jaar*, *2de jaar*; jaar = eerste cijfer, zonder cijfer onder *Andere*). Pagina **Klassen** (enkel Beheerder, in het menu onder de naam): overzicht per jaar met aantal leerlingen en volgende klas(sen), toevoegen met volgende klas(sen) of laatste jaar, in de database in plaats van `school.psd1`. Hernoemen: mapping volgt mee, met leerlingen eerst een plan. Verwijderen enkel als ze leeg is en niets ernaar doorschuift. Merknaam in de navigatie wordt een link naar `/`.
+## Volgende taak: checklist AD-VM
+Gebruik de huidige `main`. Enkel fictieve leerlingen. Noteer per stap: datum, geslaagd of niet, foutmelding.
 
-Daarnaast:
-1. Branches `feature/csv-export-provider`, `feature/web-login`, `feature/web-extensions`, `feature/rest-extension`, `fix/core-safety`, `fix/password-export` en `feature/own-numbers` in die volgorde nakijken en mergen (gebruiker). Daarna meteen de webinterface openen en op `/setup` de eerste beheerder maken (of `./scripts/New-WebUser.ps1`).
-2. Op de lab-VM (gebruiker draait, Claude lost fouten op), in deze volgorde:
-   1. `./scripts/Install-Leerlingenbeheer.ps1` (nog nooit op Windows gedraaid).
-   2. `./web/server.ps1 -Browse` met AD aan: import en jaarovergang met de lijsten uit `examples/`.
-   3. Pagina Leerlingen: kolom AD, één leerling uitschrijven en heractiveren, klas wijzigen naar een klas zonder OU (faalt bewust: enkel de jaarovergang maakt OU's), namen met accenten in het wachtwoordbestand in Excel.
-   4. `Sync-Students.ps1` en de ketentest `ChainADSmartschool.Tests.ps1`.
-   5. Klasgroep: groep van een klas verwijderen, klas wijzigen (faalt), groep terugzetten, opnieuw: de leerling moet in de groep zitten. Een gebruiker met dezelfde gebruikersnaam vooraf zelf maken en importeren: moet mislukken zonder iets te wijzigen. Een gekoppeld account hernoemen in AD en de klas wijzigen: moet lukken.
-   6. Wachtwoordbestand: `icacls` op het bestand in `out/` mag enkel de eigen gebruiker tonen, en Excel moet het openen.
-   7. Rollback: rollback-bestand importeren en `Undo-Promotion`.
-3. Fouten oplossen, elk met een test. Mocks moeten teruggeven wat echte AD teruggeeft.
-4. Daarna, elk met eerst een voorstel: wachtwoorden resetten (ook als één platform later pas lukt: dat krijgt nu een ander wachtwoord), een gecrashte run blijft op `Running`, bezette gebruikersnaam van een leerkracht, persoonsgegevens opruimen (ook de `.bak`-kopie van de database), optionele operaties (gegevens wijzigen, wachtwoord resetten), MCP-server. WISA wordt een bron met een eigen contract, geen provider.
-5. Wachtwoord van een leerling resetten (per platform). Eerst een voorstel.
+**Voorbereiden**
+- [ ] Snapshot van de VM nemen, zodat je van nul kan herbeginnen.
+- [ ] `git pull` (of een nieuwe clone) op de VM.
+- [ ] Testapp op de laptop, bereikbaar vanaf de VM (README, *Vanaf de lab-VM*): `SMARTSCHOOL_MOCK_BIND=192.168.122.1`.
 
-Bewust niet in v1.1: config aanpassen, rollback via een knop, toegang vanaf andere computers, jaarovergang via een volledige lijst.
+**Installatie**
+- [ ] `./scripts/Install-Leerlingenbeheer.ps1 -WhatIf`, daarna zonder `-WhatIf` (nog nooit op Windows gedraaid). Nog eens draaien: niets mag veranderen.
+- [ ] In `config/school.psd1` Smartschool aanzetten met de `Url` van de testapp; `SMARTSCHOOL_ACCESSCODE` zetten.
+
+**Script en tests**
+- [ ] `Sync-Students.ps1` met `examples/leerlingen.csv`: eerst `-WhatIf`, dan echt. Controleren in AD en in de testapp.
+- [ ] Klaswissel en uitschrijving (`-Full`), daarna dezelfde leerling terug: heractiveren met dezelfde gebruikersnaam.
+- [ ] Jaarovergang: `-WhatIf` (toont ook `EnsureClass`), dan echt. Rollback: rollback-bestand importeren en `Undo-Promotion`.
+- [ ] `ADProvider.Tests.ps1` (OU's `1AA`/`2AA` en `LB_AD_*`, zie README) en `ChainADSmartschool.Tests.ps1`.
+
+**Webinterface** (`./web/server.ps1 -Browse`, AD aan)
+- [ ] Eerste beheerder via `/setup`, import en jaarovergang met de lijsten uit `examples/`.
+- [ ] Pagina Leerlingen: kolom AD, uitschrijven en heractiveren, klas wijzigen. Een klas zonder OU faalt bewust.
+
+**Randgevallen**
+- [ ] Klasgroep verwijderen, klas wijzigen (faalt), groep terugzetten, opnieuw: leerling zit in de groep.
+- [ ] Vooraf zelf een AD-gebruiker met dezelfde gebruikersnaam maken en importeren: moet mislukken zonder iets te wijzigen.
+- [ ] Gekoppeld account hernoemen in AD en de klas wijzigen: moet lukken.
+- [ ] Wachtwoordbestand in `out/`: `icacls` toont enkel de eigen gebruiker, accenten correct in Excel.
+- [ ] `icacls` op `config/school.key` nakijken.
+
+Elke fout oplossen met een test; mocks moeten teruggeven wat echte AD teruggeeft.
+
+**Gekende fouten, als er tijd is** (fixes, geen nieuwe functies; eerst een voorstel):
+- Voorbeeldimport faalt op een schone installatie: AD staat aan in de voorbeeldconfig (Quickstart, gepland).
+- Klascodes niet gevalideerd: `1A,OU=ADMINS` wordt aanvaard en komt ongefilterd in de DN.
+- Een waarde die met `=` begint komt als formule in het wachtwoordbestand (CSV).
+- Een gecrashte run blijft op `Running`.
+
+**Niet meer vóór de deadline** (feature freeze): `feature/link-accounts`, `feature/web-classes`, wachtwoorden resetten, MCP-server, WISA-koppeling en andere nieuwe functies.
 Na de deadline: test op de echte Smartschool (begin met enkel lezen), aannames uit `docs/smartschool-api.md` afvinken.
 
 ## Valkuilen
